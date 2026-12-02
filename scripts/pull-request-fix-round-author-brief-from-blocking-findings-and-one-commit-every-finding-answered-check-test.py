@@ -3,7 +3,8 @@
 
 Each case runs the program in a scratch git repository with a fake `gh` first on PATH. The fake
 answers from a routes file the case writes, keyed by its arguments joined with spaces, or by a
-prefix of them when the key ends with "*"; it exits 1 on an unarranged call, and appends each
+prefix of them when the key ends with "*"; a route that is a list answers its key's nth call with its nth entry,
+and every later call with its last; it exits 1 on an unarranged call, and appends each
 call's arguments to the calls file. A fake `git` beside it answers `git ls-remote` with FAKE_GIT_LS_REMOTE_STDOUT,
 FAKE_GIT_LS_REMOTE_STDERR and FAKE_GIT_LS_REMOTE_EXIT, by default origin's branch at the head and branch the case's gh pr view route
 names; FAKE_GIT_MERGE_TREE_EXIT makes `git merge-tree` fail with that exit code; it hands every other git command to the real git.
@@ -111,9 +112,11 @@ MARKER_FOUND_BY_HAND = (
     "which the instruction-file guard reads it from, not the topic-worktree's: the root git rev-parse --show-toplevel "
     "prints when run without the cd this brief puts before other commands")
 STEP_5_START = ("5. Fill in the answers file {path}, which this program wrote with a line \"<n>. \" for each finding "
-                "above: after each number, on the same line, write what you fixed, why the finding does not hold, or, "
-                "for a change moved as step 3 says, the new pull request; further lines of an entry may follow. "
-                "Never commit it: ")
+                "above: after each number, on the same line, open with what you did and go on with the detail: "
+                "\"Fixed:\" and what you fixed, \"Does not hold:\" and why, \"Moved to pull request \" and the new pull "
+                "request, for a change moved as step 3 says, or, for a fix-later finding only, \"Left for the "
+                "follow-up:\" and why, which keeps it in merge-lane-2's follow-up after the merge; further lines of an "
+                "entry may follow. Never commit it: ")
 
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -121,11 +124,14 @@ key = " ".join(sys.argv[1:])
 with open(os.environ["FAKE_GH_CALLS"], "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\n")
 routes = json.load(open(os.environ["FAKE_GH_ROUTES"]))
+earlier_calls = sum(" ".join(json.loads(line)) == key for line in open(os.environ["FAKE_GH_CALLS"])) - 1
 key = next((pattern for pattern in routes if pattern.endswith("*") and key.startswith(pattern[:-1])), key)
 if key not in routes:
     sys.stderr.write("fake gh: unarranged call %r\n" % key)
     sys.exit(1)
 route = routes[key]
+if isinstance(route, list):
+    route = route[min(earlier_calls, len(route) - 1)]
 sys.stdout.write(route.get("stdout", ""))
 sys.stderr.write(route.get("stderr", ""))
 sys.exit(route.get("exit", 0))
@@ -333,11 +339,15 @@ def gh_calls(root):
     return [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
 
 
-def round_record(frozen_head, review_ids, comment_id=900):
-    """An issue comment as GitHub returns it, holding the record --check posts for a round with no commit."""
+def round_record(frozen_head, review_ids, comment_id=900, wording="every finding", settled_comment_ids=None):
+    """An issue comment as GitHub returns it, holding the record --check posts when a round ends; wording "without a
+    commit" is the record earlier versions posted only for a round with no commit, and settled_comment_ids, when
+    given, are the findings the record names as settled."""
+    settled = ("" if settled_comment_ids is None else
+               f" Settled findings' comment ids: {' '.join(map(str, settled_comment_ids)) or 'none'}.")
     return {"id": comment_id, "html_url": f"{URL}#issuecomment-{comment_id}",
-            "body": f"Fix-round answered without a commit: frozen-head {frozen_head}, reviews "
-                    f"{' '.join(map(str, review_ids))}.\nSomething else on the next line."}
+            "body": f"Fix-round answered {wording}: frozen-head {frozen_head}, reviews "
+                    f"{' '.join(map(str, review_ids))}.{settled}\nSomething else on the next line."}
 
 
 def lines(objects):
@@ -448,7 +458,7 @@ def answers_file(root, text):
 # The flag the agent passes once the agent that dispatched it has checked the new shared names.
 CONFIRMED = "--confirm-dispatching-agent-checked-new-shared-names"
 HEADING = "New shared names: send these to the new-name-propose-and-check-fresh-agent subagent"
-GOOD_ANSWERS = "1. Fixed: the error is raised,\n   and a case covers it.\n2. Added the timeout case.\n"
+GOOD_ANSWERS = "1. Fixed: the error is raised,\n   and a case covers it.\n2. Fixed: added the timeout case.\n"
 
 
 def case(name, body):
@@ -503,7 +513,7 @@ def brief_cases(root, repository, base, frozen_head):
           and "entry that starts \"Moved to pull request \"" in out
           and out.index("3. Change nothing else") < out.index("Moved to pull request")
           < out.index("4. Put every change")
-          and "or, for a change moved as step 3 says, the new pull request;" in out
+          and "\"Moved to pull request \" and the new pull request, for a change moved as step 3 says" in out
           and f"{NUMBER} --move-change-to-own-pull-request-cut-new-topic-branch <new topic branch> [<path> ...]" in out
           and f"{NUMBER} --move-change-to-own-pull-request-finish --title <title> --body-file <description file>" in out
           and f"puts you back on {BRANCH}." in out
@@ -1416,7 +1426,7 @@ def check_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, routes_for(fix, reviews), "--check", "--answers", answers)
     check("check: one pushed commit prints the message for merge-lane-2, counting the round's one commit",
           code == 0 and f"New head {fix}, the round's 1 commit on top of the frozen-head {frozen_head}." in out
-          and "2. test.py: Added the timeout case." in out, out + err)
+          and "2. test.py: Fixed: added the timeout case." in out, out + err)
 
     code, out, err = run(root, repository, routes_for(base, reviews), "--check", "--answers", answers)
     check("check: GitHub's head that is neither the commit nor the frozen-head refuses",
@@ -1758,7 +1768,7 @@ def commissioned_reviewer_cases(root, repository, base, frozen_head):
           f"The round's reviews: {URL}#pullrequestreview-5718084175 and {URL}#pullrequestreview-5718075290\n"
           in out, out)
 
-    four_answers = answers_file(root, GOOD_ANSWERS + "3. Fixed.\n4. Reworded.\n")
+    four_answers = answers_file(root, GOOD_ANSWERS + "3. Fixed.\n4. Fixed: reworded.\n")
     code, out, err = run(root, repository, round_0, "--check", "--answers", four_answers)
     check("2213: the check takes an answer to the commissioned reviewer's finding",
           code == 0 and "4 findings answered" in out and f"{bash_guards}: " in out, err + out)
@@ -1777,7 +1787,7 @@ def commissioned_reviewer_cases(root, repository, base, frozen_head):
         **comments_route(5718557027, [pull_request_2213_comment(
             4428404941, "scripts/claude_code_session_transcript_lookup_and_text_search__common.py",
             "**Blocks.** `\\w` is passed to ripgrep unchanged.")])})
-    four_answers = answers_file(root, GOOD_ANSWERS + "3. Fixed.\n4. Reworded.\n")
+    four_answers = answers_file(root, GOOD_ANSWERS + "3. Fixed.\n4. Fixed: reworded.\n")
     code, out, err = run(root, repository, after_push, "--check", "--answers", four_answers)
     check("2213: after the push, the commissioned reviewer's review of the new head is not part of the round",
           code == 0 and "4 findings answered" in out and f"New head {fix}" in out
@@ -1891,6 +1901,11 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
           and f"The round's reviews: {URL}#pullrequestreview-22\n" in out, err + out)
     check("a round answered without a commit counts as a round, so the next one on the same head "
           "is the third and asks for the advisor", code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
+    older_wording = dict(answered, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21],
+                                                                                    wording="without a commit")])}})
+    code, out, err = run(root, repository, older_wording)
+    check("a record in the older wording, answered without a commit, still tells that round's reviews apart",
+          code == 0 and "Blocking findings (1)" in out and "hook.py swallows" not in out, err + out)
     unanswered = dict(answered, **{ISSUE_COMMENTS: {"stdout": lines([round_record("f" * 40, [20, 21])])}})
     code, out, err = run(root, repository, unanswered)
     check("a record of a round on another head leaves both changes-requested reviews of this head in one round",
@@ -1902,15 +1917,41 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     check("check: a round with no commit records on the pull request which reviews it answered",
           code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
           and posts[0][:3] == ["api", f"repos/{{owner}}/{{repo}}/issues/{NUMBER}/comments", "-f"]
-          and posts[0][3].startswith(f"body=Fix-round answered without a commit: frozen-head {frozen_head}, "
-                                     "reviews 20 21.\n")
+          and posts[0][3].startswith(f"body=Fix-round answered every finding: frozen-head {frozen_head}, "
+                                     "reviews 20 21. Settled findings' comment ids: 1 3.\n")
           and f"Posted by scripts/{PROGRAM.name} --check." in posts[0][3]
           and str(PROGRAM.resolve()) not in posts[0][3], err + out + json.dumps(posts))
-    recorded = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21])])}})
+    recorded = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21],
+                                                                                 settled_comment_ids=[1, 3])])}})
     del recorded[ROUND_RECORD_POST + "*"]
     code, out, err = run(root, repository, recorded, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: run again after the record is posted, it prints the message and posts no second record",
           code == 0 and "Send merge-lane-2 this message" in out, err + out)
+    stale = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21],
+                                                                              settled_comment_ids=[1])])}})
+    code, out, err = run(root, repository, stale, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: run again after an answer changed, it posts a corrected record naming the findings now settled",
+          code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
+          and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3], err + out + json.dumps(posts))
+    in_force = round_record(frozen_head, [20, 21], settled_comment_ids=[1, 3])
+    overlapping = dict(one_round, **{ISSUE_COMMENTS: [
+        {"stdout": lines([in_force])},
+        {"stdout": lines([in_force, round_record(frozen_head, [20, 21], comment_id=901, settled_comment_ids=[1])])}]})
+    code, out, err = run(root, repository, overlapping, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: when an overlapping run posts a record settling other findings after this run read the records, "
+          "this run reads them again before deciding and posts a corrected record",
+          code == 0 and len(posts) == 1 and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3],
+          err + out + json.dumps(posts))
+    dismissed = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [19, 20, 21],
+                                                                                  settled_comment_ids=[1, 3])])}})
+    code, out, err = run(root, repository, dismissed, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: run again after one of the recorded reviews dropped out of the round, it posts a corrected record "
+          "naming the fewer reviews, which supersedes the earlier record",
+          code == 0 and len(posts) == 1 and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3],
+          err + out + json.dumps(posts))
     failing = dict(one_round, **{ROUND_RECORD_POST + "*": {"exit": 1, "stderr": "HTTP 403"}})
     code, out, err = run(root, repository, failing, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: when the record cannot be posted, it fails with exit 2 and prints no message for merge-lane-2",
@@ -1918,9 +1959,11 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     fix = commit_file(repository, "hook.py", "fixed\n", "fix")
     code, out, err = run(root, repository, routes_for(fix, [reviewer, first], review_id=21) | comments_route(20, []),
                          "--check", "--answers", answers_file(root, GOOD_ANSWERS))
-    check("check: a round that pushed a commit posts no record",
-          code == 0 and f"New head {fix}" in out
-          and not any("-f" in call for call in gh_calls(root)), err + out)
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: a round that pushed a commit records on the pull request which reviews it answered",
+          code == 0 and f"New head {fix}" in out and len(posts) == 1
+          and posts[0][3].startswith(f"body=Fix-round answered every finding: frozen-head {frozen_head}, "
+                                     "reviews 20 21. Settled findings' comment ids: 1 3.\n"), err + out + json.dumps(posts))
     git(repository, "reset", "-q", "--hard", frozen_head)
     del base
 
@@ -2213,7 +2256,7 @@ PARTLY_MAIN = "".join(f"line {n}\n" for n in range(1, 21))
 PARTLY_FROZEN = PARTLY_MAIN.replace("line 2\n", "line 2 kept\n").replace("line 18\n", "line 18 moved\n")
 PARTLY_KEPT_ONLY = PARTLY_MAIN.replace("line 2\n", "line 2 kept\n")
 PARTLY_MOVED_ONLY = PARTLY_MAIN.replace("line 18\n", "line 18 moved\n")
-ANSWERS_TEXT = "1. Fixed.\n2. Moved.\n"
+ANSWERS_TEXT = "1. Fixed.\n2. Does not hold: moved.\n"
 # Stands in for scripts/run-all-test-suites.py in the scratch repository.
 FAKE_TESTS = 'import os, sys\nsys.exit(int(os.environ.get("FAKE_TESTS_EXIT", "0")))\n'
 # A git that leaves a branch in place on git branch -D, so the program's check that the branch is gone can fail.
@@ -3321,12 +3364,47 @@ def fix_later_cases(root, repository, base, frozen_head):
     fix = commit_file(repository, "nit.txt", "the name\n", "fix the nit")
     code, out, err = run(root, repository, dict(one_later, **{PR_VIEW: {"stdout": json.dumps(
         {"url": URL, "headRefOid": fix, "headRefName": BRANCH})}}),
-        "--check", "--answers", answers_file(root, GOOD_ANSWERS + "3. Spelt the name right.\n"))
+        "--check", "--answers", answers_file(root, GOOD_ANSWERS + "3. Fixed: spelt the name right.\n"))
     check("fix-later: --check passes with an answer to the fix-later finding, lists no file it names, and marks its "
           "line in the message for merge-lane-2",
           code == 0 and "3 findings answered" in out and "no finding names" not in out
-          and "2. test.py: Added the timeout case.\n" in out
-          and "3. nit.txt:20 (fix-later): Spelt the name right." in out, err + out)
+          and "2. test.py: Fixed: added the timeout case.\n" in out
+          and "3. nit.txt:20 (fix-later): Fixed: spelt the name right." in out, err + out)
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("fix-later: the round record names the comment ids of the findings the round settled",
+          len(posts) == 1 and "Settled findings' comment ids: 1 3 6.\n" in posts[0][3], json.dumps(posts))
+    pushed = dict(one_later, **{PR_VIEW: {"stdout": json.dumps({"url": URL, "headRefOid": fix, "headRefName": BRANCH})}})
+    code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
+        root, GOOD_ANSWERS + "3. Left for the follow-up: the name is spelt the same in another file.\n"))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("fix-later: a fix-later finding left for the follow-up passes and is not named as settled, so it stays in "
+          "merge-lane-2's follow-up after the merge",
+          code == 0 and "3 findings answered" in out and len(posts) == 1
+          and "Settled findings' comment ids: 1 3.\n" in posts[0][3], err + out + json.dumps(posts))
+    code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
+        root, "1. Fixed: the error is raised.\n2. Added the timeout case.\n3. Fixed: spelt the name right.\n"))
+    check("fix-later: --check refuses an entry that does not open with what the round did, naming the entry and "
+          "the openings",
+          code == 1 and "has entry 2, which does not open with one of" in err
+          and '"Fixed", "Does not hold", "Moved to pull request", "Left for the follow-up"' in err, err + out)
+    code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
+        root, "1. fixed: the error is raised.\n2. LEFT FOR THE FOLLOW-UP: later.\n3. Fixed: spelt the name right.\n"))
+    check("fix-later: --check refuses a blocking finding left for the follow-up, reading the opening in any case",
+          code == 1 and "leaves blocking finding 2 for the follow-up" in err, err + out)
+    settled_record = dict(pushed, **{ISSUE_COMMENTS: {"stdout": lines([{
+        "id": 901, "body": "Fix-round answered every finding: frozen-head " + frozen_head + ", reviews "
+                           + "11. Settled findings' comment ids: 1 3 6.\n"}])}})
+    code, out, err = run(root, repository, settled_record, "--check", "--answers", answers_file(
+        root, GOOD_ANSWERS + "3. Left for the follow-up: the name is spelt the same in another file.\n"))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("fix-later: a rerun that turns a settled answer into one left for the follow-up posts a corrected record "
+          "that no longer names that finding",
+          code == 0 and len(posts) == 1 and "Settled findings' comment ids: 1 3.\n" in posts[0][3],
+          err + out + json.dumps(posts))
+    code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
+        root, GOOD_ANSWERS + "3. Fixed paths still fail elsewhere, so this waits.\n"))
+    check("fix-later: --check refuses an entry whose first word is an opening without its delimiter",
+          code == 1 and "has entry 3, which does not open with one of" in err, err + out)
 
 
 REPLACED_NUMBER = 5

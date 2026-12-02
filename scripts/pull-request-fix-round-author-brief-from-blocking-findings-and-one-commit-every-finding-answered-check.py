@@ -16,9 +16,14 @@ DISMISSED, and apart from those a round record names that does not name that lat
 commissioned reviewer posts its review as a comment, before merge-lane-2's, and merge-lane-2 may
 split its own review of one head into several changes-requested reviews, or re-post an earlier
 one's blockers in a later one. The brief names that latest review first. A round record is a pull request comment whose first line matches
-ROUND_RECORD_PATTERN; --check posts one when a round ends with no commit, naming the frozen-head
-and the round's reviews, because nothing else on GitHub tells that round's reviews apart from those
-of a later round on the same head. The round's number counts merge-lane-2's changes-requested
+ROUND_RECORD_PATTERN; --check posts one when a round ends, naming the frozen-head and the round's
+reviews, because nothing else on GitHub tells that round's reviews apart from those of a later round on
+the same head. A record matching ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN also names the review comment ids
+of the findings the round settled, those whose answer opens with one of ANSWER_OPENINGS_THAT_SETTLE_A_FINDING;
+pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py leaves exactly those comments out of
+its #follow_up_request block, by the records round_records_in_force() keeps, where a record supersedes every earlier record naming any of its reviews; a rerun of --check whose answers settle other findings than the record in force lists posts a corrected one. A finding answered with ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP is not named, so it
+stays in the block, and a finding moved into a review's body has no comment id, so it stays too. A record in
+the older wording, "answered without a commit", names no findings. The round's number counts merge-lane-2's changes-requested
 reviews, taking as one those of the same commit that no round record tells apart. The blocking
 findings are the round's reviews' inline comments whose body starts with a match of
 BLOCKING_MARKER_PATTERN, and, in a review merge-lane-2's account posted, each such comment the
@@ -96,7 +101,8 @@ that changes the code it describes names a commit earlier than the overview edit
 one git merge-tree --write-tree makes of its two parents with no conflict, since a conflict resolved by hand,
 or any other change made in the merge, would not show in a review of the fix commit; a conflict sends the
 pull request to the replace route. The answers file holds one entry per blocking finding
-and per fix-later finding, each starting "<n>. " on its own line; an entry that starts with MOVED_TO_PULL_REQUEST_PREFIX_PATTERN,
+and per fix-later finding, each starting "<n>. " on its own line, then one of ANSWER_OPENINGS_THAT_SETTLE_A_FINDING
+or, for a fix-later finding, ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP, in any case, or --check refuses it; an entry that starts with MOVED_TO_PULL_REQUEST_PREFIX_PATTERN,
 in any case, must go on with MOVED_TO_PULL_REQUEST_PATTERN naming a pull request gh pr view finds, or --check refuses it;
 --check also refuses when, for any file of that pull request's gh pr diff, the file's whole patch reversed
 applies cleanly to the checked commit's tree, since the moved change is then still on this branch. A file
@@ -241,14 +247,20 @@ FIX_LATER_MARKS_READ = (NIT_MARK, RETIRED_FIX_IN_MAINTENANCE_NIT_REVIEW_COMMENT_
 OUTSIDE_THE_DIFF_HEADING = "Comments on lines outside this pull request's diff:"
 OUTSIDE_THE_DIFF_LINE_PATTERN = re.compile(r"^- `(?P<path>[^`]+):(?P<line>\d+)`: (?P<body>.*)$")
 OUTSIDE_THE_DIFF_CONTINUATION_INDENT = "  "
-ROUND_RECORD_FORMAT = ("Fix-round answered without a commit: frozen-head {frozen_head}, reviews {review_ids}.\n"
+ROUND_RECORD_FORMAT = ("Fix-round answered every finding: frozen-head {frozen_head}, reviews {review_ids}. "
+                       "Settled findings' comment ids: {settled_comment_ids}.\n"
                        "Posted by {program} --check. A changes-requested review of the same head posted "
                        "after this comment starts a new fix-round.")
-ROUND_RECORD_PATTERN = re.compile(r"Fix-round answered without a commit: frozen-head ([0-9a-f]+), "
+ROUND_RECORD_PATTERN = re.compile(r"Fix-round answered (?:without a commit|every finding): frozen-head ([0-9a-f]+), "
                                   r"reviews (\d+(?: \d+)*)\.")
+ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN = re.compile(
+    r"Fix-round answered every finding: frozen-head ([0-9a-f]+), reviews (\d+(?: \d+)*)\. "
+    r"Settled findings' comment ids: (none|\d+(?: \d+)*)\.")
+ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP = "Left for the follow-up"
 ANSWER_START_PATTERN = re.compile(r"^(\d+)\.\s+(\S.*)$")
 ANSWER_PLACEHOLDER_LINE_PATTERN = re.compile(rb"^\s*\d+\.\s*$")
 MOVED_TO_PULL_REQUEST_PREFIX = "Moved to pull request "
+ANSWER_OPENINGS_THAT_SETTLE_A_FINDING = ("Fixed", "Does not hold", MOVED_TO_PULL_REQUEST_PREFIX.rstrip())
 MOVED_TO_PULL_REQUEST_PREFIX_PATTERN = re.compile(
     re.escape(MOVED_TO_PULL_REQUEST_PREFIX.rstrip()) + r"\b", re.IGNORECASE)
 MOVED_TO_PULL_REQUEST_PATTERN = re.compile(
@@ -434,23 +446,48 @@ def pull_request(number):
             (facts.get("author") or {}).get("login"))
 
 
-def round_records(number):
-    """(frozen-head, set of review ids) for each round record on the pull request, oldest first."""
-    comments = gh_json_lines(["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{number}/comments",
-                              "--jq", ".[]"])
+def round_records_read_from_issue_comments(comments):
+    """(frozen-head, set of review ids, set of settled comment ids or None) for each round record among the pull
+    request's issue comments, oldest first; a record in the older wording names no settled ids, so None."""
     records = []
     for comment in comments:
-        match = ROUND_RECORD_PATTERN.match(comment.get("body") or "")
+        body = comment.get("body") or ""
+        match = ROUND_RECORD_PATTERN.match(body)
         if match:
-            records.append((match.group(1), {int(review_id) for review_id in match.group(2).split()}))
+            settled = ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN.match(body)
+            records.append((match.group(1), {int(review_id) for review_id in match.group(2).split()},
+                            None if not settled else set() if settled.group(3) == "none"
+                            else {int(comment_id) for comment_id in settled.group(3).split()}))
     return records
+
+
+def round_records_in_force(records):
+    """The records naming settled ids that no later such record supersedes: a record replaces every earlier one
+    that names any of its reviews, whatever else either names, so a corrected record wins even when it names
+    fewer reviews than the record it corrects."""
+    in_force = []
+    for head, review_ids, settled in records:
+        if settled is not None:
+            in_force = [record for record in in_force if not record[1] & review_ids] + [(head, review_ids, settled)]
+    return in_force
+
+
+def finding_comment_ids_settled_by_round_records(records):
+    """The review comment ids the round records in force name as settled."""
+    return set().union(*(settled for _head, _review_ids, settled in round_records_in_force(records)))
+
+
+def round_records(number):
+    """round_records_read_from_issue_comments for the pull request, as GitHub holds them now."""
+    return round_records_read_from_issue_comments(gh_json_lines(
+        ["api", "--paginate", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "--jq", ".[]"]))
 
 
 def round_count(requested_reviews, records):
     """Changes-requested reviews of one commit are one round, until a round record names some of them."""
     def round_key(review):
         commit = review.get("commit_id")
-        naming = [index for index, (head, review_ids) in enumerate(records)
+        naming = [index for index, (head, review_ids, _settled) in enumerate(records)
                   if head == commit and review.get("id") in review_ids]
         return commit, naming[0] if naming else None
     return len({round_key(review) for review in requested_reviews})
@@ -510,7 +547,7 @@ def round_reviews(number, pull_request_author_login, reviewer_login):
                and merge_lane_review_verdict_from_review_state_or_comment_review_first_line(
                    review, pull_request_author_login, reviewer_login) != "APPROVE"
                for _, review in own[requested[-1] + 1:]):
-            on_head = [review_ids for head, review_ids in records if head == frozen_head]
+            on_head = [review_ids for head, review_ids, _settled in records if head == frozen_head]
             recorded = any(anchor.get("id") in review_ids for review_ids in on_head)
             earlier_rounds = set().union(*(review_ids for review_ids in on_head
                                            if anchor.get("id") not in review_ids))
@@ -781,7 +818,7 @@ def round_facts(number, reviewer_login):
                              and does_merge_lane_review_ask_for_fix_round(review, author, reviewer_login)), anchor)
     return (url, head, branch, review_links(latest_first(anchor, reviews)), frozen_head,
             findings, fix_later, fix_round_number,
-            None if recorded else [review.get("id") for review in reviews], anchor.get("submitted_at"),
+            [review.get("id") for review in reviews], anchor.get("submitted_at"),
             first_requesting.get("id"), frozen_head_review_ids, merge_lane)
 
 
@@ -1191,8 +1228,11 @@ def print_brief(number, reviewer_login):
         "your own. The one other commit a round may have is the one nn-architecture-overview commit the check "
         "in step 6 asks for when the round changes code an overview of the pull request describes.",
         f"5. Fill in the answers file {answers_path}, which this program wrote with a line \"<n>. \" for each "
-        "finding above: after each number, on the same line, write what you fixed, why the finding does not hold, "
-        "or, for a change moved as step 3 says, the new pull request; further lines of an entry may follow. "
+        "finding above: after each number, on the same line, open with what you did and go on with the detail: "
+        f"\"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[0]}:\" and what you fixed, \"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[1]}:\" "
+        f"and why, \"{MOVED_TO_PULL_REQUEST_PREFIX}\" and the new pull request, for a change moved as step 3 says, "
+        f"or, for a fix-later finding only, \"{ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP}:\" and why, which keeps it in "
+        "merge-lane-2's follow-up after the merge; further lines of an entry may follow. "
         "Never commit it: "
         "the branch's .gitignore may not leave it out, and the check in step 6 refuses a commit "
         "that holds it.",
@@ -1209,9 +1249,9 @@ def print_brief(number, reviewer_login):
         "round's head; do what it prints.",
         f"7. When it passes with a commit not yet pushed, push once, with: {in_worktree}git push origin HEAD:{shlex.quote(branch)}",
         "   Then run the same check command "
-        f"again. When it passes and prints a message for {merge_lane}, which it does at once if you "
-        "made no commit, after recording on the pull request, in a comment, which reviews this round "
-        f"answered, send that message to {merge_lane} with SendMessage.",
+        f"again. When it passes, it records on the pull request, in a comment, which reviews this round "
+        f"answered, and prints a message for {merge_lane}, at once if you made no commit; send that message to "
+        f"{merge_lane} with SendMessage. Post no comment of your own about the round.",
         "8. If anything fails after the push, do not push again or rewrite the branch: tell "
         f"{merge_lane} with SendMessage what failed, and the next fix-round takes it.",
         "   If the push itself fails, do not retry it by force or rewrite the branch: tell "
@@ -1257,6 +1297,46 @@ def read_answers(path, blocking_count, fix_later_count):
                       "Give each finding, numbered as the brief numbers it, exactly one entry "
                       "starting \"<n>. \" on its own line.")
     return {number: " ".join(parts) for number, parts in sorted(answers.items())}
+
+
+def answer_opening(answer):
+    """The opening of ANSWER_OPENINGS_THAT_SETTLE_A_FINDING or ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP the answer
+    starts with, in any case, followed by its delimiter, or None: a colon, a full stop or the end of the entry,
+    or for MOVED_TO_PULL_REQUEST_PREFIX a space or a colon, so "Fixed paths still fail" opens with none."""
+    for opening in (*ANSWER_OPENINGS_THAT_SETTLE_A_FINDING, ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP):
+        delimiter = "[ :]" if opening == MOVED_TO_PULL_REQUEST_PREFIX.rstrip() else r"(?:[:.]|$)"
+        if re.match(re.escape(opening) + delimiter, answer, re.IGNORECASE):
+            return opening
+    return None
+
+
+def refuse_answer_without_its_opening(answers, path, blocking_count):
+    """Each entry opens with what it did to its finding, which the round record and the follow-up block read; a
+    blocking finding cannot be left for the follow-up, since it holds the merge."""
+    openings = ", ".join(f'"{opening}"' for opening in
+                         (*ANSWER_OPENINGS_THAT_SETTLE_A_FINDING, ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP))
+    for index, answer in answers.items():
+        opening = answer_opening(answer)
+        if opening is None:
+            raise Refused(f"The answers file {path} has entry {index}, which does not open with one of {openings}. "
+                          "The round record names the findings the round settled by that opening, and merge-lane-2's "
+                          "follow-up after the merge asks again for every other one.\n"
+                          f"Make entry {index} start, after its number, with the opening that says what you did, "
+                          "then run the check again.")
+        if opening == ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP and index <= blocking_count:
+            raise Refused(f"The answers file {path} leaves blocking finding {index} for the follow-up, but a "
+                          "blocking finding holds the merge until this round settles it.\n"
+                          f"Fix it, or say why it does not hold, and make entry {index} start with "
+                          f"\"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[0]}:\" or \"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[1]}:\", "
+                          "then run the check again.")
+
+
+def settled_finding_comment_ids(answers, findings):
+    """The review comment ids of the findings whose answer settles them; a finding moved into a review's body has
+    no id, so it is not named."""
+    return [findings[index - 1]["id"] for index, answer in answers.items()
+            if answer_opening(answer) in ANSWER_OPENINGS_THAT_SETTLE_A_FINDING
+            and isinstance(findings[index - 1].get("id"), int)]
 
 
 def refuse_moved_to_missing_pull_request(answers, path):
@@ -1670,13 +1750,14 @@ def check_round(number, reviewer_login, answers_path, commit_name,
                 confirm_dispatching_agent_checked_new_shared_names,
                 overview_claim_check_report_directory):
     (url, _github_head, branch, review_link, frozen_head, blocking, fix_later,
-     _fix_round_number, unrecorded_review_ids, review_submitted_at, _round_review_id,
+     _fix_round_number, round_review_ids, review_submitted_at, _round_review_id,
      _frozen_head_review_ids, merge_lane) = round_facts(number, reviewer_login)
     findings = blocking + fix_later
     answers_path = answers_path or default_answers_path(number)
     refuse_outside_topic_worktree(number, reviewer_login, branch)
     answers = read_answers(answers_path, len(blocking), len(fix_later))
     refuse_answers_written_before_review(answers_path, review_submitted_at, review_link, merge_lane)
+    refuse_answer_without_its_opening(answers, answers_path, len(blocking))
     refuse_moved_to_missing_pull_request(answers, answers_path)
     commit = git(["rev-parse", "--verify", f"{commit_name}^{{commit}}"]).strip()
     refuse_moved_change_still_here(answers, commit, answers_path, merge_lane)
@@ -1752,9 +1833,13 @@ def check_round(number, reviewer_login, answers_path, commit_name,
     if recorded_suites:
         message += ["nn-test-suites that fail at the frozen-head too, so not because of this round: "
                     + ", ".join(recorded_suites) + "."]
-    if commit == frozen_head and unrecorded_review_ids:
+    settled = settled_finding_comment_ids(answers, findings)
+    # A rerun after an answer changed posts a corrected record, which supersedes the record it corrects. The records
+    # are read again here, not kept from the run's start: another --check run may have posted one during the suites.
+    if (frozen_head, set(round_review_ids), set(settled)) not in round_records_in_force(round_records(number)):
         gh(["api", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-f", "body=" + ROUND_RECORD_FORMAT.format(
-            frozen_head=frozen_head, review_ids=" ".join(map(str, unrecorded_review_ids)),
+            frozen_head=frozen_head, review_ids=" ".join(map(str, round_review_ids)),
+            settled_comment_ids=" ".join(map(str, settled)) or "none",
             program=f"scripts/{Path(PROGRAM).name}")])
     lines += ["", f"Send {merge_lane} this message with SendMessage:", "", *message]
     print("\n".join(lines))

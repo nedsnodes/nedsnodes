@@ -2226,10 +2226,11 @@ PRINT_BLOCK = "print-follow-up-request-block-from-merge-lane-2-reviews"
 
 
 def print_block(reviews, comments, gh_failure=None, read_back=None, description="", replaced=None,
-                author="another-seat-account"):
+                author="another-seat-account", issue_comments=None):
     """Run PRINT_BLOCK in process, gh answering with reviews and comments as one page each, or raising
     gh_failure; read_back replaces the block parser. `replaced` maps a replaced pull request's number to its
-    (description, reviews, comments); author is the login gh pr view prints for the pull request's author.
+    (description, reviews, comments); author is the login gh pr view prints for the pull request's author;
+    issue_comments maps a pull request's number to its conversation comments, none when left out.
     Return (exit code, stdout, stderr)."""
     pull_requests = {NUMBER: (description, reviews, comments), **(replaced or {})}
 
@@ -2240,6 +2241,9 @@ def print_block(reviews, comments, gh_failure=None, read_back=None, description=
             return (pull_requests[int(arguments[2])][0] if "body" in arguments else TITLE) + "\n"
         if gh_failure:
             raise gh_failure
+        issue_path = next((argument for argument in arguments if "/issues/" in argument), None)
+        if issue_path:
+            return json.dumps([(issue_comments or {}).get(int(issue_path.split("/issues/")[1].split("/")[0]), [])])
         _description, pull_request_reviews, pull_request_comments = pull_requests[
             int(next(argument for argument in arguments if "/pulls/" in argument).split("/pulls/")[1].split("/")[0])]
         page = (pull_request_reviews if any(argument.endswith("/reviews?per_page=100") for argument in arguments)
@@ -2256,6 +2260,87 @@ def print_block(reviews, comments, gh_failure=None, read_back=None, description=
     finally:
         program.gh, program.parse_follow_up_request_blocks_from_message_text = saved_gh, saved_parser
     return code, out.getvalue(), err.getvalue()
+
+
+def round_record_comment(review_ids, settled_comment_ids=(), wording="every finding"):
+    """A pull request conversation comment holding the fix-round program's round record for review_ids, naming
+    settled_comment_ids as the findings the round settled; wording "without a commit" is the older record, which
+    names none."""
+    settled = (f" Settled findings' comment ids: {' '.join(map(str, settled_comment_ids)) or 'none'}."
+               if wording == "every finding" else "")
+    return {"id": 700, "body": f"Fix-round answered {wording}: frozen-head {'a' * 40}, reviews "
+                               f"{' '.join(map(str, review_ids))}.{settled}\nPosted by the fix-round program's --check."}
+
+
+def test_print_block_leaves_out_findings_a_fix_round_settled():
+    # Pull request 6143's shape: round 1's changes-requested review graded two findings fix-later, the fix-round
+    # fixed both, and the approving review of the fix graded a new one.
+    reviews = [merge_lane_review(1, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**"),
+               merge_lane_review(2)]
+    comments = [merge_lane_comment(10, 1, "**Blocks** Fix the false success."),
+                merge_lane_comment(11, 1, "**fix-later** (Codex finding 595d817ba829.) Check the exact stub."),
+                merge_lane_comment(12, 1, "**fix-later** (Codex finding 6a42a72dc46d.) Name the case.", line=7),
+                merge_lane_comment(13, 2, "**fix-later** (Codex finding 957f72454904.) Give the test a fresh launch.")]
+    new_finding = ("1. fix-later: `scripts/thing.py:3`: (Codex finding 957f72454904.) Give the test a fresh "
+                   "launch.\n")
+    code, out, err = print_block(reviews, comments,
+                                 issue_comments={NUMBER: [round_record_comment([1], [10, 11, 12])]})
+    check(f"{PRINT_BLOCK} leaves out the findings a round record names as settled",
+          code == 0 and err == "" and out == f"#follow_up_request pull request {NUMBER}\n" + new_finding, out + err)
+    code, out, err = print_block(reviews, comments, issue_comments={NUMBER: [round_record_comment([1], [10, 11])]})
+    check(f"{PRINT_BLOCK} keeps a finding of a recorded review that the round left for the follow-up",
+          code == 0 and "595d817ba829" not in out and "6a42a72dc46d" in out and "957f72454904" in out, out + err)
+    corrected = [round_record_comment([1], [10, 11, 12]), round_record_comment([1], [10, 11])]
+    code, out, err = print_block(reviews, comments, issue_comments={NUMBER: corrected})
+    check(f"{PRINT_BLOCK} reads a review from its latest round record, so a corrected record that leaves a finding "
+          "for the follow-up keeps it in the block",
+          code == 0 and "595d817ba829" not in out and "6a42a72dc46d" in out and "957f72454904" in out, out + err)
+    fewer = [round_record_comment([1, 2], [10, 11, 12]), round_record_comment([2], [])]
+    code, out, err = print_block(reviews, comments, issue_comments={NUMBER: fewer})
+    check(f"{PRINT_BLOCK} lets a corrected record that names fewer reviews supersede the record it corrects, so the "
+          "findings it no longer settles stay in the block",
+          code == 0 and "595d817ba829" in out and "6a42a72dc46d" in out and "957f72454904" in out, out + err)
+    code, out, err = print_block(reviews, comments,
+                                 issue_comments={NUMBER: [round_record_comment([1], wording="without a commit")]})
+    check(f"{PRINT_BLOCK} keeps every finding for a record in the older wording, which names none settled",
+          code == 0 and "595d817ba829" in out and "6a42a72dc46d" in out and "957f72454904" in out, out + err)
+    # A later review that still wants a settled finding posts it again.
+    reposted = comments[:2] + [merge_lane_comment(14, 2, "**fix-later** (Codex finding 595d817ba829.) "
+                                                         "Check the exact stub.")]
+    code, out, err = print_block(reviews, reposted, issue_comments={NUMBER: [round_record_comment([1], [10, 11])]})
+    check(f"{PRINT_BLOCK} prints a settled finding that a later review posts again",
+          code == 0 and out == (f"#follow_up_request pull request {NUMBER}\n"
+                                "1. fix-later: `scripts/thing.py:3`: (Codex finding 595d817ba829.) "
+                                "Check the exact stub.\n"), out + err)
+    unmarked = comments + [merge_lane_comment(15, 1, "Plain words with no mark.", line=9)]
+    code, out, err = print_block(reviews, unmarked,
+                                 issue_comments={NUMBER: [round_record_comment([1], [10, 11, 12])]})
+    check(f"{PRINT_BLOCK} still refuses a comment with no category mark in a review a round record names",
+          code == 1 and out == "" and "scripts/thing.py:9" in err and "does not open with a category mark" in err,
+          out + err)
+    withdrawn = [merge_lane_review(1, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**"),
+                 merge_lane_review(2, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**"),
+                 merge_lane_review(3)]
+    code, out, err = print_block(withdrawn, [merge_lane_comment(20, 1, "**Blocks** Fix the false success."),
+                                             merge_lane_comment(21, 1, "**fix-later** Recheck the cache."),
+                                             merge_lane_comment(22, 2, "**Blocks** Fix the read-back."),
+                                             merge_lane_comment(23, 2, "**dropped** Recheck the cache.")],
+                                 issue_comments={NUMBER: [round_record_comment([2], [22])]})
+    check(f"{PRINT_BLOCK} applies a recorded review's drop of an earlier finding",
+          code == 0 and out == "" and err == "", out + err)
+    # A replacement's first round records the findings it carried from the pull request it replaces.
+    replaced = {41: ("", [merge_lane_review(5, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**"),
+                          merge_lane_review(6, state="CHANGES_REQUESTED", body="REQUEST_CHANGES\n\n**Blocking: 1**")],
+                     [merge_lane_comment(50, 5, "**fix-later** Settled by the replacement's first round."),
+                      merge_lane_comment(51, 6, "**fix-later** Settled by a round on the replaced pull request.",
+                                         line=8)])}
+    code, out, err = print_block(reviews, comments[:1], replaced=replaced,
+                                 description="#replaces https://github.com/nedsnodes/nedsnodes/pull/41",
+                                 issue_comments={NUMBER: [round_record_comment([1], [10, 50])],
+                                                 41: [round_record_comment([6], [51])]})
+    check(f"{PRINT_BLOCK} leaves out a carried finding the replacement's record settles, and one a replaced pull "
+          "request's own record settles",
+          code == 0 and out == "" and err == "", out + err)
 
 
 NEW_ID_REFUSAL = "worded as 1 earlier finding(s) but with new Codex finding ids"
@@ -3091,6 +3176,7 @@ def test_tick_and_file():
 
 
 for test in (test_help, test_block_parsing, test_print_block, test_print_block_exact_restatements_and_new_id_lookalikes,
+             test_print_block_leaves_out_findings_a_fix_round_settled,
              test_print_block_with_replaced_pull_requests, test_brief_text, test_no_saved_block, test_start,
              test_open_refusals, test_open, test_build_pull_request_description_ending_with_follow_up_request_line,
              test_new_shared_names_wait_for_the_dispatching_agent,
