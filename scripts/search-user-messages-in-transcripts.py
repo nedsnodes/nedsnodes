@@ -32,10 +32,10 @@ import time
 from pathlib import Path
 
 _claude_code_session_transcript_lookup_and_text_search_common_spec = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_lookup_and_text_search_common",
-    Path(__file__).resolve().parent / "claude-code-session-transcript-lookup-and-text-search-common.py")
-claude_code_session_transcript_lookup_and_text_search_common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
-_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search_common)
+    "claude_code_session_transcript_lookup_and_text_search__common",
+    Path(__file__).resolve().parent / "claude_code_session_transcript_lookup_and_text_search__common.py")
+claude_code_session_transcript_lookup_and_text_search__common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
+_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search__common)
 
 # The programs that write the prompts a supervised agent-session starts or resumes with. Their own
 # constants recognize those prompts, so a prompt they add or reword cannot slip past this reader.
@@ -299,7 +299,7 @@ def claude_code_session_transcript_paths_prefilter_on_raw_json(projects_dir, pat
 
     Every path is kept when a pattern is not plain text, or the search fails, so a prefilter
     never drops a transcript that holds a match."""
-    prefilters = [claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcript_raw_json_ripgrep_prefilter_pattern_from_search_text_or_none_when_not_plain_text(pattern)
+    prefilters = [claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcript_raw_json_ripgrep_prefilter_pattern_from_search_text_or_none_when_not_plain_text(pattern)
                   for pattern in patterns]
     if not paths:
         return paths, ""
@@ -309,7 +309,7 @@ def claude_code_session_transcript_paths_prefilter_on_raw_json(projects_dir, pat
     groups = [[prefilter] for prefilter in prefilters] if all_terms else [prefilters]
     kept = {os.path.normpath(path) for path in paths}
     for group in groups:
-        found, problems = claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcripts_matching_any_pattern_ignoring_case(
+        found, problems = claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcripts_matching_any_pattern_ignoring_case(
             [projects_dir], group, include_subagents=False)
         if problems:
             return paths, (f"every transcript was read, because the search that picks the transcripts to read "

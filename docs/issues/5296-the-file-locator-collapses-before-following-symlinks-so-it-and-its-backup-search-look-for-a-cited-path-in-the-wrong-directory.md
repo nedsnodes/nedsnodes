@@ -41,3 +41,11 @@ On main, the backup search already resolves a path the way the system does: pull
 3. Add test cases to `scripts/locate-file-copies-across-machines-test.py` for each of the three forms in the reproduction: an absolute path, a path relative to the current directory, and a path on the other machine, each with `link` a symlink to `real/inner`. Each case checks both the path the locator searches and the path it passes to the backup search. Change the existing case at line 1990 of that test file, which builds its expected path with `os.path.normpath(cwd / query)`, to expect the resolved path.
 
 The owner is agent-instructions-editor, which took this issue on 2026-11-27.
+
+## Provisional additions (not yet vetted by the user)
+
+**Task #632 of agent-seat agent-instructions-editor: Pull request #5377 (nn-head-commit 8b76986b) conflicts with main: replace it with a new pull request**
+
+Moved here from that agent-seat's task list at a session-handoff.
+
+    5377 replacement stopped 2026-12-02: it moves _placed_as_the_system_places_it into the locator, but main 542a386d0 changed that function to refuse unreachable paths, raising a backup-finder error class. Redo on main: move the function with main's refusal intact (a locator-side error class), with a test; then #replaces 5377. Repoint #553.

@@ -49,15 +49,15 @@ import time
 from pathlib import Path, PurePosixPath
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 _many_inputs_spec = importlib.util.spec_from_file_location(
-    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code_common",
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "repeatable-command-line-option-each-input-run-with-its-output-under-input-name-header-and-highest-exit-code-common.py")
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common.py")
 many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
 _many_inputs_spec.loader.exec_module(many_inputs)
 
@@ -65,6 +65,8 @@ DEFAULT_BASE = "origin/main"
 DEFAULT_FETCH_REMOTE = "origin"
 GITHUB_UNKNOWN_READS = 6
 GITHUB_UNKNOWN_SLEEP_SECONDS = 10
+GITHUB_MERGEABLE_READ_FIELDS = "mergeable,headRefOid,baseRefName"
+GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS = "CHANGED_BETWEEN_READS"
 # How many remote branches holding a branch's commits the merge answer names.
 HOLDER_BRANCHES_NAMED = 2
 
@@ -424,19 +426,30 @@ def github_base_branch(pull_request, runner=run):
     return out if status == 0 and out else None
 
 
-def github_mergeable(pull_request, runner=run, sleep=time.sleep,
+def github_mergeable(pull_request, head, base_branch, runner=run, sleep=time.sleep,
                      reads=GITHUB_UNKNOWN_READS,
                      sleep_seconds=GITHUB_UNKNOWN_SLEEP_SECONDS):
-    """Return (verdict, reads), polling past UNKNOWN; None means gh failed."""
+    """Return (verdict, reads), polling past UNKNOWN; None means gh failed, and
+    GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS that a read found the pull
+    request's head other than `head` or its base branch other than `base_branch`."""
     verdict = None
     for attempt in range(1, reads + 1):
         status, out = runner([
             "gh", "pr", "view", str(pull_request),
-            "--json", "mergeable", "-q", ".mergeable",
+            "--json", GITHUB_MERGEABLE_READ_FIELDS,
         ])
         if status != 0:
             return None, attempt
-        verdict = out
+        try:
+            answer = json.loads(out)
+            verdict, read_head, read_base = (
+                answer["mergeable"], answer["headRefOid"], answer["baseRefName"])
+        except (ValueError, TypeError, KeyError):
+            return None, attempt
+        # A pull request pushed or retargeted between reads has a mergeable
+        # about another merge than the one this run checks.
+        if read_head != head or read_base != base_branch:
+            return GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS, attempt
         if verdict in ("CONFLICTING", "MERGEABLE"):
             return verdict, attempt
         if attempt < reads:
@@ -444,7 +457,7 @@ def github_mergeable(pull_request, runner=run, sleep=time.sleep,
     return verdict or "UNKNOWN", reads
 
 
-def github_verdict_for_base(pull_request, base, base_branch, lines,
+def github_verdict_for_base(pull_request, head, base, base_branch, lines,
                             runner=run, sleep=time.sleep,
                             reads=GITHUB_UNKNOWN_READS,
                             sleep_seconds=GITHUB_UNKNOWN_SLEEP_SECONDS):
@@ -471,7 +484,8 @@ def github_verdict_for_base(pull_request, base, base_branch, lines,
             "cannot overrule git about merging into %s; this verdict is git's "
             "alone. Say so in the pull request." % (github_base, base))
         return False, 0
-    return github_mergeable(pull_request, runner, sleep, reads, sleep_seconds)
+    return github_mergeable(pull_request, head, base_branch, runner, sleep,
+                            reads, sleep_seconds)
 
 
 def unresolved_lines(side, rev):
@@ -917,12 +931,18 @@ def check(head, base, pull_request=None, runner=run, sleep=time.sleep,
                    commit_label(head_hash, runner)))
         else:
             verdict, taken = github_verdict_for_base(
-                pull_request, base, base_branch_name(base_full_ref, remote),
+                pull_request, head_hash, base, base_branch_name(base_full_ref, remote),
                 lines, runner, sleep, reads, sleep_seconds)
             if verdict is None:
                 lines.append(
                     "GITHUB: could not be asked (gh failed) -- git's answer "
                     "stands")
+            elif verdict == GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS:
+                lines.append(
+                    "GITHUB: not consulted -- pull request %d's head or base "
+                    "branch changed while GitHub was read, so its mergeability "
+                    "is about another merge -- git's answer stands"
+                    % pull_request)
             elif verdict is not False:
                 lines.append("GITHUB: %s after %d read(s)" % (verdict, taken))
                 if verdict == "UNKNOWN":

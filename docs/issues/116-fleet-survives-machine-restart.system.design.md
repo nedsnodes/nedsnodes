@@ -61,7 +61,7 @@ same section restates one standing rule.
 ## Ruled 2026-08-20 — the shape of the procedure
 
 **Detection.** `/var/run/reboot-required`, the file Ubuntu creates when a package
-update needs a restart. Runtime staleness gets no trigger; it defers to the
+update needs a restart. Agent-binary staleness gets no trigger; it defers to the
 normal reincarnation.
 
 *Ruled 2026-09-02: the second signal is dropped.* The 2026-08-20 form named two
@@ -122,7 +122,7 @@ both machines." That is superseded — see the 2026-09-02 ruling below.*
 This design previously used five names for one program — the boot-time consumer,
 the boot-time script, the boot-time relaunch, the restarter, and `restart-claude`
 — without ever saying they were the same thing. `restart-claude` was also
-actively misleading: it reads as restarting the Claude *runtime*, which is
+actively misleading: it reads as restarting *Claude Code*, which is
 issue [Claude auto-update purges the running version under live fleet sessions — updates need a drain-or-retain policy](https://github.com/nedsnodes/nedsnodes/issues/62)'s subject, not this
 one. The single name is `restart-live-seats-at-login`: what it does, and when.
 Checked for collisions 2026-09-02 — nothing in `scripts/`, and no occurrence in
@@ -647,9 +647,9 @@ have helped: seats run in tmux and do not register in utmp.
   something evidently ran there — was put to the user and approved, then
   withdrawn when it was measured rather than assumed. Every seat on either
   machine with a seat directory and no state file: the Mac's `seat-t` and
-  `seatub`, both with no transcripts at all, and ned-box's `ghi-guide-agent`, with
-  five. `ghi-guide-agent` is the only seat the rule would ever have surfaced, and it
-  is precisely the wrong one — `scripts/ghi-guide-agent-ask.py` runs it as a one-shot
+  `seatub`, both with no transcripts at all, and ned-box's `ghi-guide`, with
+  five. `ghi-guide` is the only seat the rule would ever have surfaced, and it
+  is precisely the wrong one — `scripts/ghi-guide-ask.py` runs it as a one-shot
   `claude -p` over ssh, never under `handoff-supervisor.py` and never in tmux.
   It has a seat directory because it follows the agents-root convention and
   transcripts because `claude -p` writes them. So **having transcripts does not
@@ -739,5 +739,5 @@ Related: issue [Crash recovery for seats that died without a handoff: find the l
 `recover-crashed-seats.py`; issue [Run named agents on the Ubuntu box, reachable from iTerm2 by name: launch-claude with tmux attach-or-create, and the migration it requires](https://github.com/nedsnodes/nedsnodes/issues/45)
 owns the launchers; issue [Console text-insertion + stuck/waiting-state detection (operator tooling; captured from the comms backlog)](https://github.com/nedsnodes/nedsnodes/issues/27)
 owns the iTerm window opener and the keystroke rule;
-issue [Claude auto-update purges the running version under live fleet sessions — updates need a drain-or-retain policy](https://github.com/nedsnodes/nedsnodes/issues/62) is the Claude
-*runtime* updating under a live session, which is a different problem.
+issue [Claude auto-update purges the running version under live fleet sessions — updates need a drain-or-retain policy](https://github.com/nedsnodes/nedsnodes/issues/62) is *Claude Code*
+updating under a live session, which is a different problem.

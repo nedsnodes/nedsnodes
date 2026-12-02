@@ -128,7 +128,8 @@ def commit_file(repository, path, text, message):
     return git(repository, "rev-parse", "HEAD")
 
 
-def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None):
+def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKEN, follow_up_routes=None,
+                environment_changes=None):
     specs_file = scratch / "brief-specs.json"
     specs_file.write_text(json.dumps(specs))
     stand_in_directory = scratch / "gh-stand-in"
@@ -158,7 +159,8 @@ def run_program(scratch, helpers, specs, *extra, gh_routes=None, token=TEST_TOKE
              "BRIEF_COMPOSE_TEST_GH_ROUTES": str(scratch / "gh-routes.json"),
              "BRIEF_COMPOSE_TEST_GH_CALL_LOG": str(scratch / "gh-calls.jsonl"),
              "BRIEF_COMPOSE_TEST_FOLLOW_UP_ROUTES": str(scratch / "follow-up-routes.json"),
-             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl")})
+             "BRIEF_COMPOSE_TEST_FOLLOW_UP_CALL_LOG": str(scratch / "follow-up-calls.jsonl"),
+             **(environment_changes or {})})
 
 
 def gh_calls(scratch):
@@ -232,7 +234,7 @@ def main():
                     COMPOSER.read_text(), "composer")
         commit_file(repository, FOLLOW_UP_REQUEST_PROGRAM_PATH, FOLLOW_UP_REQUEST_PROGRAM_STAND_IN,
                     "follow-up request program stand-in")
-        main_commit = commit_file(repository, "docs/agents/pr-reviewer-instructions.md",
+        main_commit = commit_file(repository, "docs/agents/pr-reviewer.prompt.md",
                                   INSTRUCTIONS, "instructions")
         git(repository, "checkout", "-q", "-b", "topic")
         first_head = commit_file(repository, "scripts/thing.py", "one\ntwo\n", "first head")
@@ -298,7 +300,7 @@ def main():
 
         follow_up_description = ("Follow-up to PR #31, from merge-lane-2's `#follow_up_request pull request 31`.\n\n"
                                  "#follow_up_request pull request 4\n\n#no_defect_fixed\n")
-        block_31 = "#follow_up_request pull request 31\n1. fix-next: `scripts/a.py:3`: It drops a line.\n"
+        block_31 = "#follow_up_request pull request 31\n1. fix-later: `scripts/a.py:3`: It drops a line.\n"
         follow_up_gh_routes = {**QUIET_GH_ROUTES, "closing": closing_route(body=follow_up_description)}
         completed = run_program(scratch, helpers, [{**first_round, "tag": "12"}], gh_routes=follow_up_gh_routes,
                                 follow_up_routes={"31": {"stdout": block_31}, "4": {"stdout": ""}})
@@ -312,7 +314,7 @@ def main():
             "request hold no non-blocking finding.\n"
             "- merge-lane-2's follow-up request for pull request #31, which the description names, as "
             + program_line.format(n=31) + ":\n\n"
-            "> #follow_up_request pull request 31\n> 1. fix-next: `scripts/a.py:3`: It drops a line.\n\n"
+            "> #follow_up_request pull request 31\n> 1. fix-later: `scripts/a.py:3`: It drops a line.\n\n"
             "- Hazards: Check the thing.\n")
         check("the brief gives the follow-up request block of each pull request the description names, "
               "anywhere in it, lowest number first, before the hazards",
@@ -336,7 +338,7 @@ def main():
 
         saved_block_31 = repository / ".git" / "pull-request-follow-up-requests" / \
             "pull-request-31-non-blocking-findings.md"
-        refusal = ("REFUSED: ned-review-merge's review 2 of pull request 31 holds 2 fix-next finding(s) on "
+        refusal = ("REFUSED: ned-review-merge's review 2 of pull request 31 holds 2 fix-later finding(s) on "
                    "scripts/a.py worded as 1 earlier finding(s) but with new Codex finding ids.\n"
                    "Write the block by hand.\n")
         completed = run_program(scratch, helpers, [{**first_round, "tag": "14"}], gh_routes=follow_up_gh_routes,
@@ -349,7 +351,7 @@ def main():
               and ("- merge-lane-2's follow-up request for pull request #31, which the description names: "
                    + program_line.format(n=31).replace(" prints it from merge-lane-2's reviews", "")
                    + " refused to print it from merge-lane-2's reviews, saying:\n\n"
-                   "> REFUSED: ned-review-merge's review 2 of pull request 31 holds 2 fix-next finding(s) on "
+                   "> REFUSED: ned-review-merge's review 2 of pull request 31 holds 2 fix-later finding(s) on "
                    "scripts/a.py worded as 1 earlier finding(s) but with new Codex finding ids.\n"
                    "> Write the block by hand.\n\n"
                    f"No block merge-lane-2 wrote by hand is saved at `{saved_block_31}`, where the author's "
@@ -357,8 +359,8 @@ def main():
                    "the Mac.\n") in brief,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n--- brief ---\n{brief}")
 
-        hand_written_31 = ("#follow_up_request pull request 31\n1. fix-next: `scripts/a.py:3`: It drops a line.\n"
-                           "2. fix-next: `scripts/a.py:9`: It drops a second line.\n")
+        hand_written_31 = ("#follow_up_request pull request 31\n1. fix-later: `scripts/a.py:3`: It drops a line.\n"
+                           "2. fix-later: `scripts/a.py:9`: It drops a second line.\n")
         saved_block_31.parent.mkdir()
         saved_block_31.write_text(hand_written_31)
         completed = run_program(scratch, helpers, [{**first_round, "tag": "14s"}], gh_routes=follow_up_gh_routes,
@@ -371,8 +373,8 @@ def main():
               and ("> Write the block by hand.\n\n"
                    "The block merge-lane-2 wrote by hand and sent the author instead, as the author's follow-up "
                    f"request hook saved it at `{saved_block_31}`:\n\n"
-                   "> #follow_up_request pull request 31\n> 1. fix-next: `scripts/a.py:3`: It drops a line.\n"
-                   "> 2. fix-next: `scripts/a.py:9`: It drops a second line.\n") in brief,
+                   "> #follow_up_request pull request 31\n> 1. fix-later: `scripts/a.py:3`: It drops a line.\n"
+                   "> 2. fix-later: `scripts/a.py:9`: It drops a second line.\n") in brief,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n--- brief ---\n{brief}")
 
         saved_block_31.unlink()
@@ -572,9 +574,30 @@ def main():
                   and "of entry `7r6`" in completed.stderr and "names no commit" not in completed.stderr
                   and "If git's error says the value is not a commit, set the field" in completed.stderr
                   and "If it says anything else, leave the field as it is and tell the user" in completed.stderr
+                  and "If the error names an entry of the specifications file" not in completed.stderr
                   and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
         object_file.unlink()
+
+        for trace_variable in ("GIT_TRACE", "GIT_TRACE2_EVENT"):
+            completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                    environment_changes={trace_variable: "2"})
+            check(f"with {trace_variable} set, a reviewed_before that names no commit is still reported as naming "
+                  "no commit, not as a commit git could not check",
+                  completed.returncode == 1 and "which names no commit" in completed.stderr
+                  and "git could not check it" not in completed.stderr,
+                  f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
+
+        trace2_global_config = scratch / "trace2-global-config"
+        trace2_global_config.write_text("[trace2]\n\teventTarget = 2\n\tnormalTarget = 2\n\tperfTarget = 2\n")
+        completed = run_program(scratch, helpers, [{**fix_round, "tag": "7r6", "reviewed_before": "0" * 40}],
+                                environment_changes={"GIT_CONFIG_GLOBAL": str(trace2_global_config),
+                                                     "GIT_TRACE2_EVENT": "0"})
+        check("with trace2 targets in git's global config and GIT_TRACE2_EVENT=0, a reviewed_before that names no "
+              "commit is still reported as naming no commit, not as a commit git could not check",
+              completed.returncode == 1 and "which names no commit" in completed.stderr
+              and "git could not check it" not in completed.stderr,
+              f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
 
         git_stand_in = scratch / "gh-stand-in" / "git"
         git_stand_in.write_text("#!/bin/sh\n"
@@ -585,7 +608,7 @@ def main():
         git_stand_in.unlink()
         check("git killed while it checks reviewed_before exits 1 with git's own exit status, not as a "
               "reviewed_before that names no commit, writing no brief",
-              completed.returncode == 1 and "exited -9" in completed.stderr
+              completed.returncode == 1 and "exit -9" in completed.stderr
               and "names no commit" not in completed.stderr
               and not (helpers / "briefs" / "brief-7r7-mac-claude.md").exists(),
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")

@@ -434,7 +434,7 @@ def test_reader_command_gives_each_runtime_nothing_but_the_name():
     expect(argv[argv.index("-s") + 1] == "read-only" and "--ephemeral" in argv and argv[-1] == "-"
            and stdin_text == "P" and answer == folder / "answer.txt",
            "codex reader is read-only, ephemeral, in the empty folder, prompt on stdin")
-    argv, stdin_text, _ = check.reader_command("agy", "gemini-3.8-flash-low", None, "P", folder)
+    argv, stdin_text, _ = check.reader_command("agy", "gemini-4-neon-low", None, "P", folder)
     expect(argv[-1] == "-" and "P" not in argv and stdin_text == "P",
            "agy reader asks the agy runner to read the prompt from stdin")
 

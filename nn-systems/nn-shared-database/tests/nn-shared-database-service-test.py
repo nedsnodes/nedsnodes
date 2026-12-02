@@ -369,7 +369,7 @@ with tempfile.TemporaryDirectory() as scratch:
                 "line": 83, "line_text": line_text, "outside_program": None,
                 "statement": text.splitlines()[0], "finding_text": text, "main_has_it": "yes",
                 "this_pull_request_makes_it_happen": "no", "reports_success_on_failure": "no",
-                "shown_by": "judged from the code only", "grade": "fix-next", "decision": None,
+                "shown_by": "judged from the code only", "grade": "fix-later", "decision": None,
                 "filed_where": None, "owning_agent_seat": None}
 
     def search(finding_id, text, path=None, line_text=None):

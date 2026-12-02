@@ -23,7 +23,7 @@ _spec = importlib.util.spec_from_file_location(
     / "python-libraries-pinned-requirements-check-and-install.py")
 checker = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(checker)
-install = checker.python_libraries_pinned_requirements_install_if_missing_then_import_common
+install = checker.python_libraries_pinned_requirements_install_if_missing_then_import__common
 
 failures = 0
 

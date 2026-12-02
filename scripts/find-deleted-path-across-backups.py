@@ -3,7 +3,7 @@
 
 WHY THIS EXISTS. On 2026-08-23 an agent followed a citation in nedschorus#46 to
 `md-review-records/2026-08-11-ghi-info-agent-design/dispositions.md`, found
-nothing, and built the ghi-guide-agent tool without the eleven deferred findings that
+nothing, and built the ghi-guide tool without the eleven deferred findings that
 file held. The path had been deleted on 2026-08-14 (commit ab541cc) when review
 records were retired. The content was never actually lost: it was in git, in the
 predecessor's own session transcript, in Timeshift on the box, and in Time
@@ -383,6 +383,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import datetime
 import hashlib
 import importlib.util
 import inspect
@@ -403,16 +404,16 @@ locator = importlib.util.module_from_spec(_locator_spec)
 _locator_spec.loader.exec_module(locator)
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
@@ -422,9 +423,9 @@ transcript_mirror = importlib.util.module_from_spec(_transcript_mirror_spec)
 _transcript_mirror_spec.loader.exec_module(transcript_mirror)
 
 _saved_copy_put_back_spec = importlib.util.spec_from_file_location(
-    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
+    / "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common.py")
 saved_copy_put_back = importlib.util.module_from_spec(_saved_copy_put_back_spec)
 _saved_copy_put_back_spec.loader.exec_module(saved_copy_put_back)
 
@@ -2381,7 +2382,9 @@ else:
 
 
 def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT,
-                        runner=run_command, prompt_for_root=False):
+                        runner=run_command, prompt_for_root=False, date_ranks_only=False):
+    """date_ranks_only: newest_date_held is git's date for another path than wanted, so it orders the snapshots
+    searched but excludes none."""
     destination, why_none, lookup_failure = _time_machine_destination(runner)
     if lookup_failure is not None:
         return SurfaceReport("time machine", UNAVAILABLE, [lookup_failure])
@@ -2428,7 +2431,7 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
             ["%r is mounted at %s but lists no snapshots" % (name, mount_point)],
         )
 
-    eligible, dated_by_git = _time_machine_candidates(snapshots, newest_date_held)
+    eligible, dated_by_git = _time_machine_candidates(snapshots, newest_date_held, date_ranks_only)
     candidates = eligible[:snapshot_limit]
     can_sudo, _, _ = runner(["sudo", "-n", "true"])
 
@@ -2603,14 +2606,29 @@ def _time_machine_snapshots(device, runner):
     return sorted(names, reverse=True), None
 
 
-def _time_machine_candidates(snapshots, newest_date_held):
-    """Prefer snapshots near the last date git held the file."""
+def _time_machine_candidates(snapshots, newest_date_held, date_ranks_only=False):
+    """Prefer snapshots near the last date git held the file; with date_ranks_only, keep every snapshot, the
+    newest one before that date first and the rest nearest that date first, so the search limit cuts the far
+    ones."""
     if newest_date_held:
         compact = newest_date_held.replace("-", "")
         before = [s for s in snapshots if _snapshot_datestamp(s) <= compact]
         if before:
+            if date_ranks_only:
+                held = datetime.datetime.strptime(compact, "%Y%m%d").date()
+                rest = sorted((s for s in snapshots if s != before[0]),
+                              key=lambda s: abs((_snapshot_date(s) - held).days) if _snapshot_date(s) else 10 ** 6)
+                return [before[0]] + rest, True
             return before, True
     return snapshots, False
+
+
+def _snapshot_date(snapshot_name):
+    """Return the snapshot's date, or None when its name holds none."""
+    try:
+        return datetime.datetime.strptime(_snapshot_datestamp(snapshot_name), "%Y%m%d").date()
+    except ValueError:
+        return None
 
 
 def _candidate_line(candidate, dated_by_git):
@@ -2786,9 +2804,11 @@ def _combine(statuses):
 def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, file_name_list_directory, skip=(),
                  runner=run_command, prompt_for_root=False, log_store_root=DEFAULT_LOG_STORE_ROOT,
                  on_surface_done=None, on_ned_box=None, time_machine_snapshot_limit=DEFAULT_TIME_MACHINE_SNAPSHOT_LIMIT,
-                 timeshift_wanted=None, timeshift_exact_path=None):
+                 timeshift_wanted=None, timeshift_exact_path=None, git_wanted=None):
     """timeshift_wanted is what Timeshift is searched for, when it is not wanted: the spellings of a full path, as
     _timeshift_spellings_of_full_path gives them.
+    git_wanted is what git and the git reflog are searched for, when it is not wanted: the repo-relative spelling
+    as written of a path in --repo whose symlink leads outside it, the only spelling git can hold it under.
     timeshift_exact_path is the full path in --repo that a repo-relative wanted names, which Timeshift ranks
     first among the paths its file-name list matches."""
     if on_ned_box is None:
@@ -2807,10 +2827,10 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
         # Local snapshots are cheap, unprivileged and can hold files deleted minutes ago.
         finished(search_local_snapshots(wanted, repo, runner))
     if "git" not in skip:
-        git_report = finished(search_git(wanted, repo, runner))
+        git_report = finished(search_git(git_wanted or wanted, repo, runner))
         newest_date_held = getattr(git_report, "newest_date_held", None)
     if "reflog" not in skip:
-        finished(search_git_reflog(wanted, repo, runner))
+        finished(search_git_reflog(git_wanted or wanted, repo, runner))
     if "box" in skip:
         # --skip box must also avoid transcript ssh waits when the box is asleep.
         box_ssh_host = ""
@@ -2826,7 +2846,7 @@ def build_report(wanted, repo, transcripts_dir, box_ssh_host, snapshot_root, fil
                                   runner, on_ned_box=on_ned_box, exact_path=timeshift_exact_path))
     if "timemachine" not in skip:
         finished(search_time_machine(wanted, newest_date_held, snapshot_limit=time_machine_snapshot_limit, runner=runner,
-                                     prompt_for_root=prompt_for_root))
+                                     prompt_for_root=prompt_for_root, date_ranks_only=git_wanted is not None))
     return reports
 
 
@@ -3028,10 +3048,27 @@ def main(argv=None, runner=run_command):
     as_written_surfaces = [(name, label, search) for name, label, search in (
         ("git", "git", search_git), ("reflog", "the git reflog", search_git_reflog)) if name not in args.skip]
     as_written_in_repo = spellings_differ and not written_wanted.startswith("/")
-    as_written_searched = as_written_in_repo and bool(as_written_surfaces)
+    # A path spelled inside --repo whose symlink leads outside it: git can hold it only as written, so git and
+    # the git reflog search that spelling in place of wanted, and no second pass runs.
+    leaves_repo = as_written_in_repo and wanted.startswith("/")
+    as_written_searched = as_written_in_repo and not leaves_repo and bool(as_written_surfaces)
     timeshift_tests_as_written = (not {"box", "timeshift"} & set(args.skip)
                                   and _ned_box_spelling(as_written) in (timeshift_wanted or ()))
-    if as_written_searched:
+    # A full wanted can be the path as typed, its symlinks unread, as for /abs/path or ~/path; a repo-relative
+    # wanted is always where they lead.
+    where = ("where the symlink leads now"
+             if not wanted.startswith("/") or os.path.dirname(wanted) == os.path.realpath(os.path.dirname(wanted))
+             else "as typed")
+    if leaves_repo and as_written_surfaces:
+        labels = " and ".join(label for _, label, _ in as_written_surfaces)
+        print("%s runs through a symlink that leads outside --repo %s, so %s %s %s, the spelling as written, under "
+              "which a commit made before the symlink holds the file, and every other surface searches %s, %s. A copy "
+              "saved before the symlink was made is searched only by %s%s.\n"
+              % (args.path, args.repo, labels, "search" if " and " in labels else "searches", written_wanted, wanted,
+                 where, labels,
+                 ", and by Timeshift, which reads the path as typed inside each snapshot" if timeshift_tests_as_written else ""),
+              flush=True)
+    elif as_written_searched:
         labels = [label for _, label, _ in as_written_surfaces]
         print("%s runs through a symlink, so every surface searches %s, where the symlink leads now, and %s "
               "then also %s %s, the spelling as written, under which a commit made before the symlink holds "
@@ -3041,10 +3078,10 @@ def main(argv=None, runner=run_command):
                  ". Timeshift tests both spellings in every snapshot" if timeshift_tests_as_written else ""),
               flush=True)
     elif spellings_differ:
-        print("%s runs through a symlink, so this run searches %s, where the symlink leads now. A copy saved "
+        print("%s runs through a symlink, so this run searches %s, %s. A copy saved "
               "before the symlink was made, under %s, is %s: git and the git reflog search the spelling as "
               "written%s.\n"
-              % (args.path, wanted, written_wanted,
+              % (args.path, wanted, where, written_wanted,
                  "searched only by Timeshift" if timeshift_tests_as_written else "not searched",
                  ", and this run skips both" if as_written_in_repo else " only when it is inside --repo %s" % args.repo),
               flush=True)
@@ -3063,6 +3100,7 @@ def main(argv=None, runner=run_command):
         time_machine_snapshot_limit=args.time_machine_snapshot_limit,
         timeshift_wanted=timeshift_wanted,
         timeshift_exact_path=_ned_box_spelling(_repo_full_path_of_relative(named, args.repo, runner)),
+        git_wanted=written_wanted if leaves_repo else None,
     )
     if as_written_searched:
         print(render_header("%s (given as %s)" % (written_wanted, args.path)) + "\n", flush=True)

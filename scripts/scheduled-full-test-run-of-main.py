@@ -20,9 +20,7 @@ Usage:
                 where this program keeps its one directory, which holds the
                 worktree, the run's logs, the record's local copies and this
                 program's lock; default, the directory the runner makes its
-                own log directories in: TMPDIR when it is set, and otherwise
-                ~/.cache/run-all-test-suites-temporary-log-directories, on
-                disk, since ned-box's /tmp is a tmpfs that holds RAM
+                own log directories in, as its --log-dir help says
   --recorded-inputs-directory
                 passed through to the runner, as its --recorded-inputs-directory
                 and its --suite-files-only-strace-saw-lists-directory; default,
@@ -211,9 +209,9 @@ handoff_user_review_of_agent_memory_stores_mark = module_loaded_by_path(
 run_all_test_suites = module_loaded_by_path(
     "run_all_test_suites", Path(__file__).resolve().with_name("run-all-test-suites.py"))
 git_output = module_loaded_by_path(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 
 SCHEDULED_FULL_TEST_RUN_DEFAULT_LOG_STORE_ROOT = "/home/nedlern/nedsnodes-logs"
 # Use the log-store’s established machine and kind names.

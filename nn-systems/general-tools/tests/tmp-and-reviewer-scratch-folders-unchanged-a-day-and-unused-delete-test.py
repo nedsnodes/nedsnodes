@@ -368,13 +368,39 @@ def run_head_test_run_place_cases():
           s.head_test_runs.is_dir() and result.returncode == 0 and s.logged() == [],
           result.stdout + result.stderr)
 
+    s = Scene()
+    s.head_test_runs.rmdir()
+    test_logs = s.tmp / "test-logs"
+    s.head_test_runs = test_logs / "default"
+    old_run = s.folder("0123abcd-20260101T000000Z-1", s.head_test_runs)
+    alternate = s.folder("alternate", test_logs)
+    age(test_logs)
+    result = s.run()
+    check("a head test run place one level inside a folder of the tmp place: the folder is kept, its old run "
+          "is deleted by the place's own scan, and the folder's other old entry, such as a run given "
+          "--temporary-directory, is deleted by the tmp place's scan, each logged once with no failure",
+          test_logs.is_dir() and s.head_test_runs.is_dir() and not old_run.exists() and not alternate.exists()
+          and result.returncode == 0
+          and sorted(s.logged()) == sorted([["deleting", str(old_run)], ["deleting", str(alternate)]]),
+          result.stdout + result.stderr)
+
+    s = Scene()
+    s.head_test_runs.rmdir()
+    test_logs = s.folder("test-logs")
+    s.head_test_runs = test_logs / "default"
+    result = s.run()
+    check("a folder of the tmp place that would hold the head test run place, while that place does not "
+          "exist, is swept like any other folder, with no failure",
+          not test_logs.exists() and result.returncode == 0 and s.logged() == [["deleting", str(test_logs)]],
+          result.stdout + result.stderr)
+
 
 def run_sweep_loads_without_the_test_run_writers_cases():
     s = Scene()
     copied_tools = s.base / "copy" / "nn-systems" / "general-tools"
     copied_tools.mkdir(parents=True)
-    for name in (PROGRAM.name, "test-scratch-directory-whose-earlier-killed-runs-leftovers-are-removed-first-common.py",
-                 "test-runner-temporary-log-directories-parent-when-tmpdir-unset-and-pr-head-test-run-directory-name-constants-common.py"):
+    for name in (PROGRAM.name, "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first__common.py",
+                 "test_runner_temporary_log_directories_parent_when_tmpdir_unset_and_pr_head_test_run_directory_name_constants__common.py"):
         shutil.copy(GENERAL_TOOLS / name, copied_tools / name)
     folder = s.folder("pymp-a1b2c3d4")
     environment = dict(os.environ, HOME=str(s.home), PATH=f"{s.bin}:{os.environ['PATH']}")

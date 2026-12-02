@@ -2708,17 +2708,23 @@ check("no running agent-session, and a garbled lock, so whether the handoff-supe
       and machine.owner_task_subjects() == [AGENT_SEAT_ENTRY_NOT_FOUND_TASK_SUBJECT],
       (code, machine.events(), machine.owner_tasks(), machine.alerts()))
 
-# The supervisor state becomes unreadable after the verdicts read it.
+# The supervisor state becomes unreadable after the verdicts read it. The read fails by
+# injection, because chmod denies nothing to root or to an account with CAP_DAC_OVERRIDE.
 STATE_UNREADABLE_AFTER_VERDICT = """
-import importlib.util, os, sys
+import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("sweep", sys.argv[1])
 sweep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sweep)
 read = sweep.verdicts_print.verdict_for_seat
+read_text = pathlib.Path.read_text
+def read_text_denied_for_state(path, *arguments, **keywords):
+    if str(path) == state:
+        raise PermissionError(13, "Permission denied", state)
+    return read_text(path, *arguments, **keywords)
 def read_then_make_unreadable(seat, *arguments):
     verdict = read(seat, *arguments)
     if seat == "alpha":
-        os.chmod(state, 0)
+        pathlib.Path.read_text = read_text_denied_for_state
     return verdict
 sweep.verdicts_print.verdict_for_seat = read_then_make_unreadable
 sys.exit(sweep.main(sys.argv[2:]))
@@ -2734,7 +2740,6 @@ state_path = machine.handoffs / "alpha-supervisor-state.json"
 with handoff_supervisor_running(machine, "alpha"):
     code, output = machine.run(0, runner_source=(
         f"state = {str(state_path)!r}\n" + STATE_UNREADABLE_AFTER_VERDICT))
-state_path.chmod(0o600)
 check("the running handoff-supervisor's state cannot be read for its heartbeat: the missed send is "
       "logged with the read's failure, a task for reboot-test, and the next agent-seat is swept",
       code == 1 and "Traceback" not in output and not machine.alerts()
@@ -3541,6 +3546,9 @@ def log_status_and_read_denied(log):
 
 
 machine = Machine()
+# No logged-in account, so a sweep that took the denied log as empty would append nothing: the
+# case then fails on the skipped read itself, not on an append that also fails.
+machine.claude_json.write_text("{}")
 machine.log.parent.mkdir(parents=True)
 machine.log.write_text('{"event": "account_seen", "account": "account-1", "at": "' + at(-5) + '"}\n')
 denied_stat, denied_read_bytes = log_status_and_read_denied(machine.log)
@@ -4162,6 +4170,116 @@ def events_task(machine, task_id="1", **fields):
          "blockedBy": []}, **fields)))
 
 
+def events_seat_running_subagent(machine, description):
+    """merge-lane-2 idle beside a subagent started 30 minutes ago by an Agent call with this
+    description, with open events task 1."""
+    machine.seat(EVENTS_SEAT, [
+        user("go"),
+        assistant(tool=("Agent", {"description": description, "prompt": "p",
+                                  "run_in_background": True}), when=at(-30), tool_id="ta1"),
+        dict(task_result("ta1", "Async agent launched", at(-30)),
+             toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
+        assistant("Waiting on the subagent."), turn_end()])
+    events_task(machine)
+
+
+SUBAGENT_RUNS_LONG = "Your subagent a1b2 started 30 minutes ago. Is it taking longer than expected?"
+for case, description in (("names it as `task #1`", "task #1: read the new events"),
+                          ("names it in a comma-joined pair", "walk item 21.2, task #1: read them")):
+    machine = Machine()
+    events_seat_running_subagent(machine, description)
+    machine.script(judged(True, SUBAGENT_RUNS_LONG), sent_ok(EVENTS_SEAT))
+    machine.run(0)
+    calls, judge_facts = rule_five_judge_facts(machine)
+    check(f"a running subagent whose description opening {case} holds the events task: no "
+          "code-written wake, and the judge's question about the long-running subagent still comes",
+          [entry["id"] for entry in judge_facts.get("running_subagents", [])] == ["a1b2"]
+          and [event["text"].startswith(SUBAGENT_RUNS_LONG)
+               for event in machine.events("message_sent")] == [True]
+          and not any(event.get("pull_request_events_task_id")
+                      for event in machine.events("judge_answer")),
+          (calls, machine.events("message_sent")))
+
+for case, description in (("names only a walk item", "walk item 1: present it"),
+                          ("is `none: `", "none: tidy the scratchpad"),
+                          ("is missing", "Read the new events"),
+                          ("names another task", "task #2: build it")):
+    machine = Machine()
+    events_seat_running_subagent(machine, description)
+    machine.script(sent_ok(EVENTS_SEAT))
+    machine.run(0)
+    check(f"a running subagent whose description opening {case} holds no events task: "
+          "merge-lane-2 is woken in code",
+          [event["text"].startswith("Task 1 on your task list")
+           for event in machine.events("message_sent")] == [True], machine.events("message_sent"))
+
+def events_seat_subagent_with_running_command(machine, subagent_description, command_description,
+                                              stopped):
+    """merge-lane-2 idle beside a subagent started 60 minutes ago with this description, whose own
+    background command, launched 50 minutes ago with this description, still runs; when stopped,
+    the subagent reported, interim, 40 minutes ago. Open events task 1."""
+    stop = [user("<task-notification>\n<task-id>a1b2</task-id>\n<status>completed</status>\n"
+                 "<note>the result below may be interim.</note>\n<result>Started it.</result>\n"
+                 "</task-notification>", when=at(-40))] if stopped else []
+    transcript = machine.seat(EVENTS_SEAT, [
+        user("go"),
+        assistant(tool=("Agent", {"description": subagent_description, "prompt": "p",
+                                  "run_in_background": True}), when=at(-60), tool_id="ta1"),
+        dict(task_result("ta1", "Async agent launched", at(-60)),
+             toolUseResult={"status": "async_launched", "agentId": "a1b2"}),
+        *stop, assistant("Waiting on the subagent."), turn_end()])
+    (transcript.with_suffix("") / "subagents").mkdir(parents=True)
+    (transcript.with_suffix("") / "subagents" / "agent-a1b2.jsonl").write_text("".join(
+        json.dumps(record) + "\n" for record in [
+            *background_bash_launch("b3c4", "python3 scripts/x.py", at(-50), "tb1",
+                                    description=command_description),
+            assistant("Started it.", when=at(-41))]))
+    events_task(machine)
+
+
+def code_written_events_wakes(machine):
+    return [event for event in machine.events("judge_answer")
+            if event.get("pull_request_events_task_id")]
+
+
+machine = Machine()
+events_seat_subagent_with_running_command(machine, "Read the new events",
+                                          "task #1: read the new events", stopped=True)
+machine.script(judged(False, reason="its command still runs"))
+machine.run(0)
+check("a stopped subagent's running command whose description opening names the events task "
+      "holds it: no code-written wake",
+      not machine.events("message_sent") and not code_written_events_wakes(machine)
+      and len(machine.claude_calls()) == 1, machine.events())
+
+machine = Machine()
+events_seat_subagent_with_running_command(machine, "task #1: read the new events",
+                                          "python3 scripts/x.py", stopped=True)
+machine.script(sent_ok(EVENTS_SEAT), judged(False, reason="its command still runs"))
+machine.run(0)
+check("a stopped subagent whose own description names the events task, beside a running command "
+      "that names none, holds nothing: merge-lane-2 is woken in code",
+      [event["pull_request_events_task_id"] for event in code_written_events_wakes(machine)] == ["1"],
+      machine.events())
+
+machine = Machine()
+events_seat_subagent_with_running_command(machine, "Read the new events",
+                                          "task #1: read the new events", stopped=False)
+machine.script(judged(False, reason="the subagent still runs"))
+machine.run(0)
+calls = machine.claude_calls()
+try:
+    judge_facts = rule_five_judge_facts(machine)[1]
+except ValueError:  # the one call is the code-written wake's sender, whose prompt holds no facts
+    judge_facts = {}
+check("a running subagent's running command whose description opening names the events task "
+      "holds it: no code-written wake, and the judge is asked about the subagent alone, with "
+      "no list of its commands",
+      not code_written_events_wakes(machine)
+      and [sorted(entry) for entry in judge_facts.get("running_subagents", [])]
+      == [["description", "id", "minutes_running", "started"]], (calls, machine.events()))
+
+
 machine = Machine()
 machine.seat(EVENTS_SEAT, DONE_TURN)
 events_task(machine)
@@ -4672,22 +4790,29 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: a task the sender left out of the text sent is not recorded as reminded",
-      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
+check("rule 5: a text in which the sender left out a listed task records only the tasks it kept as "
+      "reminded",
+      len(machine.events("message_sent")) == 1
+      and [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
       machine.events("reminder_sent"))
 
-machine = Machine()
-machine.seat("alpha", DONE_TURN)
-machine.task("alpha", "1")
-machine.task("alpha", "2")
-machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
-               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #2 '
-                                  f'"Answer the review of #1".\n\n{DO_NOT_REPLY}')],
-                "answer": {"sent": True, "reason": "sent"}})
-machine.run(0)
-check("rule 5: a task id inside another listed task's subject does not count as listing that task",
-      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 2"]],
-      machine.events("reminder_sent"))
+for name, sent_message in (
+        ("rewrites the judge's words", 'Some tasks are still open. Open tasks nothing holds: #1 '
+         f'"task 1"; #2 "task 2".\n\n{DO_NOT_REPLY}'),
+        ("drops the closing sentence", 'You have open tasks. Open tasks nothing holds: #1 "task 1"; '
+         '#2 "task 2".')):
+    machine = Machine()
+    machine.seat("alpha", DONE_TURN)
+    machine.task("alpha", "1")
+    machine.task("alpha", "2")
+    machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+                   {"sends": [send_to("alpha", sent_message)],
+                    "answer": {"sent": True, "reason": "sent"}})
+    machine.run(0)
+    check(f"rule 5: a text whose sender {name} but keeps code's listing records every listed task "
+          "as reminded",
+          [event["subjects"] for event in machine.events("reminder_sent")]
+          == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -4699,25 +4824,38 @@ machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
                                   f'"task 1".\n\n{DO_NOT_REPLY}')],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: of two successful sends, only the tasks the last text lists, the one the delivery "
-      "check looks for, are recorded as reminded",
-      [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
+check("rule 5: of two successful sends, the last, the one the delivery check looks for, records "
+      "only the tasks its changed text kept as reminded",
+      len(machine.events("message_sent")) == 1
+      and [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 1"]],
       machine.events("reminder_sent"))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
 machine.task("alpha", "1")
-machine.task("alpha", "2", subject='Ship it; #1 "old output"')
+machine.task("alpha", "2")
 machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
-               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #2 '
-                                  f'"Ship it; #1 \'old output\'".\n\n{DO_NOT_REPLY}')],
+               {"sends": [send_to("alpha", 'You have open tasks. Open tasks nothing holds: #1 '
+                                  f'"task 1".\n\n{DO_NOT_REPLY}'),
+                          send_to("alpha")],
                 "answer": {"sent": True, "reason": "sent"}})
 machine.run(0)
-check("rule 5: a dropped task is not credited from an id inside a listed task's subject, whose "
-      "double quotes the listing makes single",
-      """#2 "Ship it; #1 'old output'".""" in machine.events("wait_step")[0]["text"]
-      and [event["subjects"] for event in machine.events("reminder_sent")] == [["open task: 2"]],
-      (machine.events("wait_step"), machine.events("reminder_sent")))
+check("rule 5: of two successful sends, the last, holding code's text, records every listed task as "
+      "reminded",
+      [event["subjects"] for event in machine.events("reminder_sent")]
+      == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
+
+machine = Machine()
+machine.seat("alpha", DONE_TURN)
+machine.task("alpha", "1")
+machine.task("alpha", "2", subject='Say "Open tasks nothing holds:" once; #1 "old output".')
+machine.script(judged(True, 'You have open tasks. Open tasks nothing holds: two of them.',
+                      raised=["2", "1"]), sent_ok())
+machine.run(0)
+check("rule 5: the listing's own words and quotes, in the judge's message and in a subject, leave "
+      "every listed task recorded as reminded",
+      [event["subjects"] for event in machine.events("reminder_sent")]
+      == [["open task: 1", "open task: 2"]], machine.events("reminder_sent"))
 
 machine = Machine()
 machine.seat("alpha", DONE_TURN)
@@ -4791,10 +4929,71 @@ machine.append("alpha", cross_session(machine.events("message_sent")[-1]["text"]
 the_user_typed_and_it_answered_in_text(machine, 3)
 machine.script(sent_ok())
 machine.run(16)
-check("rule 5: an escalation quoting the nudge's listing records the task the nudge's sender dropped",
+check("rule 5: an escalation quoting the nudge's listing records every task of a nudge whose text "
+      "the sender changed",
       [step["step"] for step in machine.events("wait_step")] == ["nudge", "escalate"]
       and [event["subjects"] for event in machine.events("reminder_sent")]
       == [["open task: 1"], ["open task: 1", "open task: 2"]],
+      (machine.events("wait_step"), machine.events("reminder_sent")))
+
+
+def escalation_reminders(machine):
+    """The subjects of each reminder_sent event of the last message sent, the escalation."""
+    escalation = machine.events("message_sent")[-1]
+    return [event["subjects"] for event in machine.events("reminder_sent")
+            if event["message_id"] == escalation["message_id"]]
+
+
+def rule_5_nudge_waiting_for_escalation(subjects=("task 1", "task 2"), drop_listing_field=False):
+    """A rule 5 nudge of tasks 1 and 2 whose send was reported failed, left open until its
+    escalation is due; drop_listing_field makes its wait_step event one logged before nudges logged
+    their listing."""
+    machine = Machine()
+    machine.seat("alpha", DONE_TURN)
+    for task_id, subject in zip(("1", "2"), subjects):
+        machine.task("alpha", task_id, subject=subject)
+    machine.script(judged(True, "You have open tasks.", raised=["1", "2"]),
+                   {"sends": [send_to("alpha", is_error=True)],
+                    "answer": {"sent": False, "reason": "r"}})
+    machine.run(0)
+    if drop_listing_field:
+        events = machine.events()
+        for event in events:
+            event.pop("nudge_open_tasks_raised_listing_sentence", None)
+        machine.log.write_text("".join(json.dumps(event) + "\n" for event in events))
+    return machine
+
+
+for name, drop_listing_field in (("", False),
+                                 (", on a wait logged before nudges logged their listing,", True)):
+    machine = rule_5_nudge_waiting_for_escalation(drop_listing_field=drop_listing_field)
+    machine.script({"sends": [send_to("alpha", 'Checking in on this. > You have open tasks. Open '
+                                      'tasks nothing holds: #1 "task 1"; #2 "task 2".')],
+                    "answer": {"sent": True, "reason": "sent"}})
+    machine.run(16)
+    check(f"rule 5: an escalation{name} whose sender rewords it but keeps the quoted listing records "
+          "every listed task as reminded",
+          [step["step"] for step in machine.events("wait_step")][:2] == ["nudge", "escalate"]
+          and escalation_reminders(machine) == [["open task: 1", "open task: 2"]],
+          (machine.events("wait_step"), machine.events("reminder_sent")))
+
+machine = rule_5_nudge_waiting_for_escalation()
+machine.script({"sends": [send_to("alpha", "Checking in on this; you have open tasks.")],
+                "answer": {"sent": True, "reason": "sent"}})
+machine.run(16)
+check("rule 5: an escalation whose sender drops the quoted listing records no task as reminded",
+      [step["step"] for step in machine.events("wait_step")][:2] == ["nudge", "escalate"]
+      and not escalation_reminders(machine),
+      (machine.events("wait_step"), machine.events("reminder_sent")))
+
+machine = rule_5_nudge_waiting_for_escalation(subjects=("task 1\nsecond line", "task 2"))
+machine.script(sent_ok())
+machine.run(16)
+check("rule 5: a subject of two lines is listed on one, so an escalation sent as code wrote it "
+      "records every listed task as reminded",
+      'Open tasks nothing holds: #1 "task 1 second line"; #2 "task 2".'
+      in machine.events("wait_step")[0]["text"]
+      and escalation_reminders(machine) == [["open task: 1", "open task: 2"]],
       (machine.events("wait_step"), machine.events("reminder_sent")))
 
 for name, bad_raised in (("an id it was not given", ["9"]), ("no list", None)):

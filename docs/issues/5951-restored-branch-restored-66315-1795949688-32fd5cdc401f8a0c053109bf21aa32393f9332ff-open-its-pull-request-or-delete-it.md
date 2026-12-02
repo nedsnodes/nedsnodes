@@ -15,3 +15,7 @@ Kept files: .claude/guard-hooks/search-file-argument-read-as-option-guard-hook-t
 Restored worktree: /Users/el/Projects/nedsnodes/.claude/worktrees/restored-66315-1795949688-32fd5cdc401f8a0c053109bf21aa32393f9332ff
 Restore commit: 35e24865047852c2ed7cff6020fec7c2722036fc
 Carry the branch on to a pull request, or delete it. Leave this task open: scripts/clean-worktrees.py marks it completed once that commit is on main or no branch holds it any more.
+
+## Outcome
+
+Not planned as a GHI: the task is back on agent-seat helper2's task list. GHI [Restore and discard commands in `nn-systems/handoff/uncommitted-work-snapshots.py` replace the restore steps an agent runs by hand](https://github.com/nedsnodes/nedsnodes/issues/2539) records the user's ruling that code closes the task `restore` opens, and `scripts/clean-worktrees.py` closes only tasks on a task list, never a GHI. The restored branch's work is in PR [Restore work from refs/work-snapshots/66315-1795949688/32fd5cdc401f8a0c053109bf21aa32393f9332ff](https://github.com/nedsnodes/nedsnodes/pull/5815).

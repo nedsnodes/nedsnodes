@@ -19,7 +19,7 @@ the temporary directory:
     <layout>/scripts/git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py
     <layout>/scripts/run-all-test-suites.py, a fake that fails and logs each
     start, so a case can show the hook never starts it
-    <layout>/nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py,
+    <layout>/nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py,
     and the two modules the conflict check loads for a repeated --pull-request
 So each case runs exactly what git runs on a seat's push. A case that needs
 the conflict check to misbehave puts a fake check at the check's path, and
@@ -62,13 +62,13 @@ REAL_CONFLICT_CHECK = SCRIPTS_DIRECTORY / "branch-conflict-check.py"
 REAL_REVERT_CHECK = SCRIPTS_DIRECTORY / "branch-reverts-a-file-to-an-older-main-version-check.py"
 REAL_TEST_SUITES_RUNNER = SCRIPTS_DIRECTORY / "run-all-test-suites.py"
 GIT_OUTPUT_MODULE_RELATIVE_PATH = Path(
-    "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
+    "nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py")
 # The modules the real conflict check loads; the second loads the third.
 CONFLICT_CHECK_MODULE_RELATIVE_PATHS = (
     GIT_OUTPUT_MODULE_RELATIVE_PATH,
-    Path("nn-systems/general-tools/repeatable-command-line-option-each-input-run-with-its-output-under-"
-         "input-name-header-and-highest-exit-code-common.py"),
-    Path("nn-systems/general-tools/stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py"))
+    Path("nn-systems/general-tools/repeatable_command_line_option_each_input_run_with_its_output_under_"
+         "input_name_header_and_highest_exit_code__common.py"),
+    Path("nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py"))
 
 TIME_BUDGET_VARIABLE = "NEDSNODES_PRE_PUSH_CONFLICT_CHECK_SECONDS"
 FAKE_CHECK_LOG_VARIABLE = "PRE_PUSH_TEST_FAKE_CHECK_LOG"
@@ -1179,7 +1179,9 @@ def run_mutation_testing_worktree_cases(scratch):
         result = scenario.push("origin", "clean")
         check(f"when the mutation-testing worktree check {label}, the push goes through and the "
               f"hook says what was not checked and to tell the user",
-              went_through(result) and expected in result.stderr
+              went_through(result)
+              and any(line.startswith("pre-push: ") and expected in line
+                      for line in result.stderr.splitlines())
               and TELL_USER_LINE in result.stderr, result.describe())
         check(f"when the mutation-testing worktree check {label}, the hook names it by a resolved "
               f"path, with no ../ in it", "/../" not in result.stderr, result.describe())

@@ -152,6 +152,17 @@ def run_answer_parsing_cases(workspace: Path):
     _answers, problems, _ignored = program.parse_answers("1 KEEP\n1 CLOSE done\n", tasks, ["1"])
     check("a second answer for one task is refused", any("a second time" in p for p in problems), problems)
 
+    write_task(directory, 5, subject="Restored branch restored-1-2-abc: open its pull request or delete it")
+    tasks = program.read_task_list(directory)
+    for move in ("MOVE 940", "MOVE new Restored branch work"):
+        answers, problems, _ignored = program.parse_answers(f"5 {move}\n", tasks, ["5"])
+        check(f"a restored branch's task is never answered {move}, since only the task list's copy is closed by code",
+              "5" not in answers and any("restored branch's task" in p and "answer it KEEP" in p
+                                         for p in problems)
+              and not any(p.startswith("task 5 has no answer") for p in problems), problems)
+    answers, problems, _ignored = program.parse_answers("5 KEEP\n", tasks, ["5"])
+    check("a restored branch's task may be answered KEEP", not problems and answers["5"].word == "KEEP", problems)
+
 
 def run_review_cases(workspace: Path):
     directory = new_list(workspace, "review")
@@ -229,6 +240,58 @@ def run_ghi_md_text_cases():
     check("a task goes at the end of an existing provisional additions section, before the next section",
           added.index("### Task #2") < added.index("## Later section")
           and added.index("earlier") < added.index("### Task #2"), added)
+    fenced = ("# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n"
+              "```sh\n# a comment\nls\n```\n\n## Later section\n\ntext\n")
+    task = {"subject": "z", "description": "moved"}
+    added = program.ghi_md_with_tasks_added(fenced, [program.task_section_markdown("3", task, "s")])
+    problem = provisional_check.provisional_additions_only_problem(
+        provisional_check.markdown_parser(), fenced, added)
+    check("a task goes after a fenced block holding a `#` line in the provisional section, and the check accepts it",
+          "```\n\n**Task #3" in added and added.find("**Task #3") < added.index("## Later section")
+          and problem is None, (problem, added))
+    twice = ("# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\na\n\n"
+             "## Provisional additions (not yet vetted by the user)\n\nb\n")
+    try:
+        program.ghi_md_with_tasks_added(twice, ["x\n"])
+        raised = None
+    except program.MoveFailed as error:
+        raised = str(error)
+    check("a GHI-MD with the provisional additions heading twice fails the move",
+          raised is not None and "2 times" in raised, raised)
+    real_parser = program.provisional_additions_check.markdown_parser
+
+    def unloadable_parser():
+        raise program.provisional_additions_check.Stopped("the Markdown parser could not be loaded: test")
+
+    program.provisional_additions_check.markdown_parser = unloadable_parser
+    try:
+        program.ghi_md_with_tasks_added(existing, ["x\n"])
+        raised = None
+    except program.MoveFailed as error:
+        raised = str(error)
+    finally:
+        program.provisional_additions_check.markdown_parser = real_parser
+    check("a Markdown parser that cannot be loaded fails the move",
+          raised is not None and "could not be loaded" in raised, raised)
+    section = program.task_section_markdown("4", {"subject": "w", "description": "x = (1,  \n     2)  \n\nend"}, "s")
+    check("a moved description keeps each line's trailing spaces, and its blank lines stay empty",
+          "    x = (1,  \n         2)  \n\n    end\n" in section, repr(section))
+    section = program.task_section_markdown("5", {"subject": "v", "description": "  body  \n"}, "s", "##")
+    check("a new GHI's description is trimmed whole, as the pairing key of a retried filing needs",
+          section.endswith("session-handoff.\n\nbody\n"), repr(section))
+    for description in ("moved", "", "  \n "):
+        task = {"subject": "u", "description": description}
+        for name, base in (
+                ("two blank lines before the next heading",
+                 "# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n\n## Later\n\ntext\n"),
+                ("a trailing blank line after the provisional section",
+                 "# A GHI\n\n## Provisional additions (not yet vetted by the user)\n\nearlier\n\n"),
+                ("a trailing blank line and no provisional section", "# A GHI\n\nBody.\n\n")):
+            added = program.ghi_md_with_tasks_added(base, [program.task_section_markdown("6", task, "s")])
+            problem = provisional_check.provisional_additions_only_problem(
+                provisional_check.markdown_parser(), base, added)
+            check(f"the check accepts a task with description {description!r} added to a GHI-MD with {name}",
+                  problem is None and "**Task #6" in added, (problem, added))
 
 
 def git(directory: Path, *arguments):
@@ -243,36 +306,51 @@ GHI_ISSUE_WRITE_STUB = """#!/usr/bin/env python3
 import os
 import sys
 from pathlib import Path
-record = Path(os.environ["HANDOFF_TASK_LIST_TEST_GHI_ISSUE_WRITE_CALLS"])
-operation, path = sys.argv[1], Path(sys.argv[2])
-with record.open("a", encoding="utf-8") as stream:
-    stream.write(operation + "\\n" + path.read_text(encoding="utf-8") + "\\n=====\\n")
-if "FAIL" in path.read_text(encoding="utf-8"):
-    print("refused: too similar to GHI 7", file=sys.stderr)
-    sys.exit(1)
-if "NOLINK" in path.read_text(encoding="utf-8"):
-    sys.exit(0)
-if "STOPAFTERFILING" in path.read_text(encoding="utf-8"):
-    print("https://github.com/nedsnodes/nedsnodes/issues/321")
-    print("git push failed", file=sys.stderr)
-    sys.exit(1)
-number = 321 if operation == "create" else int(path.name.split("-")[0])
-if operation == "create":
-    print("https://github.com/nedsnodes/nedsnodes/issues/321")
-print("https://github.com/nedsnodes/nedsnodes/pull/654")
-if "LINKAFTER" in path.read_text(encoding="utf-8"):
-    print("Ruling question: is this a duplicate of https://github.com/nedsnodes/nedsnodes/issues/888, "
-          "as https://github.com/nedsnodes/nedsnodes/pull/999 asked?")
-if "NORESULT" in path.read_text(encoding="utf-8"):
-    sys.exit(0)
-print(f"ghi-issue-write result: issue {number} pull request 654")
-print("Once the pull request from step 4 merges, pull main and rerun: scripts/ghi-issue-write.py "
-      f"{operation} {path}")
-if "RULING" in path.read_text(encoding="utf-8"):
-    print(f"{'Filed' if operation == 'create' else 'Edited'} GHI {number}. ghi-guide-agent thinks it repeats GHI 9.")
-    print("The question is entry E1 of nedlern@ned-box:/home/nedlern/nedsnodes-logs/ghi-guide-agent/x.md, "
-          "in the log-store, not in the pull request.")
-    print("Dispatch a forked subagent now to settle the entry in that file.")
+# Limits of its own, larger than the real writer's, so a test can tell which copy set the run's limit.
+ADJUDICATION_TIMEOUT_SECONDS = 100000
+
+
+def push_time_limit_seconds(environment):
+    return 20000
+
+
+if __name__ == "__main__":
+    record = Path(os.environ["HANDOFF_TASK_LIST_TEST_GHI_ISSUE_WRITE_CALLS"])
+    operation, path = sys.argv[1], Path(sys.argv[2])
+    with record.open("a", encoding="utf-8") as stream:
+        stream.write(operation + "\\n" + path.read_text(encoding="utf-8") + "\\n=====\\n")
+    if "RULINGFAILS" in path.read_text(encoding="utf-8"):
+        print("x" * 3000)
+        print("Edited GHI 42. ghi-guide-agent thinks it repeats GHI 9.")
+        print("Dispatch a forked subagent now to settle the entry in that file.")
+        print("an open pull request already holds this file", file=sys.stderr)
+        sys.exit(1)
+    if "FAIL" in path.read_text(encoding="utf-8"):
+        print("refused: too similar to GHI 7", file=sys.stderr)
+        sys.exit(1)
+    if "NOLINK" in path.read_text(encoding="utf-8"):
+        sys.exit(0)
+    if "STOPAFTERFILING" in path.read_text(encoding="utf-8"):
+        print("https://github.com/nedsnodes/nedsnodes/issues/321")
+        print("git push failed", file=sys.stderr)
+        sys.exit(1)
+    number = 321 if operation == "create" else int(path.name.split("-")[0])
+    if operation == "create":
+        print("https://github.com/nedsnodes/nedsnodes/issues/321")
+    print("https://github.com/nedsnodes/nedsnodes/pull/654")
+    if "LINKAFTER" in path.read_text(encoding="utf-8"):
+        print("Ruling question: is this a duplicate of https://github.com/nedsnodes/nedsnodes/issues/888, "
+              "as https://github.com/nedsnodes/nedsnodes/pull/999 asked?")
+    if "NORESULT" in path.read_text(encoding="utf-8"):
+        sys.exit(0)
+    print(f"ghi-issue-write result: issue {number} pull request 654")
+    print("Once the pull request from step 4 merges, pull main and rerun: scripts/ghi-issue-write.py "
+          f"{operation} {path}")
+    if "RULING" in path.read_text(encoding="utf-8"):
+        print(f"{'Filed' if operation == 'create' else 'Edited'} GHI {number}. ghi-guide-agent thinks it repeats GHI 9.")
+        print("The question is entry E1 of nedlern@ned-box:/home/nedlern/nedsnodes-logs/ghi-guide-agent/x.md, "
+              "in the log-store, not in the pull request.")
+        print("Dispatch a forked subagent now to settle the entry in that file.")
 """
 
 
@@ -286,6 +364,9 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
     git(origin.parent, "clone", "--quiet", str(origin), str(seed))
     (seed / "docs" / "issues").mkdir(parents=True)
     (seed / "docs" / "issues" / "42-an-open-ghi.md").write_text("# An open GHI\n\nBody.\n", encoding="utf-8")
+    sub_headed = ("# A GHI with a subheading\n\nBody.\n\n## Provisional additions (not yet vetted by the user)\n\n"
+                  "### An earlier addition\n\nOld.\n\n## Later section\n\nText.\n")
+    (seed / "docs" / "issues" / "44-a-ghi-with-a-subheading.md").write_text(sub_headed, encoding="utf-8")
     (seed / "docs" / "issues" / "archived").mkdir()
     (seed / "docs" / "issues" / "archived" / "42-an-old-draft.md").write_text("# Old\n", encoding="utf-8")
     (seed / "docs" / "issues" / "archived" / "43-only-archived.md").write_text("# Old\n", encoding="utf-8")
@@ -303,7 +384,11 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
              "7": {"id": "7", "subject": "LINKAFTER", "description": "", "status": "pending"},
              "8": {"id": "8", "subject": "NORESULT", "description": "", "status": "pending"},
              "9": {"id": "9", "subject": "RULING", "description": "", "status": "pending"},
-             "10": {"id": "10", "subject": "STOPAFTERFILING", "description": "", "status": "pending"}}
+             "10": {"id": "10", "subject": "STOPAFTERFILING", "description": "", "status": "pending"},
+             "11": {"id": "11", "subject": "A task whose description has headings",
+                    "description": "## Reproduction\n\nRun it.\n\nSetext\n------\n\n[x]: https://example.com",
+                    "status": "pending"},
+             "12": {"id": "12", "subject": "RULINGFAILS", "description": "", "status": "pending"}}
 
     move = program.move_tasks_into_ghi(42, ["4"], tasks, "testseat", NOW, clone)
     recorded = calls.read_text(encoding="utf-8")
@@ -325,6 +410,16 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
           git(clone, "worktree", "list").stdout)
 
     calls.unlink()
+    program.move_tasks_into_ghi(44, ["11"], tasks, "testseat", NOW, clone)
+    recorded = calls.read_text(encoding="utf-8")
+    edited = recorded[len("edit\n"):recorded.index("\n=====\n")]
+    problem = provisional_check.provisional_additions_only_problem(
+        provisional_check.markdown_parser(), sub_headed, edited)
+    check("the merge-lane's provisional-additions check accepts a task moved into a provisional section that "
+          "holds a ### subheading, with a description holding headings and a link reference definition",
+          problem is None and "## Reproduction" in edited, (problem, edited))
+
+    calls.unlink()
     move = program.move_tasks_into_ghi("A new GHI", ["4"], tasks, "testseat", NOW, clone)
     recorded = calls.read_text(encoding="utf-8")
     check("a new GHI is filed through create, from a GHI-MD with the title and the task",
@@ -339,6 +434,14 @@ def run_move_into_ghi_real_git_cases(workspace: Path):
     except program.MoveFailed as error:
         check("a ghi-issue-write.py that exits nonzero fails the move, saying what it said",
               "exited 1" in str(error) and "too similar to GHI 7" in str(error), error)
+
+    try:
+        program.move_tasks_into_ghi(42, ["12"], tasks, "testseat", NOW, clone)
+        check("a ghi-issue-write.py that raises a ruling question and then fails fails the move", False)
+    except program.MoveFailed as error:
+        check("a ruling question ghi-issue-write.py printed past the cut excerpt reaches a failed move's report",
+              "ghi-guide-agent thinks it repeats GHI 9" in str(error)
+              and "Dispatch a forked subagent now" in str(error), error)
 
     try:
         program.move_tasks_into_ghi(42, ["6"], tasks, "testseat", NOW, clone)
@@ -402,7 +505,7 @@ def run_ruling_question_carried_into_report_and_rerun_task_case(workspace: Path)
     write_task(directory, 1)
     tasks = program.read_task_list(directory)
     question = ("Edited GHI 12. ghi-guide-agent thinks it repeats GHI 9.\n"
-                "Dispatch a forked subagent now to settle the entry in that file.")
+                "Dispatch a forked subagent now to settle the entry in that file: run `printf 'a  b'`.")
 
     def mover(target, task_ids, tasks, agent_seat, now, repository_root):
         return {"ghi": 12, "pull_request": 77, "rerun_command": "rerun 12", "ruling_question": question}
@@ -411,17 +514,38 @@ def run_ruling_question_carried_into_report_and_rerun_task_case(workspace: Path)
                                        "testseat", NOW, workspace, mover=mover)
     rerun = [task for task in program.read_task_list(directory).values()
              if task.get("subject") == program.RERUN_TASK_SUBJECT_TEMPLATE.format(number=12)]
-    check("a ruling question ghi-issue-write.py raised at the move reaches the report and the rerun task",
-          any("Dispatch a forked subagent now" in line for line in report)
+    check("a ruling question ghi-issue-write.py raised at the move reaches the report, its lines as they were, "
+          "and the rerun task",
+          any(question in line for line in report)
           and len(rerun) == 1 and question in rerun[0].get("description", ""), (report, rerun))
 
 
-def run_ghi_issue_write_timeout_case():
+def run_ruling_question_block_of_a_run_that_stopped_early_found_case(workspace: Path):
     module = program.ghi_issue_write_module()
+    for name, number, operation, unknown in (("not fully filed", 12, "filed", False),
+                                             ("not fully edited", 12, "edited", False),
+                                             ("this run filed no GHI", None, "filed", False),
+                                             ("whether a GHI was filed is unknown", None, "filed", True)):
+        opening = module.ghi_issue_write_ruling_question_report_opening_words_build_from_whether_the_write_finished(
+            number, operation, False, unknown)
+        block = (f"{opening} ghi-guide-agent thinks "
+                 "it repeats GHI 9.\nDispatch a forked subagent now to settle the entry in that file.")
+        stdout = "wrote ghi-guide-agent's ruling question to somewhere\n" + block + "\n"
+        check(f"the block ghi-issue-write.py prints when a run stopped early saying {name} is found whole",
+              program.ruling_question_lines(stdout) == block, program.ruling_question_lines(stdout))
+
+
+def run_ghi_issue_write_timeout_case(workspace: Path):
+    module = program.ghi_issue_write_module()
+    real = program.ghi_issue_write_timeout_seconds(program.REPOSITORY_ROOT / program.GHI_ISSUE_WRITE_RELATIVE_PATH)
     check("ghi-issue-write.py's run is allowed its adjudication, its push and its other calls",
-          program.ghi_issue_write_timeout_seconds()
-          >= module.ADJUDICATION_TIMEOUT_SECONDS + module.push_time_limit_seconds(os.environ) + 1,
-          program.ghi_issue_write_timeout_seconds())
+          real >= module.ADJUDICATION_TIMEOUT_SECONDS + module.push_time_limit_seconds(os.environ) + 1, real)
+    newer = workspace / "newer-ghi-issue-write.py"
+    newer.write_text(GHI_ISSUE_WRITE_STUB, encoding="utf-8")
+    check("the run's limit comes from the ghi-issue-write.py copy that runs, not this checkout's",
+          program.ghi_issue_write_timeout_seconds(newer)
+          == 100000 + 20000 + program.GHI_ISSUE_WRITE_OTHER_CALLS_SECONDS,
+          program.ghi_issue_write_timeout_seconds(newer))
 
 
 def run_rerun_task_write_failure_case(workspace: Path):
@@ -451,7 +575,8 @@ with tempfile.TemporaryDirectory() as temporary_directory_name:
     run_ghi_md_text_cases()
     run_move_into_ghi_real_git_cases(temporary_directory)
     run_ruling_question_carried_into_report_and_rerun_task_case(temporary_directory)
-    run_ghi_issue_write_timeout_case()
+    run_ruling_question_block_of_a_run_that_stopped_early_found_case(temporary_directory)
+    run_ghi_issue_write_timeout_case(temporary_directory)
     if os.geteuid() != 0:
         run_rerun_task_write_failure_case(temporary_directory)
 

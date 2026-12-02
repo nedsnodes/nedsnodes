@@ -110,9 +110,9 @@ runner = module_loaded_by_path("run_all_test_suites",
 snapshots = module_loaded_by_path("uncommitted_work_snapshots",
                                   REPOSITORY_ROOT / MODULE_RELATIVE)
 command_line_prefix = module_loaded_by_path(
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
 
 
 def git(directory, *arguments):
@@ -176,7 +176,7 @@ def make_scratch_clone(clone):
     # Only the files the hook loads: the repository's .claude/settings.json and CLAUDE.md would
     # load the project's own hooks and instructions into the live claude run, and copying more
     # makes every copied file an input of this check's test suite.
-    # Copied from the working tree, not HEAD: the mutation runner and an agent testing an edit
+    # Copied from the working tree, not HEAD: a hand mutant run and an agent testing an edit
     # run the suite on uncommitted code.
     for relative in files_the_hook_loads():
         (clone / relative).parent.mkdir(parents=True, exist_ok=True)

@@ -107,7 +107,7 @@ supervisor = importlib.util.module_from_spec(_supervisor_spec)
 _supervisor_spec.loader.exec_module(supervisor)
 
 _session_handoff_field_names_spec = importlib.util.spec_from_file_location(
-    "session_handoff_field_names", Path(__file__).with_name("session-handoff-field-names-common.py")
+    "session_handoff_field_names", Path(__file__).with_name("session_handoff_field_names__common.py")
 )
 field_names = importlib.util.module_from_spec(_session_handoff_field_names_spec)
 _session_handoff_field_names_spec.loader.exec_module(field_names)
@@ -123,7 +123,7 @@ _threshold_hook_spec = importlib.util.spec_from_file_location(
 )
 threshold_hook = importlib.util.module_from_spec(_threshold_hook_spec)
 _threshold_hook_spec.loader.exec_module(threshold_hook)
-deferred_marker_files = threshold_hook.handoff_deferred_marker_and_refused_commands_files_common
+deferred_marker_files = threshold_hook.handoff_deferred_marker_and_refused_commands_files__common
 
 _task_list_answers_spec = importlib.util.spec_from_file_location(
     "handoff_task_list_close_keep_or_move_answers_check_and_apply",
@@ -132,8 +132,8 @@ task_list_answers = importlib.util.module_from_spec(_task_list_answers_spec)
 _task_list_answers_spec.loader.exec_module(task_list_answers)
 
 _agent_seat_task_list_spec = importlib.util.spec_from_file_location(
-    "agent_seat_task_list_new_pending_task_write_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py"
+    "agent_seat_task_list_new_pending_task_write__common",
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py"
 )
 agent_seat_task_list = importlib.util.module_from_spec(_agent_seat_task_list_spec)
 _agent_seat_task_list_spec.loader.exec_module(agent_seat_task_list)
@@ -272,9 +272,9 @@ def find_session_transcript(session_id: str, working_directory: Path):
     if not session_id or session_id == "unknown":
         return None
     try:
-        return supervisor.claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcript_path_found_by_session_id(
+        return supervisor.claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcript_path_found_by_session_id(
             session_id, working_directory, PROJECTS_ROOT)
-    except supervisor.claude_code_session_transcript_lookup_and_text_search_common.ClaudeCodeSessionTranscriptFoundInSeveralProjectDirectoriesError:
+    except supervisor.claude_code_session_transcript_lookup_and_text_search__common.ClaudeCodeSessionTranscriptFoundInSeveralProjectDirectoriesError:
         return None
 
 
