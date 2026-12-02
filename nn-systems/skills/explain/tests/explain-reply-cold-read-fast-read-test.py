@@ -711,7 +711,7 @@ def main() -> int:
         # for each of the two launchers it stops in turn.
         # Red: a grace of 10 s, which SIGKILL ends during the second launcher's stop.
         cell_common = load_module(
-            "cold_read_cell_common", REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
+            "cold_read_cell_common", REPO_ROOT / "nn-systems" / "cold-read" / "cold_read_cell__common.py")
         launcher_stop_grace = inspect.signature(
             cell_common.stop_process_tree).parameters["grace_seconds"].default
         check("the stop's grace outlasts the fast read's stops of two launchers in turn",
