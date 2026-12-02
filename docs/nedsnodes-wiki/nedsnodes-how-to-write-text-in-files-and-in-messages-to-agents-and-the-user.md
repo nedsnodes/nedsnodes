@@ -24,7 +24,7 @@ State each point clearly and concisely, in the fewest words that make it clear. 
 
 Write no shorthand, no sentence fragments outside headings, tables and short list items, and no word that only an agent or a tool uses, other than a glossary's term.
 
-Be concrete: use a real, relevant or well-known example or specific, not an abstraction.
+Be concrete: use a real, relevant or well-known example or a specific detail, not an abstraction.
 
 Prefer short sentences that are easy to understand.
 
