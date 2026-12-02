@@ -276,10 +276,11 @@ class GeminiTaskTests(unittest.TestCase):
                 self.assertIn("deadline passed", result.stderr)
                 self.assert_process_dies(int(self.child.read_text()))
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "only Linux reads /proc/<pid>/stat")
     def test_a_stat_read_that_finds_the_process_gone_counts_as_dead(self):
         for error in (FileNotFoundError, ProcessLookupError):
-            with self.subTest(error=error.__name__), patch.object(Path, "read_text", side_effect=error):
+            # sys.platform is set so the /proc branch, the one injected into, also runs on macOS.
+            with self.subTest(error=error.__name__), patch.object(sys, "platform", "linux"), \
+                    patch.object(Path, "read_text", side_effect=error):
                 self.assert_process_dies(os.getpid(), timeout=1)
 
     def assert_process_dies(self, pid, timeout=10):
