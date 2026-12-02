@@ -321,9 +321,9 @@ class MergeQueuePullRequestMergeBatchRunner:
 
     def waiting(self, lines):
         """Return the waiting pull requests' approved lines, in the order of their last lines."""
-        return [line for line, _ in self.waiting_with_places(lines)]
+        return [line for line, _ in self.merge_queue_waiting_approved_lines_with_places(lines)]
 
-    def waiting_with_places(self, lines):
+    def merge_queue_waiting_approved_lines_with_places(self, lines):
         """Return (approved line, place) for each waiting pull request, in the order of their
         last lines; the place is the one last_line() gives."""
         last = {}

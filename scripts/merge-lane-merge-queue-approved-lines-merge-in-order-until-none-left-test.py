@@ -1353,15 +1353,15 @@ def follow_up_program_subcommand_name_cases():
           completed.returncode == 0, completed.stdout[-500:] + completed.stderr)
 
 
-def waiting_with_places_cases(scratch):
+def merge_queue_waiting_approved_lines_with_places_cases(scratch):
     queue_file = scratch / "waiting-with-places-queue"
     queue_file.write_text("")
     runner = program.MergeQueuePullRequestMergeBatchRunner(program.parse_arguments(
         ["--merge-queue-file", str(queue_file), "merge-batch-list-waiting"]))
     lines = [approved(1, "a" * 40), approved(2, "b" * 40), approved(2, "b" * 40, hold="HOLD-conflict "),
              approved(3, "c" * 40), approved(1, "a" * 40)]
-    found = runner.waiting_with_places(lines)
-    check("waiting_with_places gives each waiting line with the place last_line gives, in "
+    found = runner.merge_queue_waiting_approved_lines_with_places(lines)
+    check("merge_queue_waiting_approved_lines_with_places gives each waiting line with the place last_line gives, in "
           "waiting's order, leaving out a held one",
           [line.string for line, _ in found] == [line.string for line in runner.waiting(lines)]
           and [place for _, place in found]
@@ -1386,7 +1386,7 @@ def main():
         next_merge_decision_cases(scratch)
         starting_cases(scratch)
         follow_up_program_subcommand_name_cases()
-        waiting_with_places_cases(scratch)
+        merge_queue_waiting_approved_lines_with_places_cases(scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if failures:

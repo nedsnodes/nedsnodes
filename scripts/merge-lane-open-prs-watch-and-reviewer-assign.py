@@ -1239,7 +1239,7 @@ def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
         runner = queue.MergeQueuePullRequestMergeBatchRunner(queue.parse_arguments(
             ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
         lines = runner.queue_lines()
-        waiting_with_places = runner.waiting_with_places(lines)
+        waiting_with_places = runner.merge_queue_waiting_approved_lines_with_places(lines)
     except (queue.Stop, OSError, ValueError) as error:
         return (("the merge queue file cannot be read",
                  f"{arguments.merge_queue_file}: {error}. No merge batch starts "
