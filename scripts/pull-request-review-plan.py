@@ -144,7 +144,9 @@ not, so a head git merges cleanly can still conflict on GitHub. GitHub's
 mergeable is read in the call that reads the head, and read again only for an
 open pull request that git merges cleanly; for a closed or merged pull request
 the result follows GitHub's first answer. When git merge-tree cannot compute
-the merged tree, the result is GitHub's alone.
+the merged tree, the result is GitHub's alone. For a pull request whose base
+branch is not main, GitHub's mergeable is about that branch, so the result is
+git merge-tree's alone.
 
 Reads the pull request, reviews, inline comments and live base tip through
 four read-only gh calls, the pull request again while GitHub's mergeable
@@ -1178,7 +1180,9 @@ def merged_tree_against_origin_main(repository, pull_request, read_mergeable_aga
         merged_tree = {"tree": tree, "conflicting_paths": conflicting_paths, "error": None}
     else:
         merged_tree = {"tree": None, "conflicting_paths": [], "error": first_output_line(result.stderr)}
-    mergeable = pull_request["mergeable"]
+    # GitHub's mergeable is about merging into the base branch, so it says nothing about main
+    # when the pull request targets another branch.
+    mergeable = pull_request["mergeable"] if pull_request["baseRefName"] == "main" else "MERGEABLE"
     if mergeable == "UNKNOWN" and pull_request["state"] == "OPEN" and not merged_tree["conflicting_paths"]:
         first_read_answers = [(0, mergeable)]
 
@@ -1476,7 +1480,7 @@ def compute_pull_request_review_plan(arguments):
     return plan
 
 
-def merged_tree_summary(merged_tree):
+def merged_tree_summary(merged_tree, base_branch):
     verdict = merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD]
     if merged_tree["error"]:
         git_answer = "git merge-tree could not compute the merged tree: " + merged_tree["error"]
@@ -1484,9 +1488,11 @@ def merged_tree_summary(merged_tree):
         return f"{verdict} with origin/main in: " + ", ".join(merged_tree["conflicting_paths"])
     else:
         git_answer = "git merge-tree merges cleanly into tree " + merged_tree["tree"]
-    github_answer = {"CLEAN": "GitHub reports MERGEABLE", "CONFLICT": "GitHub reports CONFLICTING",
-                     "UNKNOWN": "GitHub still reports UNKNOWN",
-                     "UNREADABLE": "gh could not read GitHub's mergeable again"}[verdict]
+    github_answer = (f"GitHub not asked, since its mergeable is about merging into {base_branch}, not main"
+                     if base_branch != "main" else
+                     {"CLEAN": "GitHub reports MERGEABLE", "CONFLICT": "GitHub reports CONFLICTING",
+                      "UNKNOWN": "GitHub reports UNKNOWN",
+                      "UNREADABLE": "gh could not read GitHub's mergeable again"}[verdict])
     return f"{verdict}: {github_answer}; {git_answer}"
 
 
@@ -1499,7 +1505,7 @@ def plan_fact_lines(plan):
     lines = [f"head: {plan['head']}", f"base branch: {plan['base_branch']}",
              f"diff base: {plan['diff_base']} ({plan['diff_base_reason']})", f"merge base: {plan['merge_base']}",
              f"origin/main: {plan['origin_main']}" + (f"; WARNING: {plan['base_branch_behind_github_warning']}" if plan['base_branch_behind_github_warning'] else ""),
-             f"merged tree: {merged_tree_summary(plan['merged_tree'])}", f"author: {plan['author']}",
+             f"merged tree: {merged_tree_summary(plan['merged_tree'], plan['base_branch'])}", f"author: {plan['author']}",
              f"posting rule: {plan['posting_rule']}" + (f" ({plan['posting_rule_reason']})" if plan['posting_rule_reason'] else ""),
              f"tier: {plan['tier']}", f"  decided by: {plan['tier_decided_by']}",
              f"round: {plan['round']}" + (" (a fix round)" if plan['fix_round'] else "")]

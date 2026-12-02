@@ -1878,6 +1878,27 @@ def run_merge_into_main_conflict_check_result_cases(fixture):
     check("a mergeable answer other than MERGEABLE, CONFLICTING or UNKNOWN is refused as unexpected JSON",
           refusal_has_expected_prefix(result) and "unexpected JSON" in result.stderr, result.stderr)
 
+    fixture.reset_fixture_to_base()
+    fixture.git_command("update-ref", "refs/remotes/origin/topic-base", fixture.base_head)
+    (fixture.control_directory / "calls.jsonl").unlink(missing_ok=True)
+    fixture.configure_github_answers(fixture.base_head, base_branch="topic-base", mergeable="CONFLICTING")
+    plan = fixture.read_review_plan()
+    text = fixture.run_review_plan(json_output=False).stdout
+    check("a pull request into another base branch gets git merge-tree's answer alone, since GitHub's is about that branch",
+          plan["merged_tree"][result_field] == "CLEAN"
+          and "merged tree: CLEAN: GitHub not asked, since its mergeable is about merging into topic-base, not main; "
+              "git merge-tree merges cleanly into tree " in text, f"{plan['merged_tree']}\n{text}")
+    fixture.git_command("update-ref", "-d", "refs/remotes/origin/topic-base")
+
+    fixture.reset_fixture_to_base()
+    fixture.configure_github_answers(fixture.base_head, mergeable="CONFLICTING")
+    result = fixture.run_review_plan_with_git_failing_on("merge-tree")
+    plan = json.loads(result.stdout) if result.returncode == 0 else {}
+    check("when git merge-tree fails, the result is GitHub's answer and the error is kept",
+          plan.get("merged_tree", {}).get(result_field) == "CONFLICT"
+          and plan["merged_tree"]["error"] == "fatal: injected repository failure" and plan["merged_tree"]["tree"] is None,
+          f"exit {result.returncode}\n{result.stdout}\n{result.stderr}")
+
     open_unknown = fixture_pull_request(fixture.base_head, mergeable="UNKNOWN")
     unknown_reads = review_plan_module.branch_conflict_check.GITHUB_UNKNOWN_READS
     for case, answers, expected_result, expected_reads in (

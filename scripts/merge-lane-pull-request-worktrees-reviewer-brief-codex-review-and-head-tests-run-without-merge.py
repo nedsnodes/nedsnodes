@@ -372,19 +372,17 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
     merged_tree = plan.get("merged_tree")
     conflict_check_result = (merged_tree.get(MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD)
                              if isinstance(merged_tree, dict) else None)
-    head_merges_refusal = head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_result)
-    if head_merges_refusal:
-        raise head_merges_refusal
+    refuse_unless_head_merges_into_main_cleanly(number, head_commit, conflict_check_result)
     return tier
 
 
-def head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_result):
-    """Return the refusal for a plan whose merged_tree.merge_into_main_conflict_check_result is not CLEAN, else None."""
+def refuse_unless_head_merges_into_main_cleanly(number, head_commit, conflict_check_result):
+    """Raise RefusedBeforeAnyStep unless the plan's merged_tree.merge_into_main_conflict_check_result is CLEAN."""
     field = f"merged_tree.{MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD}"
     if conflict_check_result == "CLEAN":
-        return None
+        return
     if conflict_check_result == "CONFLICT":
-        return RefusedBeforeAnyStep(
+        raise RefusedBeforeAnyStep(
             f"the review plan's {field} is CONFLICT: pull request {number}'s head {head_commit} "
             f"conflicts with main, by git merge-tree or by GitHub, as the plan's merged tree line "
             f"says, and GitHub refuses to merge it, so a review of this head could never merge.",
@@ -404,7 +402,7 @@ def head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_resu
                if conflict_check_result == "UNKNOWN" else
                "gh failed when the plan read GitHub's answer a second or later time, or the "
                "pull request's head moved between those reads")
-        return RefusedBeforeAnyStep(
+        raise RefusedBeforeAnyStep(
             f"the review plan's {field} is {conflict_check_result}: {why}, so it is not known "
             f"whether pull request {number}'s head {head_commit} merges into main.",
             instruction=f"Run this program again in a minute with the same arguments; it "
@@ -416,7 +414,7 @@ def head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_resu
                         f"({conflict_check_result}).\"\n"
                         f"If you are a subagent, pass that text to the agent that dispatched you "
                         f"instead of telling the user.")
-    return RefusedBeforeAnyStep(
+    raise RefusedBeforeAnyStep(
         f"the review plan's {field} holds {conflict_check_result!r}, not one of CLEAN, "
         f"CONFLICT, UNKNOWN or UNREADABLE, so it is not known whether pull request {number}'s "
         f"head {head_commit} merges into main.")
