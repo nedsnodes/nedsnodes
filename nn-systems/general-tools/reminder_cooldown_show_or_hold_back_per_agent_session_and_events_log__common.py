@@ -29,7 +29,7 @@ Each SHOWN records the tokens used, from which the next reminder-cooldown counts
 
 THE STATE is two JSON files per reminder and agent-session key, under
 ~/.local/state/claude/reminder-cooldown/<hook rule ID>/, or the directory NEDSNODES_REMINDER_COOLDOWN_STATE_DIRECTORY
-names: <key>.json, {"shown_at_tokens": <int>}, which only the decision writes, and <key>.reply.json,
+names: <key>.json, {"shown_at_tokens": <int>}, which only the decision writes, and <key>+reply.json,
 {"reply": "knew" or "useless"}, which only the reply writes. Each file has one writer, so a reply saved while a
 decision runs is never written over. Each is replaced by a rename, so no reader sees half a file.
 
@@ -140,7 +140,8 @@ def _state_file(rule_id, agent_session_key, environment, home, suffix=".json"):
 
 
 def _reply_file(rule_id, agent_session_key, environment, home):
-    return _state_file(rule_id, agent_session_key, environment, home, suffix=".reply.json")
+    # "+" is never in a cleaned key, so no key's state file can be another key's reply file.
+    return _state_file(rule_id, agent_session_key, environment, home, suffix="+reply.json")
 
 
 def _state_read(path):
