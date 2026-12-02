@@ -6904,11 +6904,73 @@ def test_a_git_fetch_stopped_at_its_time_limit_also_ends_the_processes_it_starte
 
 
 def process_is_running(pid):
-    """Whether pid names a process that has not ended; a zombie, ended but not yet reaped, has ended."""
+    """Whether pid names a process that has not ended; a zombie, ended but not yet reaped, has ended. Uses `ps`, not
+    /proc, because the Mac has no /proc."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except FileNotFoundError:
+        os.kill(pid, 0)
+    except ProcessLookupError:
         return False
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def test_process_is_running_tells_a_live_process_from_an_ended_or_zombie_one():
+    live = subprocess.Popen(["sleep", "60"])
+    try:
+        live_seen = process_is_running(live.pid)
+    finally:
+        live.kill()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and process_is_running(live.pid):
+        time.sleep(0.05)
+    zombie_seen = process_is_running(live.pid)
+    live.wait()
+    check("process_is_running is true for a live process and false once it ends, reaped or not",
+          live_seen and not zombie_seen and not process_is_running(live.pid),
+          f"live {live_seen}, zombie {zombie_seen}")
+
+
+def test_a_git_fetch_stopped_at_its_time_limit_returns_when_a_helper_that_left_its_session_holds_its_pipes():
+    case = branch_case(rating="none.")
+    stub = case.root / "stub-bin-setsid"
+    stub.mkdir()
+    helper_pid = case.root / "setsid-helper.pid"
+    # The helper leaves git's session, so the kill of git's process group misses it, and it keeps git's stdout and
+    # stderr open.
+    helper = f"import os, time; os.setsid(); open({str(helper_pid)!r}, 'w').write(str(os.getpid())); time.sleep(60)"
+    (stub / "git").write_text(f"#!/bin/sh\n{shlex.quote(sys.executable)} -c {shlex.quote(helper)} &\nwait\n")
+    (stub / "git").chmod(0o755)
+    program = load_program()
+    program.GIT_FETCH_TIMEOUT_SECONDS = 0.5
+    found = types.SimpleNamespace(top=case.checkout, found={program.BRANCH: ["nodes-design"]}, item="item 1 of 3",
+                                  value="none")
+    reported = []
+
+    def run():
+        try:
+            program.find_touched_paths_in_neither_checkout_nor_item_named_branches(found, [BRANCH_ONLY_PATH])
+            reported.append("no failure")
+        except program.EvidenceCheckFailed as problem:
+            reported.append(str(problem))
+
+    path = os.environ["PATH"]
+    os.environ["PATH"] = f"{stub}:{path}"
+    caller = threading.Thread(target=run, daemon=True)
+    try:
+        caller.start()
+        caller.join(10)
+        returned = not caller.is_alive()
+    finally:
+        os.environ["PATH"] = path
+        deadline = time.monotonic() + 5
+        while not (helper_pid.exists() and helper_pid.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if helper_pid.exists() and helper_pid.read_text():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(helper_pid.read_text()), signal.SIGKILL)
+    caller.join(5)
+    check("a `git fetch` stopped at its time limit returns although a helper outside its session holds its pipes",
+          returned and bool(reported) and "it did not end within 0.5 seconds" in reported[0], repr(reported))
 
 
 def test_an_existence_check_stops_at_the_first_named_branch_that_holds_the_file():
