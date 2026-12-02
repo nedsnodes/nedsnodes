@@ -897,40 +897,41 @@ def approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, uni
     return sorted(found, key=lambda each: each[3])
 
 
-def approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number, openings=None):
+def approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number, parses=None):
     """Return (the heading line of unit without its deferred note, the body lines) of item number of the walk-document
     text, whose unit of all_units, as item_unit_spans gives them, is unit, as the item page builder puts them on the
     item's page and its docstring says: a Withdrawn version left out, an item that shares a heading keeping only its
-    own lines, and the item's sub-steps after its own lines. openings is own_lines_of_unit's list, which a caller
-    rendering many items of text passes to each call, so that text's item openings are read once."""
+    own lines, and the item's sub-steps after its own lines. parses is own_lines_of_unit's dict, which a caller
+    rendering many items of text passes to each call, so that text is parsed once for each thing it holds."""
     lines = text.split("\n")
     heading = approval_walk_item_heading_with_deferred_note_removed(lines[unit[3]])
     # The skill links a sub-step's closing line to its item's page, so the item's page carries its sub-steps.
     sub_step = number + "."
-    openings = [] if openings is None else openings
-    body = own_lines_of_unit(text, parser, lines, unit, openings, [number, *(n for n in unit[0] if n.startswith(sub_step))]
+    parses = {} if parses is None else parses
+    body = own_lines_of_unit(text, parser, lines, unit, parses, [number, *(n for n in unit[0] if n.startswith(sub_step))]
                              if len(unit[0]) > 1 else None)
     # A sub-step under its own heading is a unit of its own, which item_unit_spans ends at its first Withdrawn heading.
     # A sub-step heading shared with another item's sub-step, as `Items 3.1 and 4.1 of 9`, gives only this item's.
     for sub_unit in approval_walk_item_sub_step_units_below_item_in_walk_document(all_units, unit, [number]):
         own = [each for each in sub_unit[0] if each.startswith(sub_step)]
         body += ["", approval_walk_item_heading_with_deferred_note_removed(lines[sub_unit[3]])]
-        body += own_lines_of_unit(text, parser, lines, sub_unit, openings,
+        body += own_lines_of_unit(text, parser, lines, sub_unit, parses,
                                   own if len(own) < len(sub_unit[0]) else None, keep_setext_underline=True)[1:]
     return heading, body
 
 
-def own_lines_of_unit(text, parser, lines, unit, openings, own=None, keep_setext_underline=False):
+def own_lines_of_unit(text, parser, lines, unit, parses, own=None, keep_setext_underline=False):
     """Return the lines below unit's heading line, each run of them after a blank line, that belong to the item
     numbers own of the item numbers unit names: all of them when own is None, and otherwise, as
     approval_walk_item_line_range_within_heading_shared_by_several_items gives each, the lines of own's first
-    number and those of each later one that has an opening of its own. openings is a list that holds
-    item_opening_lines' result once one call has needed it, so that the walk-document is read once. Below a setext
+    number and those of each later one that has an opening of its own. parses is a dict that holds
+    item_opening_lines' result, and each unit's heading end, once one call has needed it, so that the walk-document
+    is parsed once for each. Below a setext
     heading, the heading's further lines come first, whatever own is, since the heading names every number in unit,
     as a paragraph, and a blank line stands where its underline was; with keep_setext_underline, for a caller that
     puts the heading line back above them, the underline stays, so that the heading is still a heading."""
     heading_end, ranges = approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line(
-        text, parser, lines, unit, openings, own)
+        text, parser, lines, unit, parses, own)
     if heading_end > unit[3] + 1 and not keep_setext_underline:
         # Read as the heading's own body, a further line such as `#new_if_d Show every row.` would sit above the
         # underline and make a second heading; and the blank line keeps an indented code block below the
@@ -942,26 +943,30 @@ def own_lines_of_unit(text, parser, lines, unit, openings, own=None, keep_setext
     return body
 
 
-def approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line(text, parser, lines, unit, openings,
+def approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line(text, parser, lines, unit, parses,
                                                                           own=None):
     """Return (the line after unit's heading, the (start, stop) line ranges below unit's heading line that belong to
     the item numbers own of the item numbers unit names, in order and not overlapping), as own_lines_of_unit's
     docstring says, for the walk-document text split into lines: the item copy the user is shown and the walk check
     program's marks both read these ranges, so that a `#new` line the user is shown is a line the check reads.
-    Below a setext heading, the heading's further lines, up to its underline, come first, whatever own is."""
+    Below a setext heading, the heading's further lines, up to its underline, come first, whatever own is. parses
+    is own_lines_of_unit's dict."""
     numbers, total, _, first, end = unit
-    opening = approval_walk_structure_tokens_with_new_text_pairs_hidden("\n".join(lines[first:end]), parser)
-    heading_end = first + 1
-    if (opening and opening[0].type == "heading_open"
-            and opening[0].markup in ("=", "-") and opening[0].map[0] == 0):
-        heading_end = first + opening[0].map[1]
+    if ("heading_end", first, end) not in parses:
+        opening = approval_walk_structure_tokens_with_new_text_pairs_hidden("\n".join(lines[first:end]), parser)
+        heading_end = first + 1
+        if (opening and opening[0].type == "heading_open"
+                and opening[0].markup in ("=", "-") and opening[0].map[0] == 0):
+            heading_end = first + opening[0].map[1]
+        parses[("heading_end", first, end)] = heading_end
+    heading_end = parses[("heading_end", first, end)]
     if own is None:
         own_ranges = [(first, end)]
     else:
-        if not openings:
-            openings.append(item_opening_lines(text, parser))
+        if "item_opening_lines" not in parses:
+            parses["item_opening_lines"] = item_opening_lines(text, parser)
         own_ranges = [approval_walk_item_line_range_within_heading_shared_by_several_items(
-            openings[0], first, end, each, numbers, total) for each in own]
+            parses["item_opening_lines"], first, end, each, numbers, total) for each in own]
         # A number with no opening of its own would bring in the unit's lines above the first number's own opening.
         own_ranges = own_ranges[:1] + [(start, stop) for start, stop in own_ranges[1:] if start != first]
     # A number with no opening of its own has a range that already holds the later numbers' ranges.
@@ -985,11 +990,11 @@ def approval_walk_text_with_running_count_totals_removed(text):
     return RUNNING_COUNT_TOTAL.sub(r"\1", text)
 
 
-def approval_walk_item_text_as_shown_to_user(text, parser, all_units, unit, number, openings=None):
+def approval_walk_item_text_as_shown_to_user(text, parser, all_units, unit, number, parses=None):
     """Return the Markdown the user is shown for item number of the walk-document text, from which the short-answer
     hook reads the heading it looks for in the agent's messages:
     approval_walk_item_heading_and_item_page_body_lines' heading and lines, without the `#approval_walk_item_` lines."""
-    heading, body = approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number, openings)
+    heading, body = approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number, parses)
     shown = heading + "\n" + "\n".join(body)
     # A tag line removed leaves the blank lines around it, so blank lines are squeezed to one.
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", approval_walk_text_with_approval_walk_item_hashtag_lines_removed(shown)).strip()
@@ -1112,12 +1117,12 @@ def waiting_item_units(document, value, numbers, total, parser, all_units=None):
 
 
 def walk_document_text_and_item_units_read(document, parser):
-    """(document's text, its item_unit_spans, an empty list own_lines_of_unit fills with its item openings), or
+    """(document's text, its item_unit_spans, an empty dict own_lines_of_unit fills with its parses), or
     (None, None, None) when it is missing."""
     if not document.is_file():
         return None, None, None
     text = document.read_text(encoding="utf-8")
-    return text, item_unit_spans(text, parser), []
+    return text, item_unit_spans(text, parser), {}
 
 
 def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parser, read=None):
@@ -1125,7 +1130,7 @@ def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parse
     names in the walk-document, or USER_MESSAGE_NO_ITEM_BASELINE when it holds no such item or is missing. read is
     walk_document_text_and_item_units_read's result for document, so that a caller digesting many items parses the
     walk-document once."""
-    text, units, openings = read if read is not None else walk_document_text_and_item_units_read(document, parser)
+    text, units, parses = read if read is not None else walk_document_text_and_item_units_read(document, parser)
     if text is None:
         return USER_MESSAGE_NO_ITEM_BASELINE
     try:
@@ -1134,7 +1139,7 @@ def approval_walk_items_text_as_shown_to_user_digest(document, item_count, parse
     except UnusableRange:
         return USER_MESSAGE_NO_ITEM_BASELINE
     shown = [approval_walk_item_heading_with_deferred_note_removed(approval_walk_item_text_as_shown_to_user(
-                 text, parser, units, next(unit for unit in chosen if number in unit[0]), number, openings))
+                 text, parser, units, next(unit for unit in chosen if number in unit[0]), number, parses))
              for number in numbers]
     squeezed = " ".join(approval_walk_text_with_running_count_totals_removed("\n".join(shown)).split())
     return hashlib.sha256(squeezed.encode("utf-8")).hexdigest()[:16]
