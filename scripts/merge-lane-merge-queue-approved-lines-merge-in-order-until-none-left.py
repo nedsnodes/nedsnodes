@@ -313,7 +313,7 @@ class MergeQueuePullRequestMergeBatchRunner:
         # The in-progress file may be removed only while this is True, since without the lock
         # it may be a running batch's.
         self.holds_merge_batch_lock = False
-        self.stop_file_could_not_be_written = False
+        self.stop_not_recorded = False
 
     # The merge queue file
 
@@ -527,8 +527,9 @@ class MergeQueuePullRequestMergeBatchRunner:
 
         A stop file already there is kept and quoted, since the merge program may have just
         written its reason. The in-progress file is removed only once the stop file exists and
-        the notice is written, so a start keeps reporting DIED MID-MERGE until both are, and
-        only while this process holds merge-batch.lock. With waits_for_the_runs, a batch that
+        the notice is written, and every earlier stop of this batch was written whole, so a
+        start keeps reporting DIED MID-MERGE until they are, and only while this process holds
+        merge-batch.lock. With waits_for_the_runs, a batch that
         waits next for its runs in the background keeps it while any is not yet handled. A stop
         that is a BackgroundRunDidNotPass does not quote the stop file, which its run wrote.
         """
@@ -547,7 +548,6 @@ class MergeQueuePullRequestMergeBatchRunner:
                 kept = self.stop_file.read_text().strip()
         except OSError as error:
             written = False
-            self.stop_file_could_not_be_written = True
             reason += (f"\nThe stop file {self.stop_file} could not be written ({error}), so "
                        f"a later merge-batch-start may merge again: append a HOLD- line for "
                        f"each waiting pull request until main is handled.")
@@ -568,7 +568,8 @@ class MergeQueuePullRequestMergeBatchRunner:
         except Stop as unwritable:
             written = False
             self.log(f"STOPPED, and {unwritable}")
-        if written and self.holds_merge_batch_lock and self.stop_file.exists():
+        self.stop_not_recorded = self.stop_not_recorded or not written
+        if not self.stop_not_recorded and self.holds_merge_batch_lock and self.stop_file.exists():
             if waits_for_the_runs:
                 self.in_progress_file_names_the_runs_not_yet_handled()
             else:
@@ -844,10 +845,12 @@ class MergeQueuePullRequestMergeBatchRunner:
         """Write in the in-progress file the merge starting, if any, and the runs not yet
         handled; remove it when there are neither.
 
-        After a stop whose stop file could not be written, it is left as it is, since it is
-        then the only stop a later merge-batch-start finds.
+        After a stop whose stop file, stop text or stopped notice could not be written, it is
+        left as it is for the rest of the batch: a stop file that exists then may hold no reason
+        or point to an older notice, and the in-progress file makes a later merge-batch-start
+        report DIED MID-MERGE and write the stop anew.
         """
-        if self.stop_file_could_not_be_written and not self.stop_file.exists():
+        if self.stop_not_recorded:
             return
         records =[path for path in (sorted(self.records.glob("*.json"))
                                      if self.records.is_dir() else [])
