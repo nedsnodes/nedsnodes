@@ -3627,6 +3627,62 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
           "cold-read-fast-read: words with a meaning of their own: 2 listed, 1 already in a glossary, 0 read as the text means, "
           "1 read another way, 0 not checked" in result.stderr, result.stderr[-800:])
 
+# A read whose output the many-input runner cannot read is sent SIGTERM, and its shutdown runs
+# stop_process_tree() twice in a row, on the fast-clarify launcher and then on the Question 4 cell. Here a
+# child does the same on two process groups that ignore SIGTERM, so each call uses its whole grace,
+# made one second; the runner's cleanup wait, as the fast read sizes it, must let both calls finish.
+with tempfile.TemporaryDirectory() as two_stops_scratch_name:
+    two_stops_scratch = Path(two_stops_scratch_name)
+    two_stops_ready = two_stops_scratch / "ready"
+    two_stops_finished = two_stops_scratch / "shutdown-finished"
+    two_stops_child = two_stops_scratch / "child.py"
+    two_stops_child.write_text(f"""
+import importlib.util, os, signal, subprocess, sys
+spec = importlib.util.spec_from_file_location("cell_common", {str(SYSTEM_DIRECTORY / "cold_read_cell__common.py")!r})
+cell_common = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cell_common)
+cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS = 1.0
+ignoring = "import signal, time\\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\\ntime.sleep(120)\\n"
+groups = [subprocess.Popen([sys.executable, "-c", ignoring], start_new_session=True) for _ in range(2)]
+def shut_down(_number, _frame):
+    for group in groups:
+        cell_common.stop_process_tree(group)
+    open({str(two_stops_finished)!r}, "w").close()
+    sys.exit(128 + signal.SIGTERM)
+signal.signal(signal.SIGTERM, shut_down)
+open({str(two_stops_ready)!r}, "w").close()
+signal.pause()
+""", encoding="utf-8")
+    two_stops_parent = two_stops_scratch / "parent.py"
+    two_stops_parent.write_text(f"""
+import importlib.util, os, sys, time
+spec = importlib.util.spec_from_file_location("fast_read", {str(SYSTEM_DIRECTORY / "cold-read-fast-read.py")!r})
+fast_read = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fast_read)
+fast_read.cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS = 1.0
+many_inputs = fast_read.many_inputs
+real_communicate = many_inputs.subprocess.Popen.communicate
+def communicate(self, *arguments, **keywords):
+    if {str(two_stops_child)!r} in self.args:
+        deadline = time.monotonic() + 20
+        while not os.path.exists({str(two_stops_ready)!r}) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        raise OSError("the read failed")
+    return real_communicate(self, *arguments, **keywords)
+many_inputs.subprocess.Popen.communicate = communicate
+commands = {{"a": [sys.executable, {str(two_stops_child)!r}], "b": [sys.executable, "-c", "print('b read')"]}}
+sys.exit(many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
+    "--target", list(commands), None, lambda value: commands[value], 2,
+    child_cleanup_seconds_after_sigterm=fast_read.cold_read_fast_read_longest_stop_after_sigterm_seconds_get()))
+""", encoding="utf-8")
+    two_stops = subprocess.run([sys.executable, str(two_stops_parent)], capture_output=True, text=True,
+                               timeout=120)
+    check("a read the many-input runner cannot read gets a cleanup wait, sized from stop_process_tree()'s "
+          "grace, long enough for its shutdown's two stop_process_tree() calls in a row to finish",
+          two_stops.returncode == 1 and "(OSError: the read failed)" in two_stops.stderr
+          and "SIGKILL" not in two_stops.stderr and two_stops_finished.exists(),
+          f"exit {two_stops.returncode}; finished={two_stops_finished.exists()}; stderr={two_stops.stderr[-800:]!r}")
+
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")

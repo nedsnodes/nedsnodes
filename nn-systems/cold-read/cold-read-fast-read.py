@@ -1954,7 +1954,14 @@ def main() -> int:
         "--target", args.target, lambda target_argument: cold_read_fast_read_of_one_target(target_argument, args),
         lambda target_argument: [sys.executable, str(pathlib.Path(__file__).resolve()),
                                  f"--target={target_argument}", *shared_options],
-        COLD_READ_FAST_READS_AT_ONCE_AT_MOST)
+        COLD_READ_FAST_READS_AT_ONCE_AT_MOST,
+        child_cleanup_seconds_after_sigterm=cold_read_fast_read_longest_stop_after_sigterm_seconds_get())
+
+
+def cold_read_fast_read_longest_stop_after_sigterm_seconds_get() -> float:
+    """How long one read can take to stop after SIGTERM: it stops the fast-clarify launcher, then the
+    Question 4 cell, each with stop_process_tree() and its full grace, plus one grace more to spare."""
+    return 3 * cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS
 
 
 def cold_read_fast_read_options_every_target_is_read_with(args) -> tuple:
