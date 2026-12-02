@@ -33,7 +33,7 @@ The root cause: each rule lives in up to four places, which drift apart. One is 
 2. One source for each text. Every text the user sees is written once, in the walk-document, and every view of it is built from that line. The user said this at AW26 37 (2026-12-02, message 20261202182036136746): the recorded item must hold everything he sees, plus tags and metadata, and never conflict with it.
 3. The user sees decisions, not bookkeeping: FRL-S9 16 (2026-12-01).
 4. A model is given only judgment. "Steps that need judgment" lists those steps; everything else is code.
-5. Each approved ruling is built once, by this design's build. Any open pull request that builds the same ruling separately is folded into the build or closed; "Open pull requests" says which.
+5. Each approved ruling is built once, by this design's build. "Open pull requests" names, for each open pull request that builds a ruling separately, the section or decision it meets; its owner folds it in, merges it or closes it once that decision is answered.
 
 ## 1. The item: one record, two views
 
@@ -117,6 +117,10 @@ Which marks exist follows D1.
 Parts stay when they make up one decision. He answers part by part, and an item holds at most five parts: FRL-S9 11 (2026-11-30), which replaced AR 38 (2026-11-25). The walk check program counts `Part N.` lines with the shared reader and refuses a sixth. His OC-HO 14 words (2026-11-23), "multiple part answers I don't like", are older, and FRL-S9 11 does not name them. Whether FRL-S9 11 settles them is D14.
 
 A ruling sometimes decides only some of an item's parts, and the program should record that directly. MS2a 17 (2026-11-25) approved this. The PR 6203 family built it, and closed unmerged on 2026-12-01. Whether to build it again is D13.
+
+### Heading hashtags
+
+Kept from PR 6349, resting on reboot-test's 2026-11-22 walk item 71 (approved 2026-11-26; maintenance-master's task #1097): agents mark headings with `#approval_walk_summary_item#` and `#approval_walk_revised_item#` instead of the words "summary" and "revised". The walk check program's summary-heading pattern and the finder's revised-heading pattern read both forms, and the user view strips the hashtags.
 
 ### Revised items
 
@@ -202,11 +206,11 @@ In this design `NO_ANSWER_CASES` is the one source, and each citing document nam
 
 The root cause AW26 37 found is in the agent, not in the rule. On main the program prints the settle rows, and the agent, busy with the whole walk, picks one. maintenance-master searched every walk-minutes file of the last 30 days. Of 45 items rated none that the user answered A or AO, 11 fit a settle row and were shown to him anyway, in 8 walks of 7 agent-seats. Items AW26 31 and 36 are two more.
 
-So the program, not the agent, settles every item whose settle row it can decide from lines it already reads: the rating, the prerequisite line, a replaced pull request, a change that only adds a glossary term or hashtag. Whoever D15 names judges only the rest, and answers with one row name or SHOW, which the program checks. This follows CLAUDE.md's code-prompt-code rule. Which rows exist is D3.
+AW26 37 version 5, which he has not answered, proposed that the program, not the agent, settle every item whose settle row it can decide from lines it already reads: the rating, the prerequisite line, a replaced pull request, a change that only adds a glossary term or hashtag. A judge would then see only the rest, and answer with one row name or SHOW, which the program checks. This is part of D15. Either way, the advisor call before an item settles stays (the 2026-10-21 ruling recorded in GHI 1809, on main). Which rows exist is D3.
 
 Three decisions are open:
 
-- D3, the rule itself. Main, OD26 3.4 (2026-10-27) and OD26 26.4 (2026-11-01) use a table of kinds with exceptions. BL05 83.4 (2026-11-21, approved) shows him an item only when it does one of five things: (1) adds or widens a rule, check, guard, hook, fallback, retry, job or setting with no cited failure; (2) edits `CLAUDE.md`, a `CLAUDE.local.md` or `~/.claude/settings.json`, widens permissions or turns off a guard; (3) changes what a user-ruling decides; (4) says he may have made a mistake; or (5) has a case against rated medium or strong. BL22's re-plan dropped it with the cost model, without asking him. BL22 21 (2026-11-25) builds no filter that predicts his answers. OI22 1.5 (2026-11-23) keeps today's rules. Within D3, there are two questions. Is guarded Markdown always shown to him? OD26 26.4 says yes; OD26 3.4 says no. Does every item rated none settle? G972 17.2 (2026-11-01) and AW26 37 version 5 say yes.
+- D3, the rule itself. Main, OD26 3.4 (2026-10-27) and OD26 26.4 (2026-11-01) use a table of kinds with exceptions. BL05 83.4 (2026-11-21, approved) shows him an item only when it does one of five things: (1) adds or widens a rule, check, guard, hook, fallback, retry, job or setting with no cited failure; (2) edits `CLAUDE.md`, a `CLAUDE.local.md` or `~/.claude/settings.json`, widens permissions or turns off a guard; (3) changes what a user-ruling decides; (4) says he may have made a mistake; or (5) has a case against rated medium or strong. BL22's re-plan of 2026-11-23 dropped it after his OI22 1.5 words "dump this whole cost thing", which did not name it. BL22 21 (2026-11-25) builds no filter that predicts his answers. OI22 1.5 (2026-11-23) keeps today's rules. Within D3, there are two questions. Is guarded Markdown always shown to him? OD26 26.4 says yes; OD26 3.4 says no. Does every item rated none settle? G972 17.2 (2026-11-01) and AW26 37 version 5 say yes.
 - D6, telling him about settled items. CRI30 3.1 (2026-10-30), ML2 7.4 (2026-11-02) and REF 44 (2026-11-10) list each settled item to him. M3-PD 3 (2026-11-25) says he does not want to know, and main follows it.
 - D7, clarity rewrites. REF 71 (2026-11-19) settles them, and main follows it (`SKILL.md:42`), as do REF 19 (2026-11-07) and his RT-OI 19 and 24 remarks (2026-12-02). Against them is his 2026-10-17 ruling, cited at M2-1108 40: an agent cannot be sure a rewrite kept the meaning. REF 3 (2026-11-04) approved a meaning check of old and new passages. It was built on PR 3905's branch, which closed.
 
@@ -220,7 +224,7 @@ These are kept whatever D3 says:
 - now over later: when agents recommend doing something now rather than later, he is for now. REF 42 and 44 (2026-11-09 and 2026-11-10), on main;
 - closing a pull request that a newer one replaces: DM 15 (2026-11-30), PR 5900;
 - adding a glossary term or a hashtag marker: HD 3.11.1 (2026-11-01), on main as kind 6;
-- removing standing instructions that a hook, program, skill or other instruction already gives: CML 6 (2026-11-22, kind 8);
+- removing standing instructions that a hook, program, skill or other instruction already gives: CML 6 (2026-11-22), unbuilt, one of the three "kind 9"s (PR 4949);
 - the row gate: SD 8 (2026-11-24). The program shows no item until every settle row it printed is run or declined with a reason (PR 4626).
 
 ### Rulings that age
@@ -233,7 +237,7 @@ The 90-day rule (OC-HO 11, 2026-11-23) stops the program citing a walk-minutes r
 
 From PR 6349, resting on FRL-S9 17 (2026-12-02).
 
-The agent that adds an item writes the agent line `#approval_walk_item_group <group name>`. It reuses an existing group's name when the subjects match, or names a new group. A new name within two edits of an existing one is refused until the agent confirms it. An item with no group line is a group of one.
+The agent that adds an item writes the agent line `#approval_walk_item_group <group name>`. It reuses an existing group's name when the subjects match, or names a new group. When it names a new group, the step lists the walk's existing group names, so a mistyped name is caught. An item with no group line is a group of one.
 
 The agent writes a group's opening as an unnumbered item that asks no decision. Its heading is the group name, and it carries `#approval_walk_item_group_opening <group name>`. The program places it before the group's first item and prints it in the same message. Before it shows a group's first item, the program refuses three cases:
 
@@ -243,7 +247,7 @@ The agent writes a group's opening as an unnumbered item that asks no decision. 
 
 Before it hands over a group's first item, the step runs one fast read on the user views of the opening and every item of the group, in order. The read asks whether each item makes sense to a reader who has seen only this group. Each finding must name one item. A group of one has no group read.
 
-Once the walk shows a group's first item, it shows the rest of that group before any other group. Waits-on lines between items of different groups order the groups; the program asks the agent only when they form a cycle. Whether a side question, a blocking item or a user-alert interrupts a group already under way is part of D8.
+A group takes the position of its best-ranked item in today's order: waits-on lines, then category, then first-entered date. Once the walk shows a group's first item, it shows the rest of that group before any other group. Waits-on lines between items of different groups order the groups; the program asks the agent only when they form a cycle. Whether a side question, a blocking item or a user-alert interrupts a group already under way is part of D8.
 
 ### Order
 
@@ -295,6 +299,7 @@ One module owns every minutes line format, and every reader takes the format fro
 - The standing-user-rulings store copies the answer-line pattern today, so it counts a refused answer as a ruling. It takes the pattern from the module instead, as GHI 4802 plans.
 - The due-task hook keeps its own copy of `<open>`, the minutes' mark for an item deferred or raised and not decided. It takes it from the module.
 - The idle sweep, the handoff-supervisor and the user-alert common module already read through the finder. They change only where a line they read changes.
+- `#ruling_given` and `#held_on_ruling` are removed, because no program reads them (PR 6529).
 
 G972 18.3.1 (2026-11-03) approved holding a walk as an ordered tree of items with one program making every change. The Markdown files would then be views of it. GHI 2505 plans that store. OI22 20 (2026-11-25) asked to make the walk tools good Unix citizens that pass JSON with schemas. This design keeps the Markdown files as the store. Whether the build moves to that store now is part of D12.
 
@@ -306,7 +311,7 @@ An approved ruling that no task, branch or pull request builds is how AW26 37's 
 
 ## 10. Approved rulings this design carries
 
-Each ruling below was approved and is not on main. The section named builds it; a ruling marked "waits on Dn" is built as that decision says.
+Each ruling below was approved and is not on main. The list holds the rulings the rulings inventory marks unbuilt, never built, not on main or carried by a closed pull request; it may miss a ruling whose status the inventory left blank. The section named builds it; a ruling marked "waits on Dn" is built as that decision says.
 
 | Ruling | What it decided | Where |
 |---|---|---|
@@ -328,7 +333,7 @@ Each ruling below was approved and is not on main. The section named builds it; 
 | AW26 23 (2026-11-30), RT-OI 1 (2026-11-26) | A side question becomes the next item, in code; a re-ask of the waiting item passes the question check | §5 |
 | FRL-S9 16, FRL-S9 17 | Two rounds of fast read; groups | §5, §6, waits on D9 |
 | GHI 2464 ("ao" 2026-11-26), TS25 5 | Next item at once | §6, waits on D9 |
-| MS2a 17 (2026-11-25) | A ruling that decides some parts | §1, waits on D13 |
+| MS2a 17 (2026-11-25), BL05 42 (2026-11-13) | A ruling that decides some parts; `--already-decided` records which choice a ruling chose | §1, waits on D13 |
 | FRL-S9 11 (2026-11-30) | Parts as one decision, answered part by part | §1 |
 | REF 3 (2026-11-04) | The meaning check for a shortened approved sentence | §4, waits on D7 |
 | REF 40, 41, 43, 50, 51, 62.1, 62.2 (2026-11-08 to 11-18) | Rulings built only on PR 3905's branch: close-step order, advisor failures, one decision per turn, the new-reader assumption, Z before the summary item | §11 |
@@ -353,7 +358,7 @@ Each dependent below changes in the same build, because it reads a format or a l
 | `nn-systems/general-tools/user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py` | Only if the `#user_alert` line changes |
 | `nn-systems/cold-read/cold-read-fast-read.py` | Only if the `__draft.md` name changes |
 | `scripts/clean-worktrees.py`, `scripts/design-ghi-md-approval-walk-minutes-and-cold-read-records-user-turns-with-file-and-line-extract.py`, `scripts/locate-user-approval-by-question-subject.py`, the emergency-stop hook | Read loosely; checked by their tests |
-| `.claude/skills/walk-me-through/SKILL.md` | Rewritten to describe this design, pointing to the code for every list. The changed sentences go to the user word for word before the pull request is marked ready, as RT-UND 31 asks. A script lists each removed or changed sentence as a walk item, and the pull request is not marked ready until the walk-minutes answer each one |
+| `.claude/skills/walk-me-through/SKILL.md` | Rewritten to describe this design, pointing to the code for every list. The changed sentences go to the user word for word before the pull request is marked ready, as RT-UND 31 asks. A script lists each removed or changed sentence, for those walk items |
 | `.claude/skills/cold-read/SKILL.md` step 9 | Follows D2 and D3 for its declined findings |
 | `.claude/skills/explain/SKILL.md` | Its 300-word cap follows D5 |
 | `.claude/skills/handoff/SKILL.md`, `nn-systems/handoff/handoff.system.design.md` | Republish and resume rules, following D10 |
@@ -375,7 +380,7 @@ Each dependent below changes in the same build, because it reads a format or a l
 | 5035 | cold-read-improvement | §6, D9 |
 | 5399 | cold-read-improvement | §3, D2 |
 | 5845 | agent-instructions-editor | §1, very strong; carried as approved |
-| 6349 | agent-behavior-master | this design replaces its draft |
+| 6349 | agent-instructions-editor, handed over by agent-behavior-master on 2026-12-02 | this design replaces its draft |
 | 4455 | unknown (Mac) | §2, D1: no-decision sub-steps refuse Z and O |
 | 4598 | agent-instructions-editor | §1: the user view replaces its filter |
 | 4604 | agent-instructions-editor | §6: the fast read is given the user view |
@@ -406,7 +411,20 @@ D12 asks:
 - whether the build is one pull request or a short stack in a fixed order (readers and letters first, then settle rules, then order and groups, then pages);
 - whether it follows OI22 20 and 21.2's independent rebuild;
 - whether it moves the walk to the ordered-tree store of G972 18.3.1 (§8) now, or keeps the Markdown files as the store;
-- which agent-seat owns the walk tools: cold-read-improvement (SD 16, 2026-11-25), agent-instructions-editor (SD 1, 2026-11-24; DM 15's item text, 2026-11-30), or agent-behavior-master, which holds PR 6349's worktree.
+- which agent-seat owns the walk tools: cold-read-improvement (SD 16, 2026-11-25), agent-instructions-editor (SD 1, 2026-11-24; DM 15's item text, 2026-11-30), or agent-behavior-master, which drew PR 6349 and handed it to agent-instructions-editor on 2026-12-02.
+
+## Files
+
+From PR 6349, widened. All under `nn-systems/skills/walk-me-through/` unless a path is given:
+
+- `walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py`: the user view, the letters table, the shared line readers, the known-hashtag list and the minutes line formats.
+- `walk-me-through-approval-walk-item-option-lines-write.py`, new, from PR 5475: the option-lines writer.
+- `walk-me-through-approval-walk-item-page-html-build-from-walk-document.py`: renders the user view.
+- `walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py`: the order and group checks, the fast-read rounds, the settle rows, the printed chat message and closing line.
+- The three walk Stop hooks, the short-answer hook, the user-alert inserter, and their tests under `tests/`.
+- The other files §11 lists.
+
+PR 6349 also answered task #941's three presentation candidates: short ruling citations with no pull request histories in the item (built, by FRL-S9 16); the decision alone in chat with the background only on the page (not built: chat and page show the same user view); and no walk name on the page (built).
 
 ## Proposals no ruling covers
 
@@ -415,12 +433,13 @@ These are internal choices with no ruling. Each changes nothing he sees or feels
 - One letters table in code, from which every reader is generated (§2).
 - One shared reader for each labelled line, and one module for every minutes line format (§1, §8).
 - One function for the order (§5).
-- The program, not the agent, applying every settle row it can decide from lines it reads (§4), and computing a rating that follows from a number (§3).
-- Code doing the fixed steps that the cold-read-fast-read of this design's draft found left to agents: the withdrawn copy, the handoff republish, the part limit, the round limit, the near-duplicate group name, the owner tasks after a D-item, and the SKILL.md sentence list.
+- Computing a rating that follows from a number (§3).
+- Code doing fixed steps that the cold-read-fast-read of this design's draft found left to agents: the withdrawn copy, the handoff republish, the owner tasks after a D-item, and the SKILL.md sentence list.
+- Two refusals that enforce rulings already made, with no failure cited: the five-part limit (FRL-S9 11) and the two-round limit (FRL-S9 16). He may drop either.
 - Removing `#ruling_given` and `#held_on_ruling`, which no program reads (PR 6529).
 - The design's file: drafted at `docs/issues/queue/approval-walk-one-design-from-every-user-ruling.system.design.md`, a draft place, and moved on approval to `nn-systems/skills/walk-me-through/walk-me-through.system.design.md`, beside the code it describes, named as `nn-systems/cold-read/cold-read.system.design.md` is.
 
-No guard is proposed that CLAUDE.md's guard rule does not allow. The inventory found that nothing checks the item pasted in chat against the walk-document, but found no case where they differed. So this design adds no check for it: the program prints the message, and the agent pastes it.
+No other guard is proposed. The inventory found that nothing checks the item pasted in chat against the walk-document, but found no case where they differed. So this design adds no check for it: the program prints the message, and the agent pastes it.
 
 ## Steps that need judgment
 
@@ -445,7 +464,6 @@ Each refusal this design adds gets a test that causes it:
 - an item with both option lines and plain lines, and a sixth part;
 - a revised old-format item not yet rewritten by the writer;
 - a third fast-read round;
-- a new group name within two edits of an existing one, not confirmed;
 - a stamp that does not match its option lines;
 - each of the three group checks, and a cycle of waits-on lines between groups;
 - a group finding that names no item of the group;
@@ -467,7 +485,7 @@ Each becomes one approval-walk item. They are listed in the order he should see 
 
 - D1. Which answer letters exist, and what D means on items shown before the change. RT-UND 68 (2026-11-25), RT-UND 70 (2026-11-26), RT-OI 9.2 (2026-11-28), FRL-S9 16 (2026-12-01) and AW26 38 (2026-12-02) each give a different set; PR 6349 reads D as N, and main reads it as "do the alternative".
 - D2. How a cost is rated. OD26 5.1 (2026-10-27) rates it weak. MOV2 7 (2026-11-29) rates it weak at most. OI22 24 (2026-11-26) and AW26 20.2 (2026-11-29) rate it none. CRSR 4.2 D (2026-10-28) and AW26 21.2 (2026-11-29) bound it. It includes the reach of OI26 14.2.
-- D3. Which items settle without him. The choices are kinds with exceptions (OD26 3.4, 26.4), or five points (BL05 83.4, 2026-11-21, dropped by BL22's re-plan without asking him), or no filter (BL22 21, 2026-11-25; OI22 1.5, 2026-11-23). It also asks whether guarded Markdown is always shown, and whether every none-rated item settles (G972 17.2).
+- D3. Which items settle without him. The choices are kinds with exceptions (OD26 3.4, 26.4), or five points (BL05 83.4, 2026-11-21, dropped by BL22's re-plan after OI22 1.5, which did not name it), or no filter (BL22 21, 2026-11-25; OI22 1.5, 2026-11-23). It also asks whether guarded Markdown is always shown, and whether every none-rated item settles (G972 17.2).
 - D4. Whether he sees the rating of the case against, and what A's section calls it. FRL-S9 16 (2026-12-01) shows "Why not" with no rating; his AW26 37 statement (2026-12-02) asks to keep the case against and its rating.
 - D5. Length. No word limit (AR 37, 2026-11-25; OI22 23, 2026-11-26) against about 300 words for the user view (FRL-S9 16); the explain skill caps at 300 (EX 2, 2026-10-28).
 - D6. Whether he is told about items settled without him. CRI30 3.1, ML2 7.4 and REF 44 say yes; M3-PD 3 (2026-11-25) says no.
@@ -476,10 +494,10 @@ Each becomes one approval-walk item. They are listed in the order he should see 
 - D9. Either two fast-read rounds per item with read-ahead (FRL-S9 16 with PR 5035), or one round and no read-ahead.
 - D10. Item pages. Whether they exist (M2-1028 1, 2026-10-28). Whether they are deleted (CRR-OD 1.1, PA 3, CRSR 8, against AP 6, CRR-AD 1, PIOD27 3.1, RT-OI 9.1). Where they are hosted (AP 2, against FRL-S9 4.3).
 - D11. The loose-ends check at walk close: a loose-ends audit skill (PIU 32, 2026-11-26), or no audit (PIOD22 7, 2026-10-24; G783 62.2, 2026-11-19).
-- D12. One pull request or a fixed stack. Whether it follows OI22 20 and 21.2's independent rebuild. Whether it moves to G972 18.3.1's store now. Which agent-seat owns the walk tools (SD 16, SD 1, DM 15, or agent-behavior-master).
+- D12. One pull request or a fixed stack. Whether it follows OI22 20 and 21.2's independent rebuild. Whether it moves to G972 18.3.1's store now. Which agent-seat owns the walk tools (SD 16, SD 1, DM 15, or agent-behavior-master, which drew PR 6349).
 - D13. Whether to build again the direct recording of a ruling on some of an item's parts (MS2a 17, 2026-11-25). The PR 6203 family built it and closed unmerged on 2026-12-01. AW26's unshown item "Bring back only the direct recording of a ruling on some parts, and refuse to hold an answer to parts" asks it.
 - D14. Whether FRL-S9 11 (2026-11-30), which keeps parts, settles his OC-HO 14 words "multiple part answers I don't like".
-- D15. Who judges whether an item settles, among the items code cannot decide. The choices are the walk's own agent, a spawned fresh agent (his AW26 37 statement), or a model call on "changes a ruling" (BL05 78.2 Part 5). It is weighed against BL22 21 and the cost of about 14M tokens a month.
+- D15. Who applies the settle rows. First, whether the program settles by itself every item whose row it can decide from lines it reads (AW26 37 version 5). Then, who judges the rest. The choices are the walk's own agent, a spawned fresh agent (his AW26 37 statement), or a model call on "changes a ruling" (BL05 78.2 Part 5). It is weighed against BL22 21 and the cost of about 14M tokens a month.
 - D16. Whether settle kinds are numbered exceptions on the approval page (BL05 17.3, 2026-11-08) or a table kept in the program alone.
 - D17. Where file paths, file lists, commands and full citations go when the user does not need them to decide: on agent lines in the walk-document, or in the walk-minutes. user-interaction-master proposed a sentence for the skill, which the user has not seen. Its words: "Write in plain words what the item changes and why; keep file paths, file lists, commands and code names out of the item unless the user must open or run one to decide, and put them in the walk-minutes."
 - D18. How an approved ruling is kept from going unbuilt. Either the close step records a build pointer for each approved item, or a daily check lists approved rulings with none (agent-instructions-editor's task #702).
