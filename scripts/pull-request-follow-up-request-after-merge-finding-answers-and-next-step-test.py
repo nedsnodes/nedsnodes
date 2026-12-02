@@ -2987,12 +2987,13 @@ MERGED_BOX_LINK = f" (follow-up pull request {FOLLOWED_UP_LINK})"
 
 
 def tick_and_file(reviews, comments, issues=(), labels=("follow-up", "high-priority"), failing=(), create_output=None,
-                  label_list_output=None, view_bodies=None, author="reboot-test"):
+                  label_list_output=None, view_bodies=None, author="reboot-test", descriptions=None):
     """Run TICK_AND_FILE in process for pull request NUMBER by reboot-test, gh answering with merge-lane-2's reviews
     and comments, the open fix-later findings issues as (number, title, body), and labels; each gh call whose first
     two words are in failing fails. gh issue view gives an issue's body as the last gh issue edit wrote it, or as listed;
-    view_bodies maps an issue number to the bodies its views give first, in turn. Return (exit code, stdout, stderr,
-    the gh calls other than the reviews' reads)."""
+    view_bodies maps an issue number to the bodies its views give first, in turn. descriptions maps a pull request
+    number to the description gh pr view --json body gives, or to an exception it raises. Return (exit code, stdout,
+    stderr, the gh calls other than the reviews' reads)."""
     calls = []
     bodies = {str(number): body for number, _title, body in issues}
     views = {str(number): list(given) for number, given in (view_bodies or {}).items()}
@@ -3015,6 +3016,11 @@ def tick_and_file(reviews, comments, issues=(), labels=("follow-up", "high-prior
             if words == "issue create":
                 return create_output if create_output is not None else ("https://github.com/nedsnodes/nedsnodes/issues/90\n")
             return ""
+        if arguments[:2] == ["pr", "view"] and arguments[arguments.index("--json") + 1] == "body":
+            given = (descriptions or {}).get(int(arguments[2]), "")
+            if isinstance(given, Exception):
+                raise given
+            return given
         if arguments[:2] == ["pr", "view"]:
             return "another-seat-account\n\n"
         page = (reviews if any(argument.endswith("/reviews?per_page=100") for argument in arguments) else comments)
@@ -3167,6 +3173,38 @@ def test_tick_and_file():
     check(f"{TICK_AND_FILE} given the author not-named, as a merge-queue line with no author has, leaves the author "
           "clause out of the issue",
           code == 0 and body.startswith(f"merge-lane-2 merged {FOLLOWED_UP_LINK}. Each box"), body)
+
+    replaced_link = "https://github.com/nedsnodes/nedsnodes/pull/1890"
+    first_link = "https://github.com/nedsnodes/nedsnodes/pull/1880"
+    replaced = (f"- [ ] 1. fix-later: `c.py:1`: Answered by the closed pull request. (follow-up pull request {replaced_link})",
+                f"- [ ] 2. fix-later: `c.py:2`: Answered before that. (follow-up pull request {first_link})")
+    chain = {NUMBER: f"Fixes it.\n\n#replaces {replaced_link}\n", 1890: f"#replaces {first_link}\n", 1880: "First."}
+    code, out, err, calls = tick_and_file(lane, findings, issues=[(73, "Follow-ups of PR 1903", issue_body(*replaced))])
+    check(f"{TICK_AND_FILE} for a merged pull request with no #replaces line leaves a box naming another pull request "
+          "open",
+          code == 0 and not any(call[:2] == ["issue", "edit"] for call in calls), f"{calls}\n{err}")
+    code, out, err, calls = tick_and_file(lane, findings, issues=[(73, "Follow-ups of PR 1903", issue_body(*replaced))],
+                                          descriptions=chain)
+    check(f"{TICK_AND_FILE} ticks a box naming a pull request the merged one replaces, through every #replaces line "
+          "of the chain, and closes the issue",
+          code == 0 and ["issue", "close", "73", "--repo", "nedsnodes/nedsnodes"] in calls
+          and [call[call.index("--body") + 1] for call in calls if call[:2] == ["issue", "edit"]]
+          == [issue_body(*("- [x]" + box[len("- [ ]"):] for box in replaced))], f"{calls}\n{err}")
+    for label, broken in (("a #replaces line naming the merged pull request itself",
+                           {NUMBER: f"#replaces {FOLLOWED_UP_LINK}\n"}),
+                          ("a gh pr view that fails", {NUMBER: program.StepFailed("gh pr view exited 1: HTTP 502")})):
+        code, out, err, calls = tick_and_file(lane, findings, issues=[(70, "Follow-ups of PR 1900", issue_body(*other)),
+                                                                      (73, "Follow-ups of PR 1903", issue_body(*replaced))],
+                                              descriptions=broken)
+        check(f"{TICK_AND_FILE} whose #replaces chain cannot be read, through {label}, still ticks the boxes naming "
+              "the merged pull request and files its issue, then exits 2 saying which boxes were not ticked and "
+              "the command to run again",
+              code == 2 and out == block + "Fix-later findings issue: https://github.com/nedsnodes/nedsnodes/issues/90\n"
+              and any(call[:3] == ["issue", "edit", "70"] for call in calls)
+              and not any(call[:3] == ["issue", "edit", "73"] for call in calls)
+              and err.count("FAILED: the boxes naming a pull request "
+                            f"{FOLLOWED_UP_LINK} replaces were not ticked: ") == 1
+              and f"{TICK_AND_FILE} --author-agent-seat reboot-test again" in err, f"{calls}\n{out}{err}")
 
     code, out, err, calls = tick_and_file([merge_lane_review(1, state="CHANGES_REQUESTED")], findings,
                                           issues=[(71, "Follow-ups of PR 1901", issue_body(*done))])

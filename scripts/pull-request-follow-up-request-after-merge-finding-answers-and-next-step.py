@@ -1319,8 +1319,10 @@ def comment_ids_a_fix_round_settled(number, fix_round):
     return fix_round.finding_comment_ids_settled_by_round_records(records)
 
 
-def replaced_pull_request_numbers(number, description):
-    """The pull requests this one, whose description is given, replaces by its #replaces lines, oldest first."""
+def replaced_pull_request_numbers(number, description,
+                                  unreadable_consequence=f"No {FOLLOW_UP_REQUEST_LINE_START} block was printed."):
+    """The pull requests this one, whose description is given, replaces by its #replaces lines, oldest first;
+    refused, with unreadable_consequence after the reason, when the chain cannot be followed."""
     replaces_reader = load_script_beside_this_one(REPLACES_READER_FILE_NAME)
 
     def read_description(replaced):
@@ -1330,7 +1332,7 @@ def replaced_pull_request_numbers(number, description):
     try:
         return replaces_reader.replaced_pull_request_chain_numbers_oldest_first(number, REPOSITORY, read_description)
     except replaces_reader.ReplacedPullRequestChainUnreadable as error:
-        raise Refused(f"{error} No {FOLLOW_UP_REQUEST_LINE_START} block was printed.") from None
+        raise Refused(f"{error} {unreadable_consequence}") from None
 
 
 def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
@@ -1695,11 +1697,22 @@ def fix_later_findings_issue_label_create_when_missing():
 
 def tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its_fix_later_findings_issue(number, author_agent_seat):
     merged = f"https://github.com/{REPOSITORY}/pull/{number}"
+    # A box answered with a pull request that was closed and replaced names the closed one, so the merged pull
+    # request's #replaces chain ticks it too.
+    merged_links = {merged}
+    chain_failure = None
+    try:
+        description = gh(["pr", "view", str(number), "--repo", REPOSITORY, "--json", "body", "--jq", ".body"])
+        merged_links.update(f"https://github.com/{REPOSITORY}/pull/{replaced}" for replaced in replaced_pull_request_numbers(
+            number, description, "Only the boxes naming the merged pull request itself were ticked."))
+    except (Refused, StepFailed) as failure:
+        # Raised after the rest of the run, so that the merge notice still gets its block and issue.
+        chain_failure = failure
     issues = open_fix_later_findings_issues()
 
     def ticked_when_merged(line, _finding, ticked):
         suffix = FIX_LATER_FINDINGS_ISSUE_BOX_FOLLOW_UP_PULL_REQUEST_LINK_SUFFIX_PATTERN.search(line)
-        return box_line_ticked(line) if not ticked and suffix and suffix[1] == merged else line
+        return box_line_ticked(line) if not ticked and suffix and suffix[1] in merged_links else line
     for issue, _title, body in issues:
         if fix_later_findings_issue_body_with_box_lines_edited(body, ticked_when_merged) != body:
             closed = fix_later_findings_issue_body_edit_from_fresh_read(issue, ticked_when_merged)
@@ -1709,6 +1722,16 @@ def tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its
             # An earlier run can have ticked the last box and then failed to close the issue.
             fix_later_findings_issue_close(issue, "")
             print(f"Closed {issue_link(issue)}, since every box is ticked.", file=sys.stderr)
+    fix_later_findings_issue_of_merged_pull_request_file(number, author_agent_seat, merged, issues)
+    if chain_failure is not None:
+        raise StepFailed(f"the boxes naming a pull request {merged} replaces were not ticked: {chain_failure}",
+                         f"Fix what that says, then run {PROGRAM} {number} "
+                         f"{TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND} "
+                         f"--author-agent-seat {author_agent_seat} again; it ticks only boxes not yet ticked and "
+                         "files no second issue.")
+
+
+def fix_later_findings_issue_of_merged_pull_request_file(number, author_agent_seat, merged, issues):
     lines = follow_up_request_block_lines_from_merge_lane_2_reviews(number)
     if not lines:
         return
@@ -1726,7 +1749,8 @@ def tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its
         + ". Each box is a fix-later finding of merge-lane-2's "
         f"reviews of it, numbered as the {FOLLOW_UP_REQUEST_LINE_START} block of its merge notice numbers it. "
         f"{PROGRAM} ticks a box when the author leaves its finding out, or when the pull request named at the end of "
-        "its line merges, and closes this issue once every box is ticked.",
+        "its line, or a pull request whose #replaces lines lead to it, merges, and closes this issue once every box is "
+        "ticked.",
         "", *(f"- [ ] {line}" for line in lines[1:])]) + "\n"
     output = gh(["issue", "create", "--repo", REPOSITORY, "--title", title, "--label", FIX_LATER_FINDINGS_ISSUE_LABEL,
                  "--body", body])
