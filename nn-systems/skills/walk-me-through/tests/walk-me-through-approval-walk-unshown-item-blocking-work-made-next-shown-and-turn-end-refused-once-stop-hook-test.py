@@ -12,6 +12,7 @@ path.
 
 import datetime
 import importlib.util
+import itertools
 import json
 import os
 import shutil
@@ -52,23 +53,24 @@ WALK_DOCUMENT = ("# A walk\n\n## Item 1 of 9: one\n\n" + ITEM + "## Item 2 of 9:
                  + BLOCKING_ITEM + "## Summary\n\nThe walk in short.\n")
 
 
-def answer_line(minute, words="A"):
-    return (f"item 1 of 9: the user answered approved ({minute}Z) in his words \"`{words}`\", which makes its change. "
-            "Fast reads:\nitem 1 of 9: approved; every text the change adds has had a fast read. <accepted>")
+def answer_line(minute, words="A", item="item 2 of 9"):
+    return (f"{item}: the user answered approved ({minute}Z) in his words \"`{words}`\", which makes its change. "
+            f"Fast reads:\n{item}: approved; every text the change adds has had a fast read. <accepted>")
 
 
 def minute_of(moment):
     return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
-def copied(words, moment, item="item 1 of 9"):
+def copied(words, moment=None, item="item 2 of 9"):
     """The short-answer hook's copy of a bare answer typed at moment, written within the second."""
+    moment = moment or NOW
     return (f"#user_message_copied needs_no_outcome {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} {item}, "
             f"in his words: `{words}`")
 
 
-def settled_line(minute):
-    return (f"item 4 of 9: settled without asking the user, approved #case_against_none ({minute}Z), which makes its "
+def settled_line(minute, item="item 4 of 9"):
+    return (f"{item}: settled without asking the user, approved #case_against_none ({minute}Z), which makes its "
             "change. Fast reads:")
 
 
@@ -98,8 +100,6 @@ class Case:
         self.document.write_text(document)
         self.minutes = walk / f"{WALK_NAME}-minutes.md"
         self.minutes.write_text(f"# Minutes\n\n{minutes_lines}\n#next_to_present {value}\n")
-        self.transcript = self.root / "transcript.jsonl"
-        self.transcript.write_text("")
         self.wrapper = self.root / "check-program-wrapper.py"
         self.wrapper.write_text(
             "import os, sys\n"
@@ -112,9 +112,6 @@ class Case:
                            f"sys.exit({exit_code})\n")
         return program
 
-    def prompts(self, *records):
-        self.transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
-
     def environment(self, **extra):
         environment = attendance.environment_without_agent_session_attendance_variables(os.environ)
         environment["NEDSNODES_EMERGENCY_STOP_FOLDER"] = str(self.root / "no-emergency-stop")
@@ -122,22 +119,12 @@ class Case:
         return environment
 
     def payload(self, **fields):
-        return json.dumps({"hook_event_name": "Stop", "session_id": "s", "transcript_path": str(self.transcript),
+        return json.dumps({"hook_event_name": "Stop", "session_id": "s",
                            "cwd": str(self.checkout), "stop_hook_active": False, **fields})
 
     def run(self, check_program=None, environment=None, **fields):
         return hook.run(self.payload(**fields), environment or self.environment(),
                         check_program=check_program or self.wrapper)
-
-
-def opening(text, moment=NOW, kind="human"):
-    return {"type": "user", "turnOrigin": kind, "origin": {"kind": kind}, "timestamp": moment.isoformat(),
-            "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
-
-
-def queued(text, moment=NOW, kind="human"):
-    return {"type": "attachment", "timestamp": moment.isoformat(), "attachment": {
-        "type": "queued_command", "prompt": text, "origin": {"kind": kind}}}
 
 
 def reason(output):
@@ -146,7 +133,6 @@ def reason(output):
 
 def test_an_unshown_item_blocking_work_is_bumped_and_the_turn_end_refused_once():
     case = Case()
-    case.prompts(opening("what is next?"))
     output = case.run()
     text = reason(output)
     check("the hook bumps the blocking item and refuses the turn's end with its rule ID, naming the item and the "
@@ -160,69 +146,67 @@ def test_an_unshown_item_blocking_work_is_bumped_and_the_turn_end_refused_once()
     check("the next turn's end bumps nothing more, since the blocking item is on screen", case.run() is None)
 
 
-def test_a_turn_another_agent_seat_started_is_checked_too():
-    case = Case()
-    case.prompts(opening("Another Claude session sent a message: please add my question", kind="peer"))
-    check("a turn a peer's message started bumps the blocking item", reason(case.run()) is not None)
+def own_words_copied(words, item="item 2 of 9"):
+    return (f"#user_message_copied 20261202100000000000 {NOW.strftime('%Y-%m-%dT%H:%M:%SZ')} {item} baseline none, "
+            f"in his words: `{words}`")
 
 
-def test_nothing_is_bumped_while_the_users_letter_is_not_yet_recorded():
-    later = NOW + datetime.timedelta(seconds=20)
-    earlier = NOW - datetime.timedelta(seconds=25)
-    this_minute = minute_of(NOW)
-    for case_name, records, minutes_lines, bumps in (
-            ("a letter typed this turn, with no answer line since its copy, holds the bump", [opening("A")],
-             ANSWERED_BEFORE + "\n" + copied("A", NOW), False),
-            ("a letter typed while the turn ran holds the bump", [opening("what next?"), queued("d", moment=later)],
-             ANSWERED_BEFORE + "\n" + copied("what next?", NOW) + "\n" + copied("d", later), False),
-            ("a letter with no answer line in the minutes at all holds the bump", [opening("A")], copied("A", NOW),
-             False),
-            ("a letter with no copied line of its own holds the bump, since the hook cannot tell", [opening("A")],
-             ANSWERED_BEFORE + "\n" + answer_line(this_minute), False),
-            ("an answer line after the letter's copy, in his words, records it", [opening("a")],
-             copied("a", NOW) + "\n" + answer_line(this_minute, words="a"), True),
-            ("an answer line after the letter's copy holding other words does not", [opening("a")],
-             copied("a", NOW) + "\n" + answer_line(this_minute, words="d"), False),
-            ("an answer line in his words before the letter's copy does not record it", [opening("A")],
-             answer_line(this_minute) + "\n" + copied("A", NOW), False),
-            ("two letters of one minute in the same words, only the first recorded, hold the bump",
-             [opening("A"), queued("A", moment=later)],
-             ANSWERED_BEFORE + "\n" + copied("A", NOW) + "\n" + copied("A", later) + "\n" + answer_line(this_minute),
-             False),
-            ("two letters of one minute in the same words, each with its own answer line, record both",
-             [opening("A"), queued("A", moment=later)],
-             copied("A", NOW) + "\n" + copied("A", later) + "\n" + answer_line(this_minute) + "\n"
-             + answer_line(this_minute), True),
-            ("an earlier turn's letter of the same minute does not stand for this turn's second letter",
-             [opening("A"), queued("A", moment=later)],
-             copied("A", earlier) + "\n" + answer_line(this_minute) + "\n" + copied("A", NOW) + "\n"
-             + copied("A", later) + "\n" + answer_line(this_minute), False),
-            ("an unasked settlement between two recorded letters leaves both recorded",
-             [opening("A"), queued("A", moment=later)],
-             copied("A", NOW) + "\n" + copied("A", later) + "\n" + answer_line(this_minute) + "\n"
-             + settled_line(this_minute) + "\n" + answer_line(this_minute), True),
-            ("three letters, each recorded after its copy, are all recorded",
-             [opening("A"), queued("D", moment=later), queued("A", moment=later + datetime.timedelta(seconds=5))],
-             copied("A", NOW) + "\n" + copied("D", later) + "\n" + copied("A", later + datetime.timedelta(seconds=5))
-             + "\n" + answer_line(this_minute) + "\n" + answer_line(this_minute, words="D") + "\n"
-             + answer_line(this_minute), True),
-            ("a copied line older than the turn's first prompt is not the letter's own",
-             [opening("A")], copied("A", earlier) + "\n" + answer_line(this_minute), False),
-            ("R records nothing, so it holds no bump", [opening("R")], ANSWERED_BEFORE, True),
-            ("a numbered answer giving only R holds no bump", [opening("2 r")], ANSWERED_BEFORE, True),
-            ("a reply in his own words is no letter", [opening("tell me more about two")], ANSWERED_BEFORE, True),
-            ("another agent-seat's message reading A is no letter of his", [opening("A", kind="peer")],
-             ANSWERED_BEFORE, True)):
-        case = Case(minutes_lines=minutes_lines)
-        case.prompts(*records)
-        output = case.run()
-        check(case_name, (output is not None) == bumps and ("Bumped because" in case.minutes.read_text()) == bumps,
-              f"{output}\n{case.minutes.read_text()}")
+def test_nothing_is_bumped_while_a_copied_letter_is_not_yet_recorded():
+    m = minute_of(NOW)
+    two = "items 2 and 3 of 9"
+    for case_name, value, minutes_lines, bumps in (
+            ("a letter copied for the waiting item, with no answer line since, holds the bump", "item 2 of 9",
+             copied("A"), False),
+            ("an answer line for its item after the copy records the letter", "item 2 of 9",
+             copied("A") + "\n" + answer_line(m), True),
+            ("an answer line before the copy does not record it", "item 2 of 9",
+             answer_line(m) + "\n" + copied("A"), False),
+            ("an answer line for another item does not record it", "item 2 of 9",
+             copied("A") + "\n" + answer_line(m, item="item 1 of 9"), False),
+            ("an unasked settlement of its item records it", "item 2 of 9",
+             copied("A") + "\n" + settled_line(m, item="item 2 of 9"), True),
+            ("an unasked settlement of another item does not", "item 2 of 9",
+             copied("A") + "\n" + settled_line(m), False),
+            ("two letters for one item with one answer line hold the bump", "item 2 of 9",
+             copied("A") + "\n" + copied("A") + "\n" + answer_line(m), False),
+            ("two letters for one item with two answer lines are both recorded, a settlement between them or not",
+             "item 2 of 9", copied("A") + "\n" + answer_line(m) + "\n" + settled_line(m) + "\n" + copied("A")
+             + "\n" + answer_line(m), True),
+            ("a numbered answer for two waiting items, only the first recorded, holds the bump", two,
+             copied("2A 3A", item=two) + "\n" + answer_line(m, words="2A 3A"), False),
+            ("a numbered answer for two waiting items, both recorded, is recorded", two,
+             copied("2A 3A", item=two) + "\n" + answer_line(m, words="2A 3A")
+             + "\n" + answer_line(m, words="2A 3A", item="item 3 of 9"), True),
+            ("one letter while two items wait, only the first recorded, holds the bump", two,
+             copied("A", item=two) + "\n" + answer_line(m), False),
+            ("a queued letter does not borrow the line that recorded an earlier letter's second item", two,
+             copied("A", item=two) + "\n" + answer_line(m) + "\n" + copied("A", item="item 3 of 9") + "\n"
+             + answer_line(m, item="item 3 of 9"), False),
+            ("an earlier turn's unrecorded letter holds the bump, whoever opened this turn", "item 2 of 9",
+             copied("A", NOW - datetime.timedelta(minutes=3)), False),
+            ("a letter for an item no longer waiting is resolved, as when it was closed or withdrawn", "item 2 of 9",
+             copied("A", item="item 1 of 9"), True),
+            ("a numbered answer giving only R records nothing", "item 2 of 9", copied("2 r"), True),
+            ("R records nothing", "item 2 of 9", copied("R"), True),
+            ("a reply in his own words is no letter", "item 2 of 9", own_words_copied("tell me more about two"),
+             True),
+            ("a copied line the hook cannot read holds the bump", "item 2 of 9",
+             "#user_message_copied something else entirely", False),
+            ("no copied line at all lets the bump through", "item 2 of 9", ANSWERED_BEFORE, True)):
+        case = Case(minutes_lines=minutes_lines, value=value)
+        held = hook.letter_not_yet_recorded(case.minutes, value, hook.walk_finder.markdown_parser())
+        check(case_name, held != bumps, case.minutes.read_text())
+    held = Case(minutes_lines=copied("A"))
+    output = held.run()
+    check("the hook bumps nothing while a copied letter waits", output is None
+          and "Bumped because" not in held.minutes.read_text(), f"{output}\n{held.minutes.read_text()}")
+    recorded = Case(minutes_lines=copied("A") + "\n" + answer_line(m))
+    check("the hook bumps once the copied letter is recorded", reason(recorded.run()) is not None
+          and "Bumped because" in recorded.minutes.read_text(), recorded.minutes.read_text())
 
 
 def test_the_hook_is_silent_where_it_must_not_bump():
     case = Case()
-    case.prompts(opening("next?"))
     check("silent while the agent answers a Stop hook", case.run(stop_hook_active=True) is None)
     check("silent in an agent-session the user does not attend", case.run(environment=case.environment(
         **{attendance.REINCARNATION_OWNED_BY_CALLER_VARIABLE: "1"})) is None)
@@ -250,17 +234,6 @@ def test_the_hook_is_silent_where_it_must_not_bump():
     several = Case()
     (several.checkout / "docs" / "walk" / "other-2026-10-13-minutes.md").write_text("#next_to_present item 1 of 2\n")
     check("silent while more than one walk is open", several.run() is None)
-    untimed = Case()
-    record = opening("A")
-    del record["timestamp"]
-    untimed.prompts(record)
-    check("silent when a letter's record has no time, since the hook cannot tell it was recorded",
-          untimed.run() is None and "Bumped" not in untimed.minutes.read_text())
-    no_transcript = Case()
-    no_transcript.transcript.unlink()
-    check("silent when the transcript does not exist, since the hook cannot tell whether a letter waits",
-          no_transcript.run() is None and no_transcript.run(transcript_path=None) is None
-          and "Bumped" not in no_transcript.minutes.read_text())
     untagged = Case(document=WALK_DOCUMENT.replace("#approval_walk_item_blocks_work", "#approval_walk_item_note"))
     check("silent, without running the check program, when the walk-document holds no blocks-work line",
           untagged.run(check_program=untagged.stand_in(exit_code=3)) is None)
@@ -268,7 +241,6 @@ def test_the_hook_is_silent_where_it_must_not_bump():
 
 def test_the_hook_branches_on_the_check_programs_output_state():
     case = Case()
-    case.prompts(opening("next?"))
     check("NOTHING_TO_BUMP is silent", case.run(check_program=case.stand_in("NOTHING_TO_BUMP\n")) is None)
     check("HELD is silent", case.run(check_program=case.stand_in("HELD item 2 of 9, the waiting item\n")) is None)
     told = reason(case.run(check_program=case.stand_in(
@@ -292,6 +264,50 @@ def test_the_hook_branches_on_the_check_programs_output_state():
         raised = str(error)
     check("output with no output state is a fault the hook raises", raised is not None and "garbled" in raised,
           raised)
+
+
+def test_no_walk_minutes_bump_while_a_copied_letter_is_unrecorded():
+    """Every small run of copied letters, from this turn or earlier ones, for one or two waiting items, answered or
+    not, in either order: the guard never lets a bump through while a letter waits for an item that still waits."""
+    cache = {}
+    original_load_module = hook.load_module
+    hook.load_module = lambda name, path: cache.setdefault(name, original_load_module(name, path))
+    parser = hook.walk_finder.markdown_parser()
+    minutes = SUITE_ROOT / "exhaustive-minutes.md"
+    minutes.parent.mkdir(parents=True, exist_ok=True)
+    this_minute = minute_of(NOW)
+    # (words, items named when he typed it, items its letter decides)
+    letters = (("A", "item 2 of 9", ("2",)), ("A", "items 2 and 3 of 9", ("2", "3")),
+               ("2A 3D", "items 2 and 3 of 9", ("2", "3")), ("A", "item 1 of 9", ("1",)), ("R", "item 2 of 9", ()))
+    runs = bumps = 0
+    wrong = []
+    for size in range(1, 4):
+        for sequence in itertools.product(letters, repeat=size):
+            pairs = [(position, item) for position, (_, _, items) in enumerate(sequence) for item in items]
+            for recorded in itertools.product((False, True), repeat=len(pairs)):
+                for value, answers_at_end, settlement in (("item 2 of 9", False, True), ("item 2 of 9", True, False),
+                                                          ("items 2 and 3 of 9", False, False),
+                                                          ("items 2 and 3 of 9", True, True)):
+                    waiting = {"2"} if value == "item 2 of 9" else {"2", "3"}
+                    lines, tail = [ANSWERED_BEFORE], []
+                    for position, (words, named, _) in enumerate(sequence):
+                        lines.append(copied(words, item=named))
+                        for (pair_position, item), done in zip(pairs, recorded):
+                            if pair_position == position and done:
+                                (tail if answers_at_end else lines).append(
+                                    answer_line(this_minute, words=words, item=f"item {item} of 9"))
+                        if settlement and position == 0:
+                            lines.append(settled_line(this_minute))
+                    minutes.write_text("# Minutes\n\n" + "\n".join(lines + tail) + "\n")
+                    unrecorded = any(item in waiting and not done for (_, item), done in zip(pairs, recorded))
+                    held = hook.letter_not_yet_recorded(minutes, value, parser)
+                    runs += 1
+                    bumps += not held
+                    if unrecorded and not held:
+                        wrong.append((sequence, recorded, value, answers_at_end, settlement))
+    hook.load_module = original_load_module
+    check(f"no run of {runs} copied letters bumps while one is unrecorded ({bumps} runs let the bump through)",
+          not wrong and bumps > 0, f"{len(wrong)} runs bumped too early, such as {wrong[:3]}")
 
 
 def test_a_fault_is_reported_on_stderr_with_exit_1():

@@ -26,19 +26,15 @@ NOTHING IS BUMPED, and the hook is silent:
 - when the cwd is not in a git checkout, no approval-walk is open, the open one
   is paused, more than one is open or paused, or its walk-document holds no
   `#approval_walk_item_blocks_work` at all, which spares the check program's run;
-- while the user's letter for the item on screen is not yet recorded: a prompt
-  he typed in this turn, at its start or while it ran, is a short answer that
-  records something, as the short-answer hook's parsed_answer reads it (R, E, O,
-  M and bump record nothing), and has no answer line of its own.
-  Each prompt of the turn is matched to the `#user_message_copied` line the
-  short-answer hook wrote when he typed it, and a letter counts as recorded
-  only when a `the user answered` line in his words follows its own copied
-  line, as letter_not_yet_recorded says;
-  otherwise the bump waits for a later turn, since a letter taken for the
-  blocking item would answer a question he has not seen. When the hook cannot
-  tell, because the payload names no transcript that exists, a prompt's record
-  has no time, or a prompt of a turn with a letter has no copied line of its
-  own, it bumps nothing either;
+- while a letter the user typed, in this turn or an earlier one, may not yet
+  be recorded for an item that still waits: a message the short-answer hook
+  copied into the walk-minutes that its parsed_answer reads as a short answer
+  recording something (R, E, O, M and bump record nothing), for an item that
+  has no `the user answered` or `settled without asking the user,` line of its
+  own after the copy, as letter_not_yet_recorded says. The bump waits for a
+  later turn, since a letter taken for the blocking item would answer a
+  question he has not seen. A copied line or `#next_to_present` value the hook
+  cannot read holds the bump too;
 - when the check program prints NOTHING_TO_BUMP or HELD.
 
 When the check program prints HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER, the
@@ -53,15 +49,13 @@ printed after its state line, so it stands alone whatever the other Stop hooks
 read; or, the same block carrying its refusal, when the check program refuses,
 exiting 1 with a message on stderr, so the agent can mend the walk-document,
 as when an unshown item has no category line. ON A FAULT,
-such as input that is not JSON, a transcript it cannot read, or a check program
+such as input that is not JSON, walk-minutes it cannot read, or a check program
 that prints no output state, the hook prints one line naming it on stderr and
 exits 1: Claude Code records a Stop hook's exit 1 as a non-blocking error and
 still ends the turn."""
-import datetime
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -74,7 +68,6 @@ walk_finder = importlib.util.module_from_spec(_walk_finder_spec)
 _walk_finder_spec.loader.exec_module(walk_finder)
 CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 ANSWER_HOOK_FILE = HERE / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py"
-REPLY_HOOK_FILE = HERE / "walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py"
 EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency_stop_file_in_force_read__common.py"
 STOP_HOOKS_STAY_SILENT_RULE_FILE = (
     walk_finder.REPOSITORY_TOP / "nn-systems" / "general-tools"
@@ -85,11 +78,6 @@ BLOCKS_WORK_TAG = "#approval_walk_item_blocks_work"
 # Codes the short-answer hook reads that record nothing in the walk-minutes.
 CODES_RECORDING_NOTHING = ("R", "E", "O", "M")
 CHECK_TIMEOUT_SECONDS = 50  # under the 60 seconds .claude/settings.json gives this hook
-# The short-answer hook's copy of a prompt, in either form its writer gives.
-COPIED_LINE = re.compile(r"^#user_message_copied#? (?:needs_no_outcome|\d+) "
-                         r"(?P<time>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) .*?, in his words: (?P<words>.+)$")
-# The copy is written as he submits, a second or less after the transcript's record of the prompt.
-COPY_WRITTEN_AFTER_PROMPT_SLACK = datetime.timedelta(seconds=5)
 STATE_BUMPED, STATE_NOTHING, STATE_HELD = "BUMPED", "NOTHING_TO_BUMP", "HELD"
 STATE_HELD_TELL_USER = "HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER"
 
@@ -125,74 +113,71 @@ def load_module(name, path):
     return walk_finder.load_module(name, path)
 
 
-def typed_prompts(records):
-    """(prompt text, record time as a UTC datetime or None) of each prompt the user typed in the transcript's last
-    turn: the prompt that opened it, when he typed it, and each he typed while it ran."""
-    reply_hook = load_module("walk_me_through_reply_hook_turn_helpers", REPLY_HOOK_FILE)
-    start = reply_hook.turn_start(records)
-    prompts = []
-    if start is not None:
-        record = records[start]
-        origin = (record.get("origin") or {}).get("kind")
-        if origin in (None, reply_hook.USER_TURN_ORIGIN) and record.get("turnOrigin") in (None, reply_hook.USER_TURN_ORIGIN):
-            content = record.get("message", {}).get("content")
-            text = content if isinstance(content, str) else "\n".join(
-                block.get("text", "") for block in content or [] if isinstance(block, dict) and block.get("type") == "text")
-            prompts.append((text, record.get("timestamp")))
-    for record in records[(start or 0) + 1:]:
-        if reply_hook.typed_while_working(record):
-            prompts.append((record["attachment"].get("prompt") or "", record.get("timestamp")))
-    return [(text, datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")) if stamp else None)
-            for text, stamp in prompts]
+def records_something(code):
+    return code not in CODES_RECORDING_NOTHING
 
 
-def records_something(answer):
+def text_inside_code_span(span):
+    """The text walk_finder.text_wrapped_as_markdown_code_span wrapped as span, or None when span is not one."""
+    delimiter = len(span) - len(span.lstrip("`"))
+    if not delimiter or len(span) <= 2 * delimiter or not span.endswith("`" * delimiter):
+        return None
+    inner = span[delimiter:-delimiter]
+    return inner[1:-1] if inner.startswith(" `") or inner.endswith("` ") else inner
+
+
+def copied_letter_items(line, answer_hook):
+    """The item numbers a `#user_message_copied` line's letter decides, in either form walk_finder builds: each item
+    a numbered answer gives a code that records something, or every item the copy names for any other answer that
+    records something; [] for a message that decides nothing. Raise walk_finder.UnusableRange when the line cannot
+    be read."""
+    match = walk_finder.USER_MESSAGE_COPIED_LINE.match(line)
+    if match:
+        value, words = match["item"], match["words"]
+    elif line.startswith(walk_finder.USER_MESSAGE_COPIED_NEEDS_NO_OUTCOME_LINE_OPENING + " "):
+        rest, _, words = line.partition(", in his words: ")
+        value = rest[len(walk_finder.USER_MESSAGE_COPIED_NEEDS_NO_OUTCOME_LINE_OPENING) + 1:].partition(" ")[2]
+    else:
+        raise walk_finder.UnusableRange(walk_finder.NOT_A_FORM_PROBLEM)
+    text = text_inside_code_span(words)
+    if text is None:
+        raise walk_finder.UnusableRange(walk_finder.NOT_A_FORM_PROBLEM)
+    answer = answer_hook.parsed_answer(text)
     if answer is None:
-        return False
+        return []
     if answer["form"] == "numbered":
-        return any(code not in CODES_RECORDING_NOTHING for _, code in answer["pairs"])
-    return answer["code"] not in CODES_RECORDING_NOTHING
+        return [number for number, code in answer["pairs"] if records_something(code)]
+    return walk_finder.parse_items(value)[0] if records_something(answer["code"]) else []
 
 
-def letter_not_yet_recorded(records, minutes, parser):
-    """Whether a short answer the user typed in this turn, one that records something, has no answer line of its own
-    in the walk-minutes; True too when the hook cannot tell.
+def letter_not_yet_recorded(minutes, value, parser):
+    """Whether a letter the user typed, in any turn, may still wait to be recorded for an item that still waits:
+    True unless the walk-minutes prove every such letter recorded, so a doubt holds the bump.
 
-    Each prompt of the turn is paired with its own `#user_message_copied` line, which the short-answer hook wrote when
-    he typed it: newest prompt with newest copied line, each pair in the same words, no copied line older than the
-    turn's first prompt by more than COPY_WRITTEN_AFTER_PROMPT_SLACK. A letter is recorded once a `the user answered`
-    line in its words follows its copied line; each answer line records one letter, the oldest still waiting, so a
-    letter of an earlier turn, an unasked settlement or a line shown to the user never stands for this turn's."""
+    Reading the walk-minutes in order, each `#user_message_copied` line adds a pending (copy, item) pair for each
+    item its letter decides, as copied_letter_items says; each `the user answered` or `settled without asking the
+    user,` line takes, for each item it names, the oldest pending pair of that item before it. A pair still pending
+    at the end is resolved only when its item is not among the waiting items value names, since the walk has then
+    moved past it, as when the item was closed, settled or withdrawn. A copied line or a value that cannot be read
+    holds the bump."""
     answer_hook = load_module("walk_me_through_short_answer_hook_for_blocking_bump", ANSWER_HOOK_FILE)
-    prompts = [(text, time) for text, time in typed_prompts(records) if text.strip()]
-    letters = [records_something(answer_hook.parsed_answer(text)) for text, _ in prompts]
-    if not any(letters):
-        return False
-    if any(time is None for _, time in prompts):
-        return True
     check = load_module("walk_me_through_check_program_for_blocking_bump", CHECK_PROGRAM)
-    lines = walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser)
-    copies = [(index, match) for index, line in enumerate(lines) for match in [COPIED_LINE.match(line)] if match]
-    if len(copies) < len(prompts):
+    try:
+        waiting = set(walk_finder.parse_items(value)[0])
+        pending = []
+        for line in walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser):
+            if line.startswith("#user_message_copied"):
+                pending += copied_letter_items(line, answer_hook)
+                continue
+            answer = check.ANSWER_LINE.match(line)
+            if not answer or answer["settled"].lower() == "shown to the user,":
+                continue
+            for number in walk_finder.parse_items(answer["item"])[0]:
+                if number in pending:
+                    pending.remove(number)
+    except walk_finder.UnusableRange:
         return True
-    earliest = min(time for _, time in prompts) - COPY_WRITTEN_AFTER_PROMPT_SLACK
-    waiting = []
-    for (text, _), is_letter, (index, copy) in zip(prompts, letters, copies[-len(prompts):]):
-        words = walk_finder.text_wrapped_as_markdown_code_span(text)
-        copied_at = datetime.datetime.strptime(copy["time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-        if copy["words"] != words or copied_at < earliest:
-            return True
-        if is_letter:
-            waiting.append((index, f"in his words \"{words}\""))
-    for index, line in enumerate(lines):
-        answer = check.ANSWER_LINE.match(line)
-        if not answer or answer["settled"].lower() != "the user answered":
-            continue
-        for position, (copied_index, words) in enumerate(waiting):
-            if copied_index < index and words in line:
-                del waiting[position]
-                break
-    return bool(waiting)
+    return any(number in waiting for number in pending)
 
 
 def block(reason):
@@ -230,11 +215,7 @@ def run(stdin_text, environment, check_program=CHECK_PROGRAM):
     document = minutes.with_name(name + ".md")
     if not document.is_file() or BLOCKS_WORK_TAG not in document.read_text(encoding="utf-8"):
         return None
-    transcript_path = payload.get("transcript_path")
-    if not transcript_path or not Path(transcript_path).expanduser().is_file():
-        return None
-    reply_hook = load_module("walk_me_through_reply_hook_turn_helpers", REPLY_HOOK_FILE)
-    if letter_not_yet_recorded(reply_hook.transcript_records(Path(transcript_path).expanduser()), minutes, parser):
+    if letter_not_yet_recorded(minutes, walk[1], parser):
         return None
     finished = subprocess.run(
         [sys.executable, str(check_program), "check", "--bump-oldest-unshown-item-blocking-work", "--cwd", str(top)],
