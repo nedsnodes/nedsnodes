@@ -626,6 +626,21 @@ def test_a_withdrawn_version_below_the_item_is_not_read_for_its_recommendation()
           f"lines {lines!r}")
 
 
+def test_a_recommendation_and_parts_inside_a_numbered_pair_are_the_proposed_text_s_not_the_item_s():
+    document = WALK_DOCUMENT.replace(
+        "**Recommendation: leave the filter out.**\n",
+        "#new_start_7\nPart 1. Draft the filter.\n\nPart 2. Test it.\n\nRecommendation: add the filter.\n"
+        "#new_end_7\n\n**Recommendation: leave the filter out.**\n")
+    document = document.replace("**Recommendation: leave the filter out.**\n",
+                                "**Recommendation: leave the filter out.**\n\n"
+                                "#new_start_8\nRecommendation: the draft's own.\n#new_end_8\n", 1)
+    lines = Case(next_to_present="item 4 of 9", document=document).lines("a")
+    check("the item's own recommendation is read, not one in a pair's text below it, and its parts are not the item's",
+          lines is not None and lines[1].startswith(
+              "A means approve: the user agrees with the recommendation of item 4 of 9 (leave the filter out).")
+          and not any("Part" in line for line in lines), f"lines {lines!r}")
+
+
 def test_a_quoted_count_is_not_an_items_start_for_the_recommendation():
     document = WALK_DOCUMENT.replace(
         "Item 5 of 9 fixes a path. Recommendation: fix the path.\n",
