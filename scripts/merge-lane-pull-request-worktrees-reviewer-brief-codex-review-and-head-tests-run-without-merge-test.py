@@ -508,8 +508,9 @@ def main():
         def run_again_lines(result):
             return ("so it is not known whether pull request 7's head " + head_commit
                     + " merges into main.\nRun this program again in a minute with the "
-                    "same arguments; this cause usually passes.\nIf it refuses this way "
-                    "three times in a row, tell the user this text: \"On "
+                    "same arguments; it fetches the head again itself, and this cause usually "
+                    "passes.\nIf this was the third run in a row refused this way, stop running "
+                    "it and tell the user this text: \"On "
                     + socket.gethostname() + ", the review of pull request 7 cannot "
                     "start: three tries a minute apart could not learn from GitHub "
                     "whether its head merges into main (" + result + ").\"\nIf you are a "
@@ -521,20 +522,28 @@ def main():
                  "PR 7: no step run: the review plan's "
                  "merged_tree.merge_into_main_conflict_check_result is CONFLICT: pull request 7's "
                  "head " + head_commit + " conflicts with main, by git merge-tree or by GitHub, "
-                 "and GitHub refuses to merge it, so a review of this head could never merge.\n"
-                 "Tell the pull request's author agent-seat, as you do for a merge-batch hold, "
-                 "that pull request 7 conflicts with main: its author merges main in and pushes, "
-                 "and the new nn-head-commit is then reviewed.\n"),
+                 "as the plan's merged tree line says, and GitHub refuses to merge it, so a "
+                 "review of this head could never merge.\n"
+                 "Send the pull request's author agent-seat, with Claude Code's SendMessage "
+                 "tool, this text: \"Pull request 7 conflicts with main at " + head_commit
+                 + ", so GitHub will not merge it and its review did not start. Merge main into "
+                 "its branch and push; the merge lane then reviews the new nn-head-commit.\"\n"
+                 "If the user opened the pull request, or no live agent-seat did, tell the user "
+                 "that text instead.\nIf you are a subagent, pass that text to the agent that "
+                 "dispatched you instead.\nThen leave the pull request until its author pushes a "
+                 "new nn-head-commit.\n"),
                 ("UNKNOWN, as when GitHub still answers UNKNOWN after the plan's reads",
                  {**clean_git_merged_tree, "merge_into_main_conflict_check_result": "UNKNOWN"},
                  "PR 7: no step run: the review plan's "
                  "merged_tree.merge_into_main_conflict_check_result is UNKNOWN: GitHub had not "
-                 "yet worked out whether the head merges into main, " + run_again_lines("UNKNOWN")),
+                 "yet worked out whether the head merges into main, after the plan read its "
+                 "answer several times, " + run_again_lines("UNKNOWN")),
                 ("UNREADABLE, as when gh fails on a read again",
                  {**clean_git_merged_tree, "merge_into_main_conflict_check_result": "UNREADABLE"},
                  "PR 7: no step run: the review plan's "
                  "merged_tree.merge_into_main_conflict_check_result is UNREADABLE: gh failed "
-                 "while it read GitHub's answer again, or the head moved between reads, "
+                 "when the plan read GitHub's answer a second or later time, or the pull "
+                 "request's head moved between those reads, "
                  + run_again_lines("UNREADABLE")),
                 ("absent", clean_git_merged_tree,
                  "the review plan's merged_tree.merge_into_main_conflict_check_result holds "

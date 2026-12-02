@@ -137,12 +137,14 @@ merge_into_main_conflict_check_result says whether the head merges into main:
 CONFLICT when git merge-tree or GitHub's mergeable reports a conflict;
 otherwise CLEAN when GitHub reports MERGEABLE, UNKNOWN when GitHub still
 answers UNKNOWN after scripts/branch-conflict-check.py's github_mergeable has
-read it again, and UNREADABLE when gh fails on one of those reads or the head
-moved between them. GitHub decides the merge, and git merge-tree follows a
-rename that GitHub does not, so a head git merges cleanly can still conflict
-on GitHub. GitHub's mergeable is read in the call that reads the head, and
-read again only for an open pull request that git merges cleanly. When git
-merge-tree cannot compute the merged tree, the result is GitHub's alone.
+read it again, and UNREADABLE when gh fails on one of those later reads or the
+head moved between reads; a failure of the first read refuses the whole plan.
+GitHub decides the merge, and git merge-tree follows a rename that GitHub does
+not, so a head git merges cleanly can still conflict on GitHub. GitHub's
+mergeable is read in the call that reads the head, and read again only for an
+open pull request that git merges cleanly; for a closed or merged pull request
+the result follows GitHub's first answer. When git merge-tree cannot compute
+the merged tree, the result is GitHub's alone.
 
 Reads the pull request, reviews, inline comments and live base tip through
 four read-only gh calls, the pull request again while GitHub's mergeable

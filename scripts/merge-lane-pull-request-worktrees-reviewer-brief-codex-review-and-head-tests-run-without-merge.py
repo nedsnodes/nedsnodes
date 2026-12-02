@@ -386,24 +386,34 @@ def head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_resu
     if conflict_check_result == "CONFLICT":
         return RefusedBeforeAnyStep(
             f"the review plan's {field} is CONFLICT: pull request {number}'s head {head_commit} "
-            f"conflicts with main, by git merge-tree or by GitHub, and GitHub refuses to merge it, "
-            f"so a review of this head could never merge.",
-            instruction=f"Tell the pull request's author agent-seat, as you do for a merge-batch "
-                        f"hold, that pull request {number} conflicts with main: its author merges "
-                        f"main in and pushes, and the new nn-head-commit is then reviewed.")
+            f"conflicts with main, by git merge-tree or by GitHub, as the plan's merged tree line "
+            f"says, and GitHub refuses to merge it, so a review of this head could never merge.",
+            instruction=f"Send the pull request's author agent-seat, with Claude Code's "
+                        f"SendMessage tool, this text: \"Pull request {number} conflicts with "
+                        f"main at {head_commit}, so GitHub will not merge it and its review did "
+                        f"not start. Merge main into its branch and push; the merge lane then "
+                        f"reviews the new nn-head-commit.\"\n"
+                        f"If the user opened the pull request, or no live agent-seat did, tell "
+                        f"the user that text instead.\n"
+                        f"If you are a subagent, pass that text to the agent that dispatched you "
+                        f"instead.\n"
+                        f"Then leave the pull request until its author pushes a new nn-head-commit.")
     if conflict_check_result in ("UNKNOWN", "UNREADABLE"):
-        why = ("GitHub had not yet worked out whether the head merges into main"
+        why = ("GitHub had not yet worked out whether the head merges into main, after the "
+               "plan read its answer several times"
                if conflict_check_result == "UNKNOWN" else
-               "gh failed while it read GitHub's answer again, or the head moved between reads")
+               "gh failed when the plan read GitHub's answer a second or later time, or the "
+               "pull request's head moved between those reads")
         return RefusedBeforeAnyStep(
             f"the review plan's {field} is {conflict_check_result}: {why}, so it is not known "
             f"whether pull request {number}'s head {head_commit} merges into main.",
-            instruction=f"Run this program again in a minute with the same arguments; this "
-                        f"cause usually passes.\n"
-                        f"If it refuses this way three times in a row, tell the user this text: "
-                        f"\"On {socket.gethostname()}, the review of pull request {number} cannot "
-                        f"start: three tries a minute apart could not learn from GitHub whether "
-                        f"its head merges into main ({conflict_check_result}).\"\n"
+            instruction=f"Run this program again in a minute with the same arguments; it "
+                        f"fetches the head again itself, and this cause usually passes.\n"
+                        f"If this was the third run in a row refused this way, stop running it "
+                        f"and tell the user this text: \"On {socket.gethostname()}, the review "
+                        f"of pull request {number} cannot start: three tries a minute apart "
+                        f"could not learn from GitHub whether its head merges into main "
+                        f"({conflict_check_result}).\"\n"
                         f"If you are a subagent, pass that text to the agent that dispatched you "
                         f"instead of telling the user.")
     return RefusedBeforeAnyStep(
