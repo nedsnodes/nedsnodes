@@ -1257,6 +1257,21 @@ def after_merge_test_run_in_background_cases(scratch):
           and not any(name.startswith("merged-") for name in case.notices()),
           f"{stopped}\n{output}")
 
+    case = Case(scratch, "background-run-killed-stop-file-unwritable", [approved(10, A)],
+                {"10": pr(A)}, merge_outcomes={"10": in_background(killed=True)})
+    (case.outputs / program.merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME).mkdir()
+    case.outputs.chmod(0o555)
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+        in_progress_kept = (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists()
+        next_start = case.run("merge-batch-start")[1]
+    finally:
+        case.outputs.chmod(0o755)
+    check("when a run in the background does not pass and the stop file cannot be written, the "
+          "in-progress file is kept, so the next start still finds that main is untested",
+          exit_code == 1 and in_progress_kept and next_start.startswith("DIED MID-MERGE: "),
+          f"exit {exit_code}\n{output}\n{in_progress_kept}\n{next_start}")
+
     case = Case(scratch, "background-record-unreadable", [approved(10, A), approved(11, B)],
                 {"10": pr(A), "11": pr(B)},
                 merge_outcomes={"10": in_background(garbled_record=True)})

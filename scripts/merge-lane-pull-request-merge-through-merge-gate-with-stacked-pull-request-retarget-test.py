@@ -1603,8 +1603,10 @@ def background_runs_waited_for_without_the_option_cases(scratch):
             check(f"{name}: run without the option, the merge program waits, holding "
                   f"merge-program.lock, for the run in the background, then merges nothing "
                   f"and exits 2, saying why",
-                  waited and exit_code == 2 and says in output and "STOP: not merged: " in output
-                  and ("its record is " not in says or "1-pr9.out" in output)
+                  waited and exit_code == 2 and any(
+                      line.startswith("STOP: not merged: ") and says in line
+                      and ("its record is " not in says or "1-pr9.out" in line)
+                      for line in output.splitlines())
                   and gate_calls == [] and index_of(argvs(gh_calls), ["pr", "merge"]) is None,
                   f"exit {exit_code} {seen}\n{output}")
 

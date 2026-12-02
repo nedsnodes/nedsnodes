@@ -787,8 +787,10 @@ class MergeQueuePullRequestMergeBatchRunner:
         number, merge_commit = record["pull_request"], record["merge_commit"]
         exit_code = record.get("exit_code")
         author = self.queued_author(number)
-        self.in_progress_file_names_the_runs_not_yet_handled()
         if exit_code == merge_program.EXIT_MERGED:
+            # Only here: for a run that did not pass, stopped() rewrites the file once the stop
+            # is written, so the file is not removed while no stop records the failure.
+            self.in_progress_file_names_the_runs_not_yet_handled()
             self.log(f"pull request {number}: its after-merge test run in the background passed")
             self.notice(f"merged-{number}-{merge_commit[:12]}.txt",
                         f"MERGED {number} {merge_commit} {author}\n"

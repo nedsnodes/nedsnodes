@@ -1674,8 +1674,10 @@ def main(argv=None, wait=time.sleep):
             if merge_queue_stop_printed(outputs, arguments.pull_request):
                 return EXIT_COULD_NOT_RUN
             if not_passed:
+                # On the STOP line itself, since the merge queue keeps only its STOP, FAIL and
+                # SUMMARY lines for the STOPPED notice.
                 print("STOP: not merged: these after-merge test runs of earlier merges, run in "
-                      "the background, ended without passing, so main may be failing:\n" + "".join(f"- {line}\n" for line in not_passed) + "\n"
+                      "the background, ended without passing: " + "; ".join(not_passed) + "\n"
                       + merge_lane_2_next_step(outputs, arguments.pull_request))
                 return EXIT_COULD_NOT_RUN
         exit_code = merged_and_main_tested(arguments, wait, lock)
