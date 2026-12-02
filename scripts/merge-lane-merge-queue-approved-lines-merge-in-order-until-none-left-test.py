@@ -115,6 +115,13 @@ def wait_until(condition):
         time.sleep(0.02)
 
 
+def record_written_whole(record_file, record):
+    # As the real merge program writes it: a batch reading the record mid-write would see it
+    # empty and stop as if the record were garbled.
+    json.dump(record, open(record_file + ".tmp", "w"))
+    os.replace(record_file + ".tmp", record_file)
+
+
 record_option = "--after-merge-test-run-in-background-record-file"
 with open(state_file + ".merge-call-details", "a") as log:
     log.write(json.dumps({"number": number, "in_background": record_option in sys.argv,
@@ -149,7 +156,7 @@ if background is not None and record_option in sys.argv:
         output.write(background.get("output", "SUMMARY: 1 suite passed") + "\n")
         output.flush()
         if not background.get("garbled_record"):
-            json.dump({**record_whole(), "exit_code": background["exit"]}, open(record_file, "w"))
+            record_written_whole(record_file, {**record_whole(), "exit_code": background["exit"]})
         if background["exit"] in (3, 4):
             open(os.path.join(outputs, "merge-queue-stopped.txt"), "w").write(
                 f"pull request {number}'s merge program exited {background['exit']}\n")
@@ -159,8 +166,9 @@ if background is not None and record_option in sys.argv:
     if background.get("garbled_record"):
         open(record_file, "w").write("not a record\n")
     else:
-        json.dump({"pull_request": int(number), "merge_commit": number.rjust(40, "e"),
-                   "process_id": process_id, "output_file": output_file}, open(record_file, "w"))
+        record_written_whole(record_file, {"pull_request": int(number),
+                                           "merge_commit": number.rjust(40, "e"),
+                                           "process_id": process_id, "output_file": output_file})
     wait_until(lambda: set(outcome.get("merge_waits_for_runs_of", [])) <= set(runs_ended()))
     sys.exit(5)
 if outcome["exit"] in (3, 4):
