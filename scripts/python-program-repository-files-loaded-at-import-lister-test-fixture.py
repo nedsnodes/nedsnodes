@@ -55,7 +55,7 @@ def list_python_program_repository_files_loaded_at_import(repository_root, progr
             [sys.executable, "-B", "-X", f"pycache_prefix={empty_cache}", "-c", _LISTER,
              str(repository_root), str(program_relative_path)],
             cwd=repository_root, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            capture_output=True, text=True, encoding="utf-8",
             timeout=120, check=False)
     results = [line for line in completed.stdout.splitlines() if line.startswith(_RESULT_MARKER)]
     if completed.returncode != 0 or not results:
