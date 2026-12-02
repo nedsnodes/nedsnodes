@@ -404,7 +404,7 @@ def agy_prompt_over_user_message_limit_refusal_check(
                 prompt_bytes, prompt_source, instead_text_build()))
 
 
-def agy_command_arguments_and_stream_json_stdin_line_build(prompt: str) -> tuple:
+def agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt: str) -> tuple:
     """Return (agy arguments, stdin text) that give agy the prompt on stdin, measuring nothing.
 
     agy's stream-json input requires stream-json output, so a caller reads
@@ -418,10 +418,10 @@ def agy_command_arguments_and_stream_json_stdin_line_build(prompt: str) -> tuple
 def agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
         prompt: str, *, prompt_source: str, instead: str) -> tuple:
     """Refuse a prompt agy would cut, as agy_prompt_over_user_message_limit_refusal_check does with instead as its
-    text, then return agy_command_arguments_and_stream_json_stdin_line_build(prompt)."""
+    text, then return agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt)."""
     agy_prompt_over_user_message_limit_refusal_check(
         prompt, prompt_source=prompt_source, instead_text_build=lambda: instead)
-    return agy_command_arguments_and_stream_json_stdin_line_build(prompt)
+    return agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt)
 
 
 AGY_CELL_PROMPT_SOURCE = ("the --prompt-file template, or else the --cell prompt, with its paths filled in; not the "
@@ -445,7 +445,8 @@ def invocation_builder(effort: str, parsed_arguments):
     print_timeout = agy_print_timeout(parsed_arguments.per_model_run_timeout_seconds)
     def build_invocation(model: str, prompt: str):
         # run_cell has already refused an oversize prompt with agy_cell_prompt_refusal_check.
-        prompt_arguments, stdin_text = agy_command_arguments_and_stream_json_stdin_line_build(prompt)
+        prompt_arguments, stdin_text = (
+            agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt))
         command = [
             *credential_sandbox_prefix(),
             "agy",

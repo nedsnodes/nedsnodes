@@ -171,7 +171,8 @@ def main(argv=None):
         except agy_cell.AgyPromptOverUserMessageLimitRefusal as refusal:
             print("\n".join(f"{PROGRAM}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
             return refusal.exit_code
-        prompt_arguments, stdin_text = agy_cell.agy_command_arguments_and_stream_json_stdin_line_build(task)
+        prompt_arguments, stdin_text = (
+            agy_cell.agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(task))
         stage = "taking an agy run slot"
         slot.take()
         stage = "preparing the sandbox"
