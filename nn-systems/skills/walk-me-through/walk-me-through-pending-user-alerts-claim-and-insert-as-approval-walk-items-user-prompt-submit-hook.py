@@ -39,7 +39,10 @@ module the other walk-me-through hooks use, and its additionalContext tells the 
 FAILURES. A payload that is not JSON: one line on stderr, exit 1. A failure claiming alerts: a systemMessage, which
 Claude Code shows the user, says that alerts may be waiting unseen, since an alert is how a program reaches
 him, and that an agent on ned-box should fix the cause; additionalContext tells the agent what failed and
-that the user has been told.
+that the user has been told. A transcript the hook cannot read, or a record in it record_text cannot read: the
+prompt's opening decides, as above, and additionalContext, ahead of any other, says so and what to do, on every
+prompt whose transcript it reads, typed or not and alerts claimed or not, since no other hook reports the error on
+every one. typed_by_user_and_transcript_read_error gives the short-answer hook the same decision and error.
 
 Tool-messages-to-agent follow
 docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
@@ -120,6 +123,24 @@ CLAIM_FAILED_LINES = (
     "be waiting in {directory} where nobody sees it: {error}.",
     "The hook has shown the user this sentence, so do not repeat it: \"{user_sentence}\"",
 )
+TRANSCRIPT_READ_FAILED_LINES = (
+    "The user-alerts hook could not read this agent-session's transcript {path}: {error}. So it judged by how the "
+    "prompt opens whether the user typed it, counted it as {whose}, and {claim}. No other hook reports this "
+    "error on every prompt.",
+    "After you act on the user's prompt:",
+    "If the error is an OSError, such as a PermissionError: run `ls -l {path}`, and if the file is yours but not "
+    "readable, run `chmod u+r {path}`; if it is not yours, or the disk is at fault, tell the user: "
+    "\"{user_sentence}\"",
+    "If the error is a ValueError, a line that is not UTF-8 or not JSON: the transcript is damaged, so tell the "
+    "user: \"{user_sentence}\"",
+    "If the error is an AttributeError: read the newest record in that transcript that carries `turnOrigin`. If it "
+    "is a shape Claude Code writes in normal use, change record_text in {hook} to read it, on an nn-topic-branch "
+    "with a test; if the record is damaged, tell the user: \"{user_sentence}\"",
+)
+TRANSCRIPT_READ_FAILED_USER_SENTENCE = ("On ned-box, the hook that brings program alerts into your approval-walk could "
+                                        "not read this agent-session's transcript ({error}), so it judged from how "
+                                        "your prompt opens whether you typed it. No alert is lost: one it claimed "
+                                        "that no approval-walk records is offered again after 30 minutes.")
 CLAIM_FAILED_USER_SENTENCE = ("The hook that brings program alerts into your approval-walk failed on ned-box "
                               "({error}), so a program's alert may be waiting unseen in {directory}. An agent on ned-box "
                               "should fix the cause.")
@@ -137,7 +158,6 @@ def record_text(record):
         return None  # a metadata record, such as a system turn_duration record, which holds no text
     message = record["message"]
     if not isinstance(message, dict):
-        # AttributeError, which both callers of typed_by_user handle as a failed transcript read.
         raise AttributeError(f"a transcript record's message is a {type(message).__name__}, not an object")
     content = message.get("content")
     if isinstance(content, str):
@@ -146,26 +166,31 @@ def record_text(record):
         texts = [block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"]
         unreadable = next((text for text in texts if not isinstance(text, str)), "")
         if unreadable != "":
-            # AttributeError, which both callers of typed_by_user handle as a failed transcript read.
             raise AttributeError(f"a transcript record's text block holds {type(unreadable).__name__}, not a string")
         return "".join(texts)
     return None
 
 
-def typed_by_user(payload):
+def typed_by_user_and_transcript_read_error(payload):
+    """(whether the user typed the prompt, the error reading the transcript or None)."""
     prompt = payload.get("prompt") or ""
     speaker_test = load_module("search_user_messages_in_transcripts", SPEAKER_TEST_FILE)
     if speaker_test.user_turn_text_is_compaction_summary_or_launch_prompt(prompt):
-        return False
+        return False, None
+    by_opening = not prompt.lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
     transcript = payload.get("transcript_path")
     if transcript and Path(transcript).expanduser().is_file():
         reader = load_module("claude_code_session_transcript_records_read_backward__common", TRANSCRIPT_READER_FILE)
-        for record in reader.records_newest_first(Path(transcript).expanduser()):
-            if "turnOrigin" in record:
-                if record_text(record) == prompt:
-                    return record["turnOrigin"] == USER_TURN_ORIGIN
-                break
-    return not prompt.lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
+        try:
+            for record in reader.records_newest_first(Path(transcript).expanduser()):
+                if "turnOrigin" in record:
+                    if record_text(record) == prompt:
+                        return record["turnOrigin"] == USER_TURN_ORIGIN, None
+                    break
+        # AttributeError: a record record_text cannot read, such as a message that is not an object.
+        except (OSError, ValueError, AttributeError) as error:
+            return by_opening, error
+    return by_opening, None
 
 
 def open_walk_name(cwd):
@@ -233,13 +258,24 @@ def output_for(payload, environment, user_alerts=None):
     """Return the hook's output for the payload as a dict, or None."""
     if sys.platform != "linux" or headless(environment):
         return None
-    try:
-        typed = typed_by_user(payload)
-    except AttributeError:
-        # A record record_text cannot read; the short-answer hook falls back the same way and reports the error.
-        typed = not (payload.get("prompt") or "").lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
-    if not typed:
-        return None
+    typed, transcript_error = typed_by_user_and_transcript_read_error(payload)
+    output = claim_output(payload, environment, user_alerts) if typed else None
+    if transcript_error is None:
+        return output
+    path = payload.get("transcript_path")
+    claim = ("the lines below say what it claimed" if output else "claimed no alert, since none was pending" if typed
+             else "claimed no alert")
+    lines = [line.format(path=path, error=repr(transcript_error), whose="his" if typed else "not his", claim=claim,
+                         user_sentence=TRANSCRIPT_READ_FAILED_USER_SENTENCE.format(error=repr(transcript_error)),
+                         hook=Path(__file__).resolve()) for line in TRANSCRIPT_READ_FAILED_LINES]
+    output = output or {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
+    specific = output["hookSpecificOutput"]
+    specific["additionalContext"] = "\n".join(lines + [specific["additionalContext"]]).rstrip("\n")
+    return output
+
+
+def claim_output(payload, environment, user_alerts):
+    """The output for a prompt the user typed: the claimed alerts' context, a failed claim's, or None."""
     user_alerts = user_alerts or load_module(
         "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common", ALERTS_MODULE_FILE)
     directory = user_alerts.user_alerts_directory()

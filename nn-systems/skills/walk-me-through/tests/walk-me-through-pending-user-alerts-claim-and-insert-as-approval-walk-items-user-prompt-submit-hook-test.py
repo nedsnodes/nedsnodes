@@ -290,15 +290,66 @@ def run_not_typed_cases(root):
     check("a background-task notice claims nothing when the transcript's newest turn is the user's previous one",
           case.names("pending") == ["alert-a"], repr(case.names("claimed")))
 
-    case = Case(root, "string-message-record")
+    read_error_opening = "The user-alerts hook could not read this agent-session's transcript"
+    for pending in (True, False):
+        case = Case(root, f"string-message-record-{'alert' if pending else 'none'}-pending")
+        if pending:
+            case.alert("alert-a")
+        with case.transcript.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"type": "user", "turnOrigin": "human", "message": "hello"}) + "\n")
+        result, context = case.run("hello")
+        check(f"a transcript record whose message is a string is a failed read, so a prompt that opens as no "
+              f"program's message counts as typed, and with {'an alert' if pending else 'no alert'} pending and no "
+              f"approval-walk open the hook exits 0, {'claims the alert' if pending else 'claims nothing'}, and "
+              f"its first line tells the agent the read error, which no other hook reports then",
+              result.returncode == 0 and case.names("claimed") == (["alert-a"] if pending else [])
+              and context.startswith(read_error_opening) and "not an object" in context.splitlines()[0]
+              and str(case.transcript) in context and "counted it as his" in context
+              and "If the error is an AttributeError:" in context and "systemMessage" not in case.output
+              and ("#user_alert alert-a" in context) == pending,
+              result.stderr + result.stdout + repr(case.names("claimed")))
+
+    case = Case(root, "string-message-record-not-typed")
     case.alert("alert-a")
+    with case.transcript.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"type": "user", "turnOrigin": "task", "message": "x"}) + "\n")
+    result, context = case.run("<task-notification>done</task-notification>")
+    check("after a failed transcript read, a prompt that opens as a program's message claims nothing, and the hook "
+          "still tells the agent the read error, saying it counted the prompt as not his",
+          result.returncode == 0 and case.names("pending") == ["alert-a"]
+          and context.startswith(read_error_opening) and "counted it as not his, and claimed no alert" in context,
+          result.stderr + result.stdout)
+
+    case = Case(root, "string-message-record-claim-fails")
+    (case.alerts / "pending" / "alert-bad.json").write_text("[not an object]", encoding="utf-8")
     with case.transcript.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({"type": "user", "turnOrigin": "human", "message": "hello"}) + "\n")
     result, context = case.run("hello")
-    check("a transcript record whose message is a string is a failed read, so a prompt that opens as no "
-          "program's message counts as typed: exits 0 and claims the alert",
-          result.returncode == 0 and case.names("claimed") == ["alert-a"],
-          result.stderr + repr(case.names("claimed")))
+    check("a failed transcript read and a failed claim on one prompt: the read error comes first in the context, "
+          "the claim failure follows it, and the user's systemMessage is the claim failure's",
+          result.returncode == 0 and context.startswith(read_error_opening)
+          and context.index("not an object") < context.index("failed while claiming alerts")
+          and "may be waiting unseen" in case.output.get("systemMessage", ""), result.stderr + result.stdout)
+
+    case = Case(root, "transcript-not-utf-8")
+    case.alert("alert-a")
+    case.transcript.write_bytes(b"\xff\n{}\n")
+    result, context = case.run("hello")
+    check("a transcript line that is not UTF-8 is a failed read: the hook exits 0, claims the alert on a prompt "
+          "that opens as no program's message, and tells the agent the UnicodeDecodeError",
+          result.returncode == 0 and case.names("claimed") == ["alert-a"]
+          and "UnicodeDecodeError" in context.splitlines()[0] and "#user_alert alert-a" in context,
+          result.stderr + result.stdout)
+
+    if os.geteuid() != 0:
+        case = Case(root, "transcript-unreadable")
+        case.turn_record("human", "hello")
+        case.transcript.chmod(0)
+        result, context = case.run("hello")
+        check("a transcript the hook may not open is a failed read: with no alert pending the hook exits 0 and "
+              "tells the agent the PermissionError and the command that shows the file's permissions",
+              result.returncode == 0 and "PermissionError" in context.splitlines()[0]
+              and f"ls -l {case.transcript}" in context, result.stderr + result.stdout)
 
 
 def run_headless_cases(root):
