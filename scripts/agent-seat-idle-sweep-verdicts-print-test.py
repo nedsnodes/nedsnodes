@@ -24,8 +24,8 @@ from pathlib import Path
 
 PROGRAM = Path(__file__).with_name("agent-seat-idle-sweep-verdicts-print.py")
 _fields_specification = importlib.util.spec_from_file_location(
-    "agent_seat_idle_sweep_verdict_fields_common",
-    Path(__file__).with_name("agent-seat-idle-sweep-verdict-fields-common.py"))
+    "agent_seat_idle_sweep_verdict_fields__common",
+    Path(__file__).with_name("agent_seat_idle_sweep_verdict_fields__common.py"))
 fields = importlib.util.module_from_spec(_fields_specification)
 _fields_specification.loader.exec_module(fields)
 NOW = "2026-11-02T12:00:00Z"
@@ -163,9 +163,9 @@ class Machine:
 
 
 _scratch_directory_common_spec = importlib.util.spec_from_file_location(
-    "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first_common",
+    "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first__common",
     Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "test-scratch-directory-whose-earlier-killed-runs-leftovers-are-removed-first-common.py")
+    / "test_scratch_directory_whose_earlier_killed_runs_leftovers_are_removed_first__common.py")
 _scratch_directory_common = importlib.util.module_from_spec(_scratch_directory_common_spec)
 _scratch_directory_common_spec.loader.exec_module(_scratch_directory_common)
 SUITE_ROOT = _scratch_directory_common.make_test_scratch_directory_after_removing_killed_runs_leftovers(
@@ -422,7 +422,6 @@ try:
         ("Unless you object, I'll add that as one clause to the item's new text.",
          "promise_after_event"),
         ("If you haven't, I'll hold it.", "hold"),
-        # A clause that declines does not hide an action another clause announces.
         ("I'm starting nothing else until the tests finish, then I'll merge PR 4001.",
          "promise_after_event"),
         ("I'll push no further changes and merge it now.", "announced_action"),
@@ -454,14 +453,31 @@ try:
                      "I'll open no more pull requests today.",
                      "I'll push no other branches.",
                      "I'm starting no new reviews for now and the load is high.",
-                     "I'll file no further issues today."):
+                     "I'll file no further issues today.",
+                     "I'll open no new issues and pull requests",
+                     "I'll push no further changes, but I'll merge it now."):
         machine = Machine()
         machine.seat("alpha", [user("go"), assistant(sentence), turn_end()])
         _, verdicts, _ = machine.run()
-        check(f"a negative sentence is not raised, and rules 3 to 5 decide: {sentence!r}",
+        check(f"a sentence that declines goes to the judge: {sentence!r}",
               [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
-              == [("negative", "not_raised")] and verdicts["alpha"].get("rule") == 4,
+              == [("announced_action", "judge")] and verdicts["alpha"].get("rule") == 2,
               verdicts["alpha"])
+    for sentence in ("I'm starting nothing else until the load drops.",
+                     "I'll open no more pull requests today or tomorrow."):
+        machine = Machine()
+        machine.seat("alpha", [user("go"), assistant(sentence), turn_end()])
+        _, verdicts, _ = machine.run()
+        check(f"a sentence that declines until an event goes to the judge, with no task: {sentence!r}",
+              [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
+              == [("promise_after_event", "judge")] and verdicts["alpha"].get("rule") == 2,
+              verdicts["alpha"])
+    machine = Machine()
+    machine.seat("alpha", [user("go"), assistant("I'll report when PR 927 merges."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a promise phrase with no task that could back it is unbacked without the judge",
+          [(s["kind"], s["code_reading"]) for s in verdicts["alpha"]["sentences"]]
+          == [("promise_after_event", "unbacked")], verdicts["alpha"])
     machine = Machine()
     machine.seat("alpha", [user("go"),
                            assistant("Here is the diff.\n```\n-old\n+new\n```\nI'll push it now."),
@@ -682,6 +698,30 @@ try:
           verdicts["alpha"])
 
 
+    def agent_launch(agent_id, tool_input, at, tool_id):
+        """The Agent call that starts a background subagent, and its result naming the subagent."""
+        return [assistant(tool=("Agent", {**tool_input, "run_in_background": True}), at=at,
+                          tool_id=tool_id),
+                user([{"type": "tool_result", "tool_use_id": tool_id, "content": "Async agent launched"}],
+                     at=at, tool_result={"status": "async_launched", "agentId": agent_id})]
+
+    machine = Machine()
+    machine.seat("alpha", [user("go"),
+                           *agent_launch("agent-1", {"description": "Write the fix", "prompt": "p"},
+                                         "2026-11-02T11:20:00Z", "ta1"),
+                           *agent_launch("agent-2", {"description": " ", "prompt": "p"},
+                                         "2026-11-02T11:21:00Z", "ta2"),
+                           *agent_launch("agent-3", {"prompt": "p"}, "2026-11-02T11:22:00Z", "ta3"),
+                           assistant("Waiting on the subagents."), turn_end()])
+    _, verdicts, _ = machine.run()
+    check("a running subagent carries the description of the Agent call that started it, and one "
+          "whose call gave a blank description or none carries its id alone",
+          verdicts["alpha"]["running"]["subagents"] == [
+              {"id": "agent-1", "started": "2026-11-02T11:20:00Z", "description": "Write the fix"},
+              {"id": "agent-2", "started": "2026-11-02T11:21:00Z"},
+              {"id": "agent-3", "started": "2026-11-02T11:22:00Z"}], verdicts["alpha"])
+
+
     def background_bash_launch(task_id, tool_input, at, tool_id):
         """The Bash call that starts a background command, and its result naming the command's id."""
         return [assistant(tool=("Bash", {**tool_input, "run_in_background": True}), at=at,
@@ -823,9 +863,11 @@ try:
     subagent_with_own_background_command(machine, last_spend_at="2026-11-02T09:30:00Z")
     _, verdicts, _ = machine.run()
     check("a subagent that spent a token after its interim report has resumed: reported running, "
-          "not stopped",
+          "not stopped, with only the descriptions of its background commands still running",
           verdicts["alpha"]["running"]["subagents"] == [
-              {"id": "a1b2", "started": "2026-11-02T09:00:00Z"}], verdicts["alpha"])
+              {"id": "a1b2", "started": "2026-11-02T09:00:00Z",
+               fields.RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS: [None]}],
+          verdicts["alpha"])
 
     # A parent that stops such a subagent with TaskStop kills its background command too, and Claude
     # Code writes no task-notification for either.

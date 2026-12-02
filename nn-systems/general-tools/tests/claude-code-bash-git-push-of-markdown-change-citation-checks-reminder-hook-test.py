@@ -450,10 +450,16 @@ def main():
               and len(timeouts) == 2, repr(messages))
 
         settings = json.loads((REPOSITORY_ROOT / ".claude" / "settings.json").read_text())
-        registered = [entry.get("timeout") for block in settings["hooks"]["PreToolUse"]
-                      if block.get("matcher") == "Bash" for entry in block["hooks"]
-                      if HOOK_SCRIPT.name in entry["command"]]
-        check("the registered hook timeout exceeds the git budget, so the hook ends before it is killed",
+        effective_timeouts_spec = importlib.util.spec_from_file_location(
+            "bash_pre_tool_use_hook_effective_timeouts__common",
+            REPOSITORY_ROOT / "nn-systems" / "general-tools" / "bash_pre_tool_use_hook_effective_timeouts__common.py")
+        effective_timeouts = importlib.util.module_from_spec(effective_timeouts_spec)
+        effective_timeouts_spec.loader.exec_module(effective_timeouts)
+        registered = [timeout for path, timeout in
+                      effective_timeouts.bash_pre_tool_use_hook_effective_timeouts_read_from_settings_returning_path_and_timeout_pairs(
+                          settings, REPOSITORY_ROOT) if Path(path).name == HOOK_SCRIPT.name]
+        check("the hook's timeout, capped at the Bash guard hooks dispatcher's, exceeds the git budget, so the "
+              "hook ends before it is killed",
               len(registered) == 1 and isinstance(registered[0], (int, float))
               and registered[0] > hook.GIT_BUDGET_SECONDS, repr(registered))
 

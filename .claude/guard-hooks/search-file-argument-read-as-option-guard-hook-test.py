@@ -99,7 +99,7 @@ try:
     # The shared shell module is really imported, not copied.
     # -----------------------------------------------------------------------
     check("the guard reads commands with the shared shell module",
-          guard.shell_reader.__name__ == "shell_command_tree_sitter_bash_reader_common"
+          guard.shell_reader.__name__ == "shell_command_tree_sitter_bash_reader__common"
           and guard.read_simple_commands("grep x *")[0][:2] == ["grep", "x"])
 
     # -----------------------------------------------------------------------
@@ -108,7 +108,7 @@ try:
     search_programs = [("grep", shutil.which("grep")), ("rg", shutil.which("rg"))]
     for name, path in search_programs:
         if path is None:
-            print(f"SKIP  {name} reproduction: {name} is not on PATH here")
+            print(f"SKIP  [this machine cannot run it] {name} reproduction: {name} is not on PATH here")
             continue
         broken = run_in_shell(f"{path} -l needle */*.jsonl", scratch)
         fixed = run_in_shell(f"{path} -l needle -- */*.jsonl", scratch)
@@ -629,18 +629,22 @@ finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
 # ---------------------------------------------------------------------------
-# The wiring. A hook that overruns its registered timeout fails open silently,
-# so the timeout in .claude/settings.json must stay above the guard's own
-# expansion budget: the guard then always answers first.
+# The wiring. The dispatcher stops a guard at its timeout and, though it says so,
+# lets the call go ahead, so the timeout in bash-guard-hooks-dispatcher-guard-list.json
+# must stay above the guard's own expansion budget: the guard then always answers first.
 # ---------------------------------------------------------------------------
 SETTINGS_PATH = HOOK_SCRIPT.resolve().parents[2] / ".claude" / "settings.json"
 settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher", HOOK_SCRIPT.resolve().with_name("bash-guard-hooks-dispatcher.py"))
+DISPATCHER = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(DISPATCHER)
+# The Bash guard hooks dispatcher stands for each guard in its guard list, with that guard's timeout.
 guard_entries = [
-    hook
-    for matcher_block in settings.get("hooks", {}).get("PreToolUse", [])
-    if matcher_block.get("matcher") == "Bash"
-    for hook in matcher_block.get("hooks", [])
-    if HOOK_SCRIPT.name in hook.get("command", "")
+    {"path": path, "timeout": timeout}
+    for path, timeout in DISPATCHER.bash_pre_tool_use_hook_path_and_timeout_pairs_read_from_settings_with_each_dispatcher_guard_listed_in_its_place(
+        settings, SETTINGS_PATH.parents[1])
+    if Path(path).name == HOOK_SCRIPT.name
 ]
 check("the guard is wired exactly once as a PreToolUse Bash hook",
       len(guard_entries) == 1, str(guard_entries))

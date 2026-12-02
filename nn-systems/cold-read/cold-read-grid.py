@@ -76,16 +76,23 @@ WHEN A COLD-READ-CELL FAILS (nedschorus#413; the design, user-reviewed
 2026-09-16 and 2026-09-17, is
 nn-systems/cold-read/cold-read-grid-cell-failure-handling.tool.design.md). Every
 cold-read-cell whose attempt ends without a landed report is retried once,
-at once, with the same model -- no cold-read-cell is special (user-ruled
-2026-09-11) -- and the first attempt's log is kept as
+at once, with the same model, and the first attempt's log is kept as
 `<report file name>.attempt-1.stderr.log`. Each failed attempt is reported
 with its CAUSE, the `cause:` line the cold-read-cell program prints
-(nn-systems/cold-read/cold-read-cell-common.py, classify_failed_attempt) or, when it left
+(nn-systems/cold-read/cold_read_cell__common.py, classify_failed_attempt) or, when it left
 none, one the cold-read-grid names itself: `RETRYING:` at the first failure,
 `FAILED (exit N):` at the second, after which the report is ABSENT. Two
 first failures are not retried and go straight to `FAILED` and absence: a
 cause the user can clear (cell_common.USER_CLEARABLE_CAUSE_CLASSES), which a
-retry would only meet again, and an attempt stopped at the time limit. The
+retry would only meet again, and an attempt stopped at the time limit.
+One failure is neither retried nor absent: when Gemini refuses the Gemini
+Neon defect-hunt cell because its quota is used up, which a retry would only
+meet again, on its first attempt or its retry, the cell is skipped, its log is kept, its
+report is not counted as absent, so it alone puts no INCOMPLETE SET marker on
+the run, and the closing text says the cell was skipped because
+Gemini's quota was used up. The grid knows that refusal by agy's own error
+line, which cell_common.gemini_ultra_quota_error_line finds in
+the attempt's log. The
 time limit is 2 hours per attempt, counted on time.monotonic(), which leaves
 out time the machine was asleep on both Linux (CLOCK_MONOTONIC) and macOS
 (mach_absolute_time), so a Mac that sleeps overnight does not trip it; the
@@ -102,9 +109,9 @@ frozen copy changed, whatever else happened. When any report is absent
 every .md file in the record is marked `<!-- INCOMPLETE SET: ... -->`, and
 when an absent report's cause is one the user can clear the closing text
 ends "Tell the user: ...", which repeats each such cause as the run's
-summary. Apart from the retry, a cause changes what is reported, never what
-is decided: the absence, the closing text and the exit code turn only on
-whether a report landed.
+summary. Apart from the retry and the Gemini quota skip, a cause changes
+what is reported, never what is decided: the absence, the closing text and
+the exit code turn only on whether a report landed.
 
 QUESTION 4, WHAT SHOULD BE CODE, IS ASKED ONCE PER RUN, beside the cells
 above, by the eighth cold-read-cell, launched at the same time as the seven: the claude launcher on the model and effort the
@@ -154,9 +161,10 @@ since the count last started ends the attempt: its closing text says to tell
 the user instead of starting a new run, and a run launched after it is refused
 until the user rules.
 
-Exit codes: 0 all seven cold-read-cells of the two passes ran and the record
-reached the log-store, whether or not the Question 4 report landed, 1 one or
-more of their seven reports are absent or the record did not reach the
+Exit codes: 0 all seven cold-read-cells of the two passes ran, or all but a
+Gemini cell skipped on Gemini's quota, and the record reached the log-store,
+whether or not the Question 4 report landed, 1 one or more of their seven
+reports are absent or the record did not reach the
 log-store, or both, 2 no cold-read-cell was launched (a bad invocation, a cold-read-target
 this instrument refuses to review, or a cold-read-target that could not be
 frozen into the cold-read-record), 3 the frozen copy changed while the
@@ -185,7 +193,7 @@ import urllib.parse
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 _record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names",
-    pathlib.Path(__file__).with_name("cold-read-record-names-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_record_names__common.py"))
 record_names = importlib.util.module_from_spec(_record_names_spec)
 _record_names_spec.loader.exec_module(record_names)
 RECORDS_DIR = record_names.RECORDS_DIR
@@ -204,28 +212,34 @@ record_shipper = importlib.util.module_from_spec(_record_shipper_spec)
 _record_shipper_spec.loader.exec_module(record_shipper)
 # Import shared status phrases so launcher output and grid parsing cannot drift.
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py")
+    "cold_read_cell__common", pathlib.Path(__file__).with_name("cold_read_cell__common.py")
 )
 cell_common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(cell_common)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common",
+    "git_redirecting_environment_variables_removal__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 _ned_box_home_spec = importlib.util.spec_from_file_location(
-    "ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
+    "ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+    / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
 ned_box_home_path_constants = importlib.util.module_from_spec(_ned_box_home_spec)
 _ned_box_home_spec.loader.exec_module(ned_box_home_path_constants)
 _git_machine_readable_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_machine_readable_output = importlib.util.module_from_spec(_git_machine_readable_output_spec)
 _git_machine_readable_output_spec.loader.exec_module(git_machine_readable_output)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 # Loaded only for the Question 4 prompt, heading, model and effort, so the
 # cold-read-full-run asks Question 4 exactly as the cold-read-fast-read does.
 _fast_read_spec = importlib.util.spec_from_file_location(
@@ -289,7 +303,7 @@ AGENT_BINARY_DOWN_PREFIX = "AGENT-BINARY DOWN:"
 STRAY_WRITE_RESTORE_ARGUMENTS = "restore --staged --worktree --"
 STOPPED_CELL_WRITE_CHECK_LINE = (
     "The {cell} cell was stopped, so any check it made for files it wrote outside its "
-    "report is not used, and the grid could not check for it, because {reason}; that is "
+    "report is not used, and the grid could not check for such files, because {reason}; that is "
     + cell_common.COLD_READ_CELL_STRAY_WRITE_CHECK_SKIPPED_IS_NOT_A_CLEAN_RESULT_PHRASE
     + ".\nBefore "
     "you do anything else, read `git status` against the edits you know are your own. "
@@ -371,6 +385,12 @@ SOME_LANDED_OPENING = (
     "{landed} of {launched} reports landed in {record_dir}. The set is valid "
     "and incomplete: triage the reports that landed.")
 NONE_LANDED_OPENING = "No report landed in {record_dir}, so there is nothing to triage."
+GEMINI_QUOTA_SKIPPED_ALL_OTHERS_LANDED_OPENING = (
+    "All {landed} reports of the other cells landed in {record_dir}, one file per "
+    "reviewer; the set is complete without the Gemini cell's report.")
+GEMINI_QUOTA_SKIPPED_SENTENCE = (
+    "The Gemini cell {cell} was skipped because Gemini's quota was used up: its quota error "
+    "was not retried, and its report is not counted as absent (log: {log_path}).")
 WHAT_SHOULD_BE_CODE_QUESTION_ANSWERED_LINE = (
     "Question 4, What should be code, is answered in {report_path}, by one more "
     "reviewer of the same frozen-copy. Triage its numbered items as you triage the "
@@ -891,10 +911,17 @@ class RunOutcome(typing.NamedTuple):
     moved_mid_run: typing.Optional[tuple]
     # The Question 4 cell's absence, kept out of `absent`: it fails no run.
     what_should_be_code_question_absent: dict
+    # Log of the Gemini cell skipped on a quota refusal, which a retry would only meet again.
+    gemini_quota_skipped_log: typing.Optional[pathlib.Path] = None
 
 
 def cell_name_of(report_path: pathlib.Path) -> str:
     return report_path.stem
+
+
+GEMINI_NEON_DEFECT_HUNT_CELL_NAME = cell_name_of(cell_report_path(
+    pathlib.Path(), GEMINI_NEON_DEFECT_HUNT_CELL.runtime,
+    GEMINI_NEON_DEFECT_HUNT_CELL.cell_pass, GEMINI_NEON_DEFECT_HUNT_CELL.model))
 
 
 def runtime_of(cell_name: str) -> str:
@@ -1099,7 +1126,10 @@ def lift_cell_status_lines(report_path: pathlib.Path, log_lines: list,
                            stray_write_lines: bool = True) -> None:
     """Print cell status lines before successful-attempt logs are deleted,
     each followed by the line that says what to do about it; without
-    stray_write_lines, leave out the STRAY WRITE and WRITE CHECK DID NOT RUN kinds."""
+    stray_write_lines, leave out the STRAY WRITE and WRITE CHECK DID NOT RUN kinds.
+    Not handled: a stopped retry's own check can see a write the grid's check cannot,
+    when the retry restored a path that someone else changed after the grid launched;
+    the grid compares with its launch snapshot, so no line names that path."""
     for line in log_lines:
         if stray_write_lines and cell_status_line(line, cell_common.STRAY_WRITE_PHRASE):
             print(f"STRAY WRITE: {line.strip()}", flush=True)
@@ -1218,7 +1248,13 @@ def wait_for_cells(running: dict,
                 report_path.is_file()
                 and report_path.read_text(encoding="utf-8").strip() != ""
             )
-            if attempt.process is not None and code == 0 and has_report:
+            leftover_survived = (
+                code == left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS)
+            if attempt.process is not None and (code == 0 or leftover_survived) and has_report:
+                # The report is valid; only the cleanup after it failed, and the launcher's line says how.
+                for line in log_lines if leftover_survived else ():
+                    if left_running_kill.CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE in line:
+                        print(f"{name}: the report is saved, but: {line}", flush=True)
                 attempt.stderr_path.unlink(missing_ok=True)
                 print(f"saved: {report_path}", flush=True)
                 if not is_question_4:
@@ -1228,7 +1264,10 @@ def wait_for_cells(running: dict,
                 cause_class, detail = ((TIMED_OUT_CAUSE_CLASS, TIMED_OUT_CAUSE_DETAIL) if timed_out
                                        else cause_of_failed_attempt(attempt, code, log_lines))
                 cause = f"{cause_class}{cell_common.CAUSE_SEPARATOR}{detail}"
-                if (attempt.attempt == 1 and not timed_out
+                if (name == GEMINI_NEON_DEFECT_HUNT_CELL_NAME and not timed_out
+                        and cell_common.gemini_ultra_quota_error_line(log_lines)):
+                    outcome = outcome._replace(gemini_quota_skipped_log=attempt.stderr_path)
+                elif (attempt.attempt == 1 and not timed_out
                         and cause_class not in cell_common.USER_CLEARABLE_CAUSE_CLASSES):
                     kept = report_path.with_name(report_path.name + ".attempt-1.stderr.log")
                     attempt.stderr_path.rename(kept)
@@ -1502,6 +1541,12 @@ def main() -> int:
             print("Stopped before finishing: " + ", ".join(outcome.stopped) + ".")
         if absences:
             print(absences)
+    elif not outcome.absent and outcome.gemini_quota_skipped_log:
+        print(GEMINI_QUOTA_SKIPPED_ALL_OTHERS_LANDED_OPENING.format(
+            landed=len(outcome.landed), record_dir=record_dir))
+        print()
+        print(COMPLETION_BODY.format(record_dir=record_dir,
+                                     read_until="every report that landed", record_absences=""))
     elif not outcome.absent:
         print(ALL_LANDED_OPENING.format(record_dir=record_dir))
         print()
@@ -1522,6 +1567,9 @@ def main() -> int:
     if question_4_line and not target_changed:
         print()
         print(question_4_line)
+    if outcome.gemini_quota_skipped_log:
+        print(GEMINI_QUOTA_SKIPPED_SENTENCE.format(
+            cell=GEMINI_NEON_DEFECT_HUNT_CELL_NAME, log_path=outcome.gemini_quota_skipped_log))
     if tell:
         print(tell)
     # A changed target invalidates the review; missing reports only make the review incomplete.

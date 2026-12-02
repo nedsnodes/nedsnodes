@@ -20,7 +20,9 @@ Steps:
      each as a detached worktree in the scratch directory; a merge that conflicts fails the replay. From
      here on, the head is that merged commit. Check that the
      guards this replay reads are exactly the Bash PreToolUse hooks in the head checkout's
-     .claude/settings.json, and, less the guards the head adds, in the base checkout's. A base hook
+     .claude/settings.json, and, less the guards the head adds, in the base checkout's; a hook that
+     runs .claude/guard-hooks/bash-guard-hooks-dispatcher.py counts as every guard in that checkout's
+     bash-guard-hooks-dispatcher-guard-list.json. A base hook
      at a former path, a key of this script's BASH_GUARD_CURRENT_PATHS_BY_FORMER_PATH map, is the
      guard that key maps to, read at the base from its former path; its rows are named by its current
      path, so a renamed guard is not an added guard. A base hook in this script's
@@ -89,8 +91,8 @@ _transcript_mirror_spec = importlib.util.spec_from_file_location(
 _transcript_mirror = importlib.util.module_from_spec(_transcript_mirror_spec)
 _transcript_mirror_spec.loader.exec_module(_transcript_mirror)
 _claude_code_session_transcript_lookup_and_text_search_common_spec = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_lookup_and_text_search_common",
-    Path(__file__).resolve().parents[2] / "scripts" / "claude-code-session-transcript-lookup-and-text-search-common.py")
+    "claude_code_session_transcript_lookup_and_text_search__common",
+    Path(__file__).resolve().parents[2] / "scripts" / "claude_code_session_transcript_lookup_and_text_search__common.py")
 _claude_code_session_transcript_lookup_and_text_search_common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
 _claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(_claude_code_session_transcript_lookup_and_text_search_common)
 _, _AGENT_SESSION_FILES = _transcript_mirror.split_destination(
@@ -215,13 +217,13 @@ NEW_GUARD_REFUSES_AND_VERDICT_CHANGED_ENDING = (
 # Copied from the parent, never inherited: a git variable would point the checkouts' git at
 # another repository, and the attendance variables change the guards' messages.
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common",
-    Path(__file__).resolve().with_name("git-redirecting-environment-variables-removal-common.py"))
+    "git_redirecting_environment_variables_removal__common",
+    Path(__file__).resolve().with_name("git_redirecting_environment_variables_removal__common.py"))
 _git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(_git_redirecting_removal)
 _attendance_check_spec = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
-    Path(__file__).resolve().with_name("agent-session-unattended-by-user-check-common.py"))
+    "agent_session_unattended_by_user_check__common",
+    Path(__file__).resolve().with_name("agent_session_unattended_by_user_check__common.py"))
 _attendance_check = importlib.util.module_from_spec(_attendance_check_spec)
 _attendance_check_spec.loader.exec_module(_attendance_check)
 ENVIRONMENT_VARIABLES_REMOVED = (_git_redirecting_removal.GIT_REDIRECTING_ENVIRONMENT_VARIABLES
@@ -373,8 +375,18 @@ def recorded_command_pairs(transcript_directories):
 
 # ---------------------------------------------------------------- step 2: the guards a checkout has
 
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher",
+    Path(__file__).resolve().parents[2] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
+bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
+
+
 def bash_hook_files(checkout):
-    """Return the repository paths of the PreToolUse hooks that .claude/settings.json runs on a Bash call."""
+    """Return the repository paths of the PreToolUse hooks that .claude/settings.json runs on a Bash call.
+
+    The Bash guard hooks dispatcher stands for every guard in its guard list, at the same checkout.
+    """
     settings = json.loads((Path(checkout) / ".claude" / "settings.json").read_text())
     files = set()
     for entry in settings.get("hooks", {}).get("PreToolUse", []):
@@ -386,8 +398,23 @@ def bash_hook_files(checkout):
             if not found:
                 raise ReplayFailed(f"a Bash hook in {checkout}/.claude/settings.json runs "
                                    f"{hook.get('command')!r}, which names no file in the repository")
-            files.add(found.group(1))
+            if found.group(1) == bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH:
+                files.update(dispatcher_guard_list_files(checkout))
+            else:
+                files.add(found.group(1))
     return files
+
+
+def dispatcher_guard_list_files(checkout):
+    """Return the guard files the checkout's Bash guard hooks dispatcher runs, from its guard list, which this
+    program's own copy of the dispatcher reads, so a list the dispatcher refuses fails the check."""
+    list_path = Path(checkout) / bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    try:
+        return [path for path, _ in bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_path)]
+    except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+        raise ReplayFailed(f"{checkout}/.claude/settings.json runs the Bash guard hooks dispatcher, which refuses "
+                           f"the guard list there, so the guards it runs are not known. The dispatcher's refusal: "
+                           f"{error}") from error
 
 
 def check_guards_match_settings(hooks, replayed, label):
@@ -582,6 +609,11 @@ def read_codex_exec(guard, command, working_directory, search_file_directory):
     return "refused" if reason else "passed", reason
 
 
+def read_gh_api_graphql_paginate_without_end_cursor(guard, command, working_directory, search_file_directory):
+    reason = guard.refusal_for(command, working_directory)
+    return "refused" if reason else "passed", reason
+
+
 def read_ghi_md_whole_file_replacement(guard, command, working_directory, search_file_directory):
     # The marker file is never read here: replaying a command must not consume an agent's reason.
     replaced = guard.ghi_md_replaced_by_command(command, working_directory)
@@ -676,6 +708,8 @@ GUARDS = {
     ".claude/guard-hooks/pkill-killall-and-process-name-pattern-kill-refusal-hook.py": read_pkill_pattern_kill,
     ".claude/guard-hooks/search-file-argument-read-as-option-guard-hook.py": read_search_file,
     ".claude/guard-hooks/hand-typed-codex-exec-command-refusal-hook.py": read_codex_exec,
+    ".claude/guard-hooks/gh-api-graphql-paginate-without-endcursor-variable-refusal-hook.py":
+        read_gh_api_graphql_paginate_without_end_cursor,
     "nn-systems/general-tools/claude-code-bash-git-push-of-markdown-change-citation-checks-reminder-hook.py":
         read_markdown_push_reminder,
     ".claude/guard-hooks/ghi-md-whole-file-replacement-soft-block.py": read_ghi_md_whole_file_replacement,

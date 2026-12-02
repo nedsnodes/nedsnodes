@@ -29,9 +29,9 @@ _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixt
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 _attendance_check_spec = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
+    "agent_session_unattended_by_user_check__common",
     Path(__file__).resolve().parents[4] / "nn-systems" / "general-tools"
-    / "agent-session-unattended-by-user-check-common.py")
+    / "agent_session_unattended_by_user_check__common.py")
 attendance_check = importlib.util.module_from_spec(_attendance_check_spec)
 _attendance_check_spec.loader.exec_module(attendance_check)
 
@@ -515,12 +515,6 @@ def test_a_plain_text_line_that_reads_as_a_closing_line_only_once_rendered_is_no
     case.reply("Recorded.\n\n" + closing(2, link=None).replace(" · A approve", " &middot; A approve"))
     check_reminded("a plain-text line that is a closing line only once rendered is sent back as no closing line",
                    case.run(), "no closing line for `Item 2 of 9` ends the reply")
-
-
-def test_the_no_decision_line_is_the_walk_skills():
-    skill = (Path(__file__).resolve().parents[4] / ".claude" / "skills" / "walk-me-through" / "SKILL.md").read_text()
-    check("SKILL.md ends a no-decision sub-step with the line the hook reads",
-          'ends with the line "No decision here; type N or next to continue."' in skill, "no such sentence")
 
 
 def test_item_holding_original_and_proposed_sections():

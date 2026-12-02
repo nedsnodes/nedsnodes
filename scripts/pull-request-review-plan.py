@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Compute the review tier and facts the merge-lane puts in a pull request's review brief.
 
-Rule 1: tiers follow content. Tests, fenced Markdown code, and Python changes
-limited to docstrings, comments and tool-message-to-agent strings get codex-review-and-head-tests-tier.
+Rule 1: tiers follow content. Tests, Python changes limited to docstrings,
+comments and tool-message-to-agent strings, and fenced code in a Markdown file
+that a `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <path>` line of the description names get
+codex-review-and-head-tests-tier; the rest of a Markdown file is prose, because
+the review scope has reviewers review code inside Markdown only on such a request.
 A tool-message-to-agent string is one that tool_message_to_agent_string_nodes_in_source,
-in nn-systems/general-tools/python-source-tool-message-to-agent-string-collector-common.py, finds;
+in nn-systems/general-tools/python_source_tool_message_to_agent_string_collector__common.py, finds;
 any other string, such as a regular expression, a command's argument or a path,
-carries behaviour, so a change to it is a behaviour change; so does a module constant's value
-the collector marks collected_string_is_module_constant_whose_value_also_steers_the_program, such as MODE in print(MODE) and
-if requested_mode == MODE:.
+carries behaviour, so a change to it is a behaviour change; so does any string in the value of
+an assignment at module level, such as MODE's in MODE = "fast" with print(MODE), even when the
+collector lists it for its cold-read-fast-read, because the program may also compare or look up
+that value elsewhere.
 Python behaviour changes and other code get claude-and-codex-review-and-head-tests-tier. Prose gets
 no-reviewer-tier. Settings, Bash guards and registered hooks always get
 claude-and-codex-review-and-head-tests-tier; all of .claude/guard-hooks/ does too,
@@ -24,7 +28,7 @@ number is one more than the number of distinct heads reviewed before the
 current head, so a review already posted on the current head does not start
 another round. To it is added, for each pull request this one replaces, by its
 description's #replaces lines followed through replacements of replacements as
-scripts/pull-request-description-replaces-line-replaced-pull-request-chain-reader-common.py
+scripts/pull_request_description_replaces_line_replaced_pull_request_chain_reader__common.py
 reads them, the number of distinct heads reviewed on that pull request. A
 #replaces line that reader cannot follow is refused. Only this pull request's own
 earlier reviewed heads make a fix round, so a replacement with no reviews of its
@@ -45,7 +49,7 @@ base branch to the earlier reviewed head, each measured from its merge base;
 main's unrelated files should not decide it.
 
 Rule 3: list changed tool-message-to-agent strings, with their context and old text.
-nn-systems/general-tools/python-source-tool-message-to-agent-string-collector-common.py
+nn-systems/general-tools/python_source_tool_message_to_agent_string_collector__common.py
 decides which strings are tool-messages-to-agent and which files are tests. Tool-message-to-agent
 strings are printed, written or raised strings; strings assigned to names
 ending in _ADVICE, _INSTRUCTION, _LINE, _MESSAGE, _NOTICE, _REASON, _REFUSAL
@@ -98,7 +102,7 @@ prompt and one the plan lists with no old text, such as a prompt moved into
 another string.
 
 Rule 4: a pull request that adds or changes an nn-architecture-overview, a
-file at the path scripts/architecture-overview-path-template-and-checked-against-commit-reader-common.py
+file at the path scripts/architecture_overview_path_template_and_checked_against_commit_reader__common.py
 gives for a directory under nn-systems/ at the head, is refused, with exit 1
 and no plan, until the newest claim-check report for the overview's text at
 the head says every claim is supported, or that no must-fix claim remains.
@@ -124,17 +128,39 @@ the head commit. A merged pull request is not refused.
 Merged pull requests use the merge commit's first parent as the diff base:
 the current base branch already contains the head and would hide the change.
 No rename detection is used: moving a program changes behaviour for callers,
-so a rename is a deletion and an addition. Markdown prose anywhere is
-no-reviewer-tier because prose outside code is outside the review scope.
+so a rename is a deletion and an addition. Markdown anywhere is
+no-reviewer-tier, unless the description names it for a review of its code,
+because the review scope leaves it out otherwise.
+
+The merged tree is the head merged into origin/main by git merge-tree. Its
+merge_into_main_conflict_check_result says whether the head merges into main:
+CONFLICT when git merge-tree exits 1 or GitHub's mergeable reports a conflict;
+otherwise CLEAN when GitHub reports MERGEABLE, UNKNOWN when GitHub still
+answers UNKNOWN after scripts/branch-conflict-check.py's github_mergeable has
+read it again, and UNREADABLE when gh fails on one of those later reads or the
+head or base branch changed between reads; a failure of the first read refuses
+the whole plan.
+GitHub decides the merge, and git merge-tree follows a rename that GitHub does
+not, so a head git merges cleanly can still conflict on GitHub. GitHub's
+mergeable is read in the call that reads the head, and read again only for an
+open pull request in which git merge-tree finds no conflict; for a closed or
+merged pull request GitHub is not read again. When git merge-tree cannot compute
+the merged tree, the result is GitHub's alone. For a pull request whose base
+branch is not main, GitHub's mergeable is about that branch, so the result is
+git merge-tree's alone, and UNREADABLE when git merge-tree cannot compute it.
 
 Reads the pull request, reviews, inline comments and live base tip through
-four read-only gh calls, and each replaced pull request and its reviews through
+four read-only gh calls, the pull request again while GitHub's mergeable
+answers UNKNOWN, and each replaced pull request and its reviews through
 two more. Reads commits, refs and diffs from the local repository,
 the cold-read-records the description names, and, under rule 4, the
 claim-check reports.
 Never fetches, pushes or writes refs. git merge-tree --write-tree may write
-tree objects. Writes no file except the cold-read-fast-read target files and
-the optional --brief-skeleton file. The program refuses, with exit 1 and no
+tree objects. Writes no file except the cold-read-fast-read target files, the
+optional --brief-skeleton file, and, when markdown-it-py is missing, what
+nn-systems/general-tools/markdown_commonmark_parser_with_tables__common.py
+writes to install it: an install lock, a record of a failed attempt, and the
+pinned packages. The program refuses, with exit 1 and no
 plan, to write --brief-skeleton over an existing file, because a rerun must not
 erase the checks the merge-lane wrote into it by hand.
 Exit 0: success. Exit 1: refusal, including malformed arguments or unavailable
@@ -143,8 +169,18 @@ Exit 3: the plan is printed, but a listed message has neither a
 cold-read-fast-read command nor a cold-read-record, so that a caller notices
 the missing reads.
 
+--pull-request may be given more than once, as in --pull-request 5238
+--pull-request 5309: each pull request's plan is computed and printed, in the
+order given, under a line `==> --pull-request <number> <==`, the others still
+run when one is refused or stops on a defect, and the exit code is the highest
+any pull request gave. The line is printed with --json too, so standard output
+is then not one JSON document. With one --pull-request there is no such line.
+--brief-skeleton names one file, so it is refused with more than one
+--pull-request, with no plan.
+
 Usage:
-  scripts/pull-request-review-plan.py --pull-request N [--repository DIR]
+  scripts/pull-request-review-plan.py --pull-request N [--pull-request N ...]
+      [--repository DIR]
       [--github-repository OWNER/NAME] [--json] [--brief-skeleton PATH]
       [--overview-write-architecture-overview-claim-check-report-directory DIR]
 """
@@ -152,35 +188,45 @@ Usage:
 import argparse
 import ast
 import difflib
+import functools
+import html
 import importlib.util
 import json
 import os
+import posixpath
 import re
 import shlex
 import socket
 import subprocess
 import sys
+import tempfile
+import time
 import traceback
 from pathlib import Path
 from urllib.parse import quote
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_dispatcher_spec = importlib.util.spec_from_file_location(
+    "bash_guard_hooks_dispatcher",
+    Path(__file__).resolve().parents[1] / ".claude" / "guard-hooks" / "bash-guard-hooks-dispatcher.py")
+bash_guard_hooks_dispatcher = importlib.util.module_from_spec(_dispatcher_spec)
+_dispatcher_spec.loader.exec_module(bash_guard_hooks_dispatcher)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common",
+    "git_redirecting_environment_variables_removal__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 
 _tool_message_to_agent_string_collector_spec = importlib.util.spec_from_file_location(
-    "python_source_tool_message_to_agent_string_collector_common",
+    "python_source_tool_message_to_agent_string_collector__common",
     Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "python-source-tool-message-to-agent-string-collector-common.py")
+    / "python_source_tool_message_to_agent_string_collector__common.py")
 _tool_message_to_agent_string_collector = importlib.util.module_from_spec(_tool_message_to_agent_string_collector_spec)
 _tool_message_to_agent_string_collector_spec.loader.exec_module(_tool_message_to_agent_string_collector)
 path_is_test_file = _tool_message_to_agent_string_collector.path_is_test_file
@@ -196,9 +242,15 @@ _message_reminder_hook_spec = importlib.util.spec_from_file_location(
     / "python-edit-changed-tool-message-to-agent-strings-check-reminder-hook.py")
 _message_reminder_hook = importlib.util.module_from_spec(_message_reminder_hook_spec)
 _message_reminder_hook_spec.loader.exec_module(_message_reminder_hook)
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
 _replaces_reader_spec = importlib.util.spec_from_file_location(
-    "pull_request_description_replaces_line_replaced_pull_request_chain_reader_common",
-    Path(__file__).resolve().with_name("pull-request-description-replaces-line-replaced-pull-request-chain-reader-common.py"))
+    "pull_request_description_replaces_line_replaced_pull_request_chain_reader__common",
+    Path(__file__).resolve().with_name("pull_request_description_replaces_line_replaced_pull_request_chain_reader__common.py"))
 replaces_reader = importlib.util.module_from_spec(_replaces_reader_spec)
 _replaces_reader_spec.loader.exec_module(replaces_reader)
 fast_read_target_written = _message_reminder_hook.fast_read_target_written
@@ -207,8 +259,8 @@ cold_read_fast_read_review_command_line_for_target_file = _message_reminder_hook
 FAST_READ_COMMAND = _message_reminder_hook.FAST_READ_COMMAND
 PLAN_PRINTED_WITH_MESSAGES_MISSING_FAST_READ_COMMAND_EXIT_STATUS = 3
 _cold_read_record_names_spec = importlib.util.spec_from_file_location(
-    "cold_read_record_names_common",
-    Path(__file__).resolve().parent.parent / "nn-systems" / "cold-read" / "cold-read-record-names-common.py")
+    "cold_read_record_names__common",
+    Path(__file__).resolve().parent.parent / "nn-systems" / "cold-read" / "cold_read_record_names__common.py")
 cold_read_record_names = importlib.util.module_from_spec(_cold_read_record_names_spec)
 _cold_read_record_names_spec.loader.exec_module(cold_read_record_names)
 _overview_claim_check_spec = importlib.util.spec_from_file_location(
@@ -218,17 +270,30 @@ _overview_claim_check_spec = importlib.util.spec_from_file_location(
 overview_claim_check = importlib.util.module_from_spec(_overview_claim_check_spec)
 _overview_claim_check_spec.loader.exec_module(overview_claim_check)
 _overview_path_reader_spec = importlib.util.spec_from_file_location(
-    "architecture_overview_path_template_and_checked_against_commit_reader_common",
-    Path(__file__).resolve().parent / "architecture-overview-path-template-and-checked-against-commit-reader-common.py")
+    "architecture_overview_path_template_and_checked_against_commit_reader__common",
+    Path(__file__).resolve().parent / "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 overview_path_reader = importlib.util.module_from_spec(_overview_path_reader_spec)
 _overview_path_reader_spec.loader.exec_module(overview_path_reader)
+_branch_conflict_check_spec = importlib.util.spec_from_file_location(
+    "branch_conflict_check", Path(__file__).resolve().with_name("branch-conflict-check.py"))
+branch_conflict_check = importlib.util.module_from_spec(_branch_conflict_check_spec)
+_branch_conflict_check_spec.loader.exec_module(branch_conflict_check)
 
 REVIEW_TIER_ORDER = {"no-reviewer-tier": 0, "codex-review-and-head-tests-tier": 1, "claude-and-codex-review-and-head-tests-tier": 2}
-GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body"
+GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body,mergeable"
+GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT = {"MERGEABLE": "CLEAN", "CONFLICTING": "CONFLICT", "UNKNOWN": "UNKNOWN"}
+MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD = "merge_into_main_conflict_check_result"
+GIT_MERGE_TREE_FOUND_CONFLICT_FIELD = "git_merge_tree_found_conflict"
 GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
 MARKDOWN_SECTION_HEADING_PATTERN = re.compile(r"^##\s")
+# A request starts a line of inline text; one in a block quote, a code span or a code block only shows the line.
+MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG = "#pull_request_review_plan_markdown_file_code_codex_review_tier_request"
+MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN = re.compile(re.escape(MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG) + r"\b(.*)$")
+MARKDOWN_BACKSLASH_ESCAPE_PATTERN = re.compile(r"\\([!-/:-@\[-`{-~])")
+MARKDOWN_PARSER_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+                          / "markdown_commonmark_parser_with_tables__common.py")
 COLD_READ_RECORD_PATH_IN_DESCRIPTION_PATTERN = re.compile(
     r"(/[^\s`'\"<>()\[\],;:]*/" + cold_read_record_names.RECORDS_DIRECTORY_NAME + r"/[^\s/`'\"<>()\[\],;:]+)")
 COMPONENTS_SECTION_HEADING_PATTERN = re.compile(r"^##\s+Components\s*$")
@@ -244,6 +309,24 @@ class ReviewPlanRefusal(Exception):
     """An unavailable input or invalid request prevents a review plan."""
 
 
+class BashGuardHooksDispatcherGuardListUnreadableAtRevision(ReviewPlanRefusal):
+    """A revision that runs the Bash guard hooks dispatcher has a guard list the dispatcher cannot read."""
+
+    def __init__(self, repository, revision, problem):
+        self.repository, self.revision, self.problem = repository, revision, problem
+        list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+        self.reason = (
+            f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
+            "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
+            "computed.")
+        # A program that imports the planner shows this text, so its next step names the planner, never
+        # the importing program's own command line.
+        super().__init__(
+            f"{self.reason}\nTo learn who fixes it, and to try again once it is fixed: run "
+            f"`{shlex.join(['python3', str(Path(__file__).resolve()), '--pull-request'])} <the pull request's number> "
+            f"--repository {shlex.quote(str(Path(repository).resolve()))}`.")
+
+
 class RefusingArgumentParser(argparse.ArgumentParser):
     """Reserve exit 2 for program defects rather than malformed arguments."""
 
@@ -257,26 +340,27 @@ def first_output_line(text):
     return next(iter(text.splitlines()), "no diagnostic was given")
 
 
-def run_git_in_repository(repository, *arguments):
+def run_git_in_repository(repository, *arguments, text=True):
     # -C must select the stated repository even in a seat with ambient GIT_DIR.
     environment = git_redirecting_removal.environment_without_git_redirecting_variables()
     environment["GIT_OPTIONAL_LOCKS"] = "0"
+    decoding = {"text": True, "encoding": "utf-8", "errors": "replace"} if text else {}
     try:
         return subprocess.run(["git", "-C", str(repository), *arguments],
-                              capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=environment, timeout=60)
+                              capture_output=True, env=environment, timeout=60, **decoding)
     except (OSError, subprocess.TimeoutExpired) as failure:
         raise ReviewPlanRefusal(
             f"git could not read the repository, so no plan was computed: {failure}.\n"
             "If git is unavailable or timed out: fix the cause, then run this again.") from failure
 
 
-def git_result_or_refuse(repository, *arguments, accepted_exit_codes=(0,)):
-    result = run_git_in_repository(repository, *arguments)
+def git_result_or_refuse(repository, *arguments, accepted_exit_codes=(0,), text=True):
+    result = run_git_in_repository(repository, *arguments, text=text)
     if result.returncode not in accepted_exit_codes:
+        stderr = result.stderr if text else result.stderr.decode("utf-8", errors="replace")
         raise ReviewPlanRefusal(
             f"`{shlex.join(['git', '-C', str(repository), *arguments])}` failed, "
-            f"so no plan was computed: {first_output_line(result.stderr)}.\n"
+            f"so no plan was computed: {first_output_line(stderr)}.\n"
             "If git says it cannot find a revision: run "
             f"`{shlex.join(['git', '-C', str(repository), 'fetch', 'origin'])}`, then run this again.\n"
             "Otherwise: tell the user what git said.")
@@ -314,10 +398,10 @@ def paths_present_at_revision(repository, revision, paths):
     return set(listed.split("\0")) - {""}
 
 
-def read_revision_blob_or_none(repository, revision, path):
+def read_revision_blob_or_none(repository, revision, path, text=True):
     if path not in paths_present_at_revision(repository, revision, [path]):
         return None
-    return git_result_or_refuse(repository, "show", f"{revision}:{path}").stdout
+    return git_result_or_refuse(repository, "show", f"{revision}:{path}", text=text).stdout
 
 
 def read_github_json_or_refuse(arguments, expected_shape):
@@ -365,6 +449,7 @@ def github_pull_request_has_expected_shape(payload):
             and is_nonempty_string(payload["author"].get("login"))
             and is_full_commit_hash(payload.get("headRefOid"))
             and is_nonempty_string(payload.get("baseRefName"))
+            and payload.get("mergeable") in GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT
             and "mergeCommit" in payload
             and (payload["mergeCommit"] is None
                  or (isinstance(payload["mergeCommit"], dict)
@@ -511,17 +596,34 @@ def nearest_call_prints_its_argument(node, parents, helper_printers):
 
 def tool_message_to_agent_string_literal_positions(tree, source):
     """The positions of the literal pieces of each tool-message-to-agent string whose change is graded
-    as a message change; a module constant's value that also steers the program, as
-    collected_string_is_module_constant_whose_value_also_steers_the_program says, is left out, so a change to it is a behaviour change."""
+    as a message change. A string in the value of an assignment at module level is left out, so a change
+    to it is a behaviour change: the program may also compare or look up a module constant's value."""
     entry_positions = {(entry["line"], entry["column"], entry["end_line"], entry["end_column"])
-                       for entry in tool_message_to_agent_string_nodes_in_source(source)
-                       if not entry["collected_string_is_module_constant_whose_value_also_steers_the_program"]}
+                       for entry in tool_message_to_agent_string_nodes_in_source(source)}
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     helper_printers = helper_printers_in_tree(tree)
+    module_constant_value_node_ids = module_level_assignment_value_node_ids(tree)
     return set().union(*(literal_piece_positions(node) for node in ast.walk(tree)
                          if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp))
+                         and id(node) not in module_constant_value_node_ids
                          and source_position(node) in entry_positions
                          and nearest_call_prints_its_argument(node, parents, helper_printers)))
+
+
+def module_level_assignment_value_node_ids(tree):
+    """The ids of every node inside the value of an assignment, annotated assignment or += made in the
+    module's own scope, outside any function or class body, as in MODE = "fast"."""
+    ids = set()
+    pending = list(tree.body)
+    while pending:
+        statement = pending.pop()
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.AugAssign)) and statement.value is not None:
+            ids.update(id(node) for node in ast.walk(statement.value))
+        pending.extend(child for child in ast.iter_child_nodes(statement)
+                       if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case)))
+    return ids
 
 
 class SyntaxTreeWithoutDocstringsOrToolMessageToAgentStringValues(ast.NodeTransformer):
@@ -570,7 +672,57 @@ def registered_hook_paths_at_revision(repository, revision):
                 command = hook_entry.get("command") if isinstance(hook_entry, dict) else None
                 if isinstance(command, str):
                     registered_paths.update(REGISTERED_HOOK_PATH_PATTERN.findall(command))
+    if bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in registered_paths:
+        # The dispatcher runs each guard its guard list names, so each is a registered hook too.
+        registered_paths.update(bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision))
     return registered_paths
+
+
+def bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(repository, revision):
+    """Return (guard paths, None) when the dispatcher reads the revision's guard list, else (None, why not)."""
+    list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    # Bytes, so the dispatcher's reader decodes the list as it decodes the file on disk.
+    listed = read_revision_blob_or_none(repository, revision, list_path, text=False)
+    if listed is None:
+        return None, "that revision has no such file"
+    with tempfile.TemporaryDirectory() as directory:
+        # The dispatcher's reader reads a file, and a revision's list is not one.
+        list_file = Path(directory) / Path(list_path).name
+        list_file.write_bytes(listed)
+        try:
+            return [path for path, _ in
+                    bash_guard_hooks_dispatcher.bash_guard_hooks_dispatcher_guard_list_read(list_file)], None
+        except bash_guard_hooks_dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+            return None, f"the dispatcher refuses it: {str(error).replace(str(list_file), list_path)}"
+
+
+def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
+    guard_paths, problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(repository, revision)
+    if guard_paths is not None:
+        return guard_paths
+    raise BashGuardHooksDispatcherGuardListUnreadableAtRevision(repository, revision, problem)
+
+
+def pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dispatcher_guard_list(error, rerun):
+    """The planner's refusal for `error`: its reason, then who fixes the list, by whether origin/main's copy reads."""
+    list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    try:
+        _, main_problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(
+            error.repository, "refs/remotes/origin/main")
+    except ReviewPlanRefusal as main_read_failure:
+        main_problem = str(main_read_failure)
+    if main_problem is not None:
+        next_step = (
+            f"origin/main's copy of {list_path} cannot be read either ({main_problem}), so no Bash guard runs.\n"
+            "Send agent-controls-master, which owns the Bash guards, an agent message holding this whole message.\n"
+            f"Once its fix is on origin/main and in the pull request's branch: run `{rerun}` again.")
+    else:
+        next_step = (
+            f"origin/main's copy of {list_path} can be read, so only the pull request's branch holds this list.\n"
+            "Send the pull request's author an agent message holding this whole message; the author fixes that file, "
+            "or merges main on the pull request's branch.\n"
+            f"Once the author has pushed the new head: run `{rerun}` again.")
+    return f"{error.reason}\n{next_step}"
 
 
 def hook_path_rule_reason(path, registered_paths):
@@ -581,8 +733,97 @@ def hook_path_rule_reason(path, registered_paths):
     return None
 
 
+def markdown_parser_or_refusal():
+    """The project's CommonMark parser; a ReviewPlanRefusal when markdown-it-py cannot be loaded."""
+    specification = importlib.util.spec_from_file_location(
+        "markdown_commonmark_parser_with_tables__common", MARKDOWN_PARSER_MODULE)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    try:
+        return module.markdown_parser()
+    except module.MarkdownParserMissing as error:
+        raise ReviewPlanRefusal(
+            "the Markdown parser could not be loaded to read the description's review requests, so which Markdown "
+            f"files ask for a review of their code is not known:\n{error.install_output}\n"
+            "Install nn-systems/general-tools/python-libraries-pinned-requirements.txt for this python3, "
+            "then run this again.") from error
+
+
+def description_may_hold_markdown_code_review_request(description):
+    """Whether the hashtag's letters and digits appear in the description in order, with anything between them,
+    once escapes and character references are undone. Markup can only add characters between the letters, so
+    this is never false for a spelling the parser reads as the hashtag."""
+    remaining = iter(html.unescape(MARKDOWN_BACKSLASH_ESCAPE_PATTERN.sub(r"\1", description or "")).lower())
+    return all(character in remaining
+               for character in MARKDOWN_CODE_REVIEW_REQUEST_HASHTAG.lower() if character.isalnum())
+
+
+def description_text_lines_outside_block_quotes(description, parser):
+    """Each line of the description's inline text outside block quotes, in any block, as the parser reads it:
+    list markers and indentation removed, and each code span kept whole as `its text`, so a line holding or
+    continuing a code span shows it from its opening backquote."""
+    lines = []
+    block_quote_depth = 0
+    for token in parser.parse(description or ""):
+        if token.type == "blockquote_open":
+            block_quote_depth += 1
+        elif token.type == "blockquote_close":
+            block_quote_depth -= 1
+        elif token.type == "inline" and block_quote_depth == 0:
+            line = ""
+            for child in token.children or []:
+                if child.type in ("softbreak", "hardbreak"):
+                    lines.append(line.strip())
+                    line = ""
+                elif child.type == "code_inline":
+                    line += f"`{child.content}`"
+                elif child.type == "text":
+                    line += child.content
+            lines.append(line.strip())
+    return lines
+
+
+def markdown_paths_whose_code_the_description_asks_to_review(description):
+    """The repository-relative .md paths, in git's spelling, that the description's request lines name."""
+    if not description_may_hold_markdown_code_review_request(description):
+        return set()
+    parser = markdown_parser_or_refusal()
+    paths = set()
+    for line in description_text_lines_outside_block_quotes(description, parser):
+        match = MARKDOWN_CODE_REVIEW_REQUEST_LINE_PATTERN.match(line)
+        if match is None:
+            continue
+        written = match[1].strip().strip("`").strip()
+        path = posixpath.normpath(written)
+        if (not written.endswith(".md") or " " in written or "," in written
+                or path.startswith(("/", "../"))):
+            raise ReviewPlanRefusal(
+                f"the description's line {line!r} names no Markdown file.\n"
+                "Write it as `#pull_request_review_plan_markdown_file_code_codex_review_tier_request <repository-relative path ending in .md>`, "
+                "one file per line, and run this again.")
+        paths.add(path)
+    return paths
+
+
+def requested_markdown_paths_not_changed_refusal_message(requested_paths, changed_files):
+    """None when each requested path is a changed .md path; else the refusal, since that review would be lost unseen."""
+    changed_markdown_paths = {entry["path"] for entry in changed_files if entry["path"].endswith(".md")}
+    unchanged = sorted(set(requested_paths) - changed_markdown_paths)
+    if not unchanged:
+        return None
+    return (f"the description asks for a review of the code in {', '.join(unchanged)}, which this pull request does not change, "
+            "so that review would never happen.\n"
+            "Edit the pull request's description so that each such line names one Markdown file the pull request changes, "
+            "spelled as `git diff --name-only` lists it (docs/a.md, not ./docs/a.md), or remove the line; then run this again.")
+
+
+# Passed as code_review_markdown_paths, asks for the code of every changed Markdown file to be classed.
+PULL_REQUEST_REVIEW_PLAN_EVERY_CHANGED_MARKDOWN_FILE_CODE_CODEX_REVIEW_TIER_REQUEST = object()
+
+
 def classify_changed_file_into_class_tier_and_reason(repository, old_revision, new_revision,
-                                                      path, status, registered_paths):
+                                                      path, status, registered_paths,
+                                                      code_review_markdown_paths=frozenset()):
     if path == ".claude/settings.json":
         return ("settings", "claude-and-codex-review-and-head-tests-tier", ".claude/settings.json registers the hooks; a change to it always gets claude-and-codex-review-and-head-tests-tier")
     hook_reason = hook_path_rule_reason(path, registered_paths)
@@ -591,6 +832,8 @@ def classify_changed_file_into_class_tier_and_reason(repository, old_revision, n
     if path_is_test_file(path):
         return "test", "codex-review-and-head-tests-tier", f"{path} is a test file"
     if path.endswith(".md"):
+        if code_review_markdown_paths is not PULL_REQUEST_REVIEW_PLAN_EVERY_CHANGED_MARKDOWN_FILE_CODE_CODEX_REVIEW_TIER_REQUEST and path not in code_review_markdown_paths:
+            return "prose", "no-reviewer-tier", f"{path} is Markdown, and the description does not ask for a review of its code"
         old_lines = fenced_code_block_line_numbers_in_markdown(read_revision_blob_or_none(repository, old_revision, path))
         new_lines = fenced_code_block_line_numbers_in_markdown(read_revision_blob_or_none(repository, new_revision, path))
         diff_text = required_git_output(repository, "diff", "-U0", "--no-ext-diff", "--no-textconv",
@@ -600,7 +843,7 @@ def classify_changed_file_into_class_tier_and_reason(repository, old_revision, n
             for old_start, old_count, new_start, new_count in parse_diff_hunk_line_ranges(diff_text)
             for start, count, inside in ((old_start, old_count, old_lines), (new_start, new_count, new_lines)))
         if changes_code:
-            return "code", "codex-review-and-head-tests-tier", f"{path} changes lines inside fenced code blocks"
+            return "code", "codex-review-and-head-tests-tier", f"{path} changes lines inside fenced code blocks, and the description asks for their review"
         return "prose", "no-reviewer-tier", f"{path} changes only prose outside fenced code blocks"
     if (path.startswith(("docs/", "nn-queue/"))
             and Path(path).suffix not in PROSE_DIRECTORY_CODE_EXTENSIONS):
@@ -642,7 +885,8 @@ def changed_file_statuses_and_paths(repository, old_revision, new_revision):
 
 
 def changed_files_with_classes_and_tiers(repository, old_revision, new_revision,
-                                        hook_registration_old_revision=None):
+                                        hook_registration_old_revision=None,
+                                        code_review_markdown_paths=frozenset()):
     statuses_and_paths = changed_file_statuses_and_paths(repository, old_revision, new_revision)
     # Include hooks present when the branch was cut, as well as registrations
     # added on main or the branch since then.
@@ -653,7 +897,8 @@ def changed_files_with_classes_and_tiers(repository, old_revision, new_revision,
     changed_files = []
     for status, path in statuses_and_paths:
         file_class, tier, reason = classify_changed_file_into_class_tier_and_reason(
-            repository, old_revision, new_revision, path, status, registered_paths)
+            repository, old_revision, new_revision, path, status, registered_paths,
+            code_review_markdown_paths)
         changed_files.append({"path": path, "status": status, "class": file_class,
                               "tier": tier, "reason": reason})
     return sorted(changed_files, key=lambda entry: entry["path"])
@@ -858,6 +1103,12 @@ def plan_entries_missing_fast_read_command(plan):
     return missing
 
 
+def review_plan_rerun_command_line(arguments):
+    """This run's command line for its one pull request, as json_rerun_command_line's docstring says, keeping --json."""
+    words = shlex.split(json_rerun_command_line(arguments))
+    return shlex.join(words if arguments.json else [word for word in words if word != "--json"])
+
+
 def json_rerun_command_line(arguments):
     """This run's command line with --json and without --brief-skeleton: a
     skeleton file this run wrote already exists, and a run naming it is refused.
@@ -906,34 +1157,40 @@ def missing_fast_read_commands_message(missing, json_rerun_command=None):
             + listing)
 
 
-def suites_split_from_a_program_test_at_revision(repository, revision, sibling_test_path, program_stem):
-    """The files at revision in sibling_test_path's directory named
-    <program_stem>-<anything>-test.py, sibling_test_path among them when it
-    exists: a program whose suite is split by topic keeps the program's name
-    in front of each part's."""
-    directory = os.path.dirname(sibling_test_path)
+@functools.lru_cache(maxsize=None)
+def directory_file_names_at_revision(repository, revision, directory):
+    # Several changed files in one directory share one listing.
     listed = required_git_output(repository, "ls-tree", "-z", "--name-only", revision, "--",
                                  directory + "/" if directory else ".")
-    return {path for path in listed.split("\0")
-            if os.path.basename(path).startswith(program_stem + "-") and path.endswith("-test.py")}
+    return tuple(path for path in listed.split("\0") if path)
+
+
+def program_suites_in_directory_at_revision(repository, revision, directory, program_stem):
+    """The files at revision in directory named <program_stem>-test.py or <program_stem>__test.py, or, for a
+    program whose suite is split by topic and keeps the program's name in front of each part's,
+    <program_stem>-<anything>-test.py or <program_stem>_<anything>__test.py."""
+    return {path for path in directory_file_names_at_revision(repository, revision, directory)
+            if (os.path.basename(path).startswith(program_stem + "-") and path.endswith("-test.py"))
+            or (os.path.basename(path).startswith(program_stem + "_") and path.endswith("__test.py"))}
+
+
+# A test of x.py is x-test.py, or x__test.py once its kind is set off with a double underscore.
+PYTHON_NN_TEST_SUITE_FILE_NAME_ENDINGS = ("-test.py", "__test.py")
 
 
 def test_files_to_run_for_changed_files(repository, head, changed_files):
     candidate_paths = set()
     for changed_file in changed_files:
         path = Path(changed_file["path"])
-        if path.name.endswith("-test.py"):
+        if path.name.endswith(PYTHON_NN_TEST_SUITE_FILE_NAME_ENDINGS):
             candidate_paths.add(path.as_posix())
         elif path.suffix == ".py" and not path_is_test_file(path.as_posix()):
-            test_name = path.stem + "-test.py"
-            for candidate in (path.parent / test_name, path.parent / "tests" / test_name,
-                              path.parent / ".." / "tests" / test_name):
-                # posix normpath collapses '..' before asking git for a blob.
-                normalized = os.path.normpath(candidate.as_posix())
-                if not normalized.startswith("../"):
-                    candidate_paths.add(normalized)
-                    candidate_paths.update(suites_split_from_a_program_test_at_revision(
-                        repository, head, normalized, path.stem))
+            for directory in (path.parent, path.parent / "tests", path.parent / ".." / "tests"):
+                # posix normpath collapses '..' before asking git for a listing.
+                normalized = os.path.normpath(directory.as_posix())
+                if normalized != ".." and not normalized.startswith("../"):
+                    candidate_paths.update(program_suites_in_directory_at_revision(
+                        repository, head, "" if normalized == "." else normalized, path.stem))
     return sorted(paths_present_at_revision(repository, head, sorted(candidate_paths)))
 
 
@@ -947,15 +1204,52 @@ def posting_rule_and_reason_for_author(author):
     return "a normal review", None
 
 
-def merged_tree_against_origin_main(repository, head):
+def github_mergeable_reread_runner_bound_to_repository_factory(github_repository):
+    """Return a runner for branch_conflict_check.github_mergeable that runs its gh read in `github_repository`."""
+    def runner(command):
+        try:
+            result = subprocess.run([*command, "--repo", github_repository], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return 1, ""
+        return result.returncode, result.stdout.strip()
+    return runner
+
+
+def merged_tree_against_origin_main(repository, pull_request, read_mergeable_again, sleep=time.sleep):
+    """`read_mergeable_again` is the runner branch_conflict_check.github_mergeable calls for each read after the first."""
+    head = pull_request["headRefOid"]
     result = run_git_in_repository(repository, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "origin/main", head)
     if result.returncode in (0, 1):
         tree = result.stdout.split("\0", 1)[0]
         if not is_full_commit_hash(tree):
             raise ValueError("git merge-tree did not return a tree hash")
         conflicting_paths = git_output.merge_tree_conflicted_names(result.stdout) if result.returncode == 1 else []
-        return {"tree": tree, "conflicting_paths": conflicting_paths, "error": None}
-    return {"tree": None, "conflicting_paths": [], "error": first_output_line(result.stderr)}
+        # Exit 1 is git's conflict answer; some directory-rename conflicts name no conflicted path.
+        merged_tree = {"tree": tree, "conflicting_paths": conflicting_paths, "error": None,
+                       GIT_MERGE_TREE_FOUND_CONFLICT_FIELD: result.returncode == 1}
+    else:
+        merged_tree = {"tree": None, "conflicting_paths": [], "error": first_output_line(result.stderr),
+                       GIT_MERGE_TREE_FOUND_CONFLICT_FIELD: False}
+    # GitHub's mergeable is about merging into the base branch, so it says nothing about main
+    # when the pull request targets another branch; then git's answer is the only one.
+    if pull_request["baseRefName"] == "main":
+        mergeable = pull_request["mergeable"]
+    else:
+        mergeable = "MERGEABLE" if merged_tree["error"] is None else None
+    if mergeable == "UNKNOWN" and pull_request["state"] == "OPEN" and not merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]:
+        first_read_answers = [(0, json.dumps({field: pull_request[field]
+                                              for field in branch_conflict_check.GITHUB_MERGEABLE_READ_FIELDS.split(",")}))]
+
+        def first_read_then_read_again(command):
+            return first_read_answers.pop() if first_read_answers else read_mergeable_again(command)
+        mergeable, _reads = branch_conflict_check.github_mergeable(
+            pull_request["number"], head, pull_request["baseRefName"], runner=first_read_then_read_again, sleep=sleep)
+    merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD] = (
+        "CONFLICT" if merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]
+        else "UNREADABLE" if mergeable in (None, branch_conflict_check.GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS)
+        else GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT[mergeable])
+    return merged_tree
 
 
 def changed_architecture_overview_paths_and_systems(repository, head, changed_files):
@@ -1157,8 +1451,13 @@ def compute_pull_request_review_plan(arguments):
     if (not commit_is_in_repository(repository, live_base)
             or not commit_is_ancestor_of(repository, live_base, f"origin/{base_branch}")):
         warning = f"local origin/{base_branch} is behind GitHub's; run `{fetch_command}` and run this again"
+    code_review_markdown_paths = markdown_paths_whose_code_the_description_asks_to_review(pull_request.get("body"))
     changed_files = changed_files_with_classes_and_tiers(
-        repository, merge_base, head, hook_registration_old_revision=diff_base)
+        repository, merge_base, head, hook_registration_old_revision=diff_base,
+        code_review_markdown_paths=code_review_markdown_paths)
+    unchanged_request_refusal = requested_markdown_paths_not_changed_refusal_message(code_review_markdown_paths, changed_files)
+    if unchanged_request_refusal:
+        raise ReviewPlanRefusal(unchanged_request_refusal)
     # A merged pull request is past the gate; its plan is read only to see what it changed.
     if pull_request["state"] != "MERGED":
         checked_against_problems = architecture_overview_checked_against_commit_problems(repository, head, changed_files)
@@ -1188,7 +1487,9 @@ def compute_pull_request_review_plan(arguments):
         "pull_request": number, "title": pull_request["title"], "url": pull_request["url"], "state": pull_request["state"],
         "head": head, "base_branch": base_branch, "diff_base": diff_base, "diff_base_reason": diff_base_reason,
         "merge_base": merge_base, "origin_main": origin_main, "base_branch_behind_github_warning": warning,
-        "merged_tree": merged_tree_against_origin_main(repository, head), "author": pull_request["author"]["login"],
+        "merged_tree": merged_tree_against_origin_main(
+            repository, pull_request, github_mergeable_reread_runner_bound_to_repository_factory(github_repository)),
+        "author": pull_request["author"]["login"],
         "posting_rule": posting_rule, "posting_rule_reason": posting_reason, "tier": tier, "tier_decided_by": tier_reason,
         "round": len(earlier_heads) + 1 + sum(replaced["reviewed_heads"] for replaced in replaced_pull_requests),
         "replaced_pull_requests": replaced_pull_requests, "fix_round": bool(earlier_heads), "earlier_reviewed_head": earlier,
@@ -1212,11 +1513,28 @@ def compute_pull_request_review_plan(arguments):
         else:
             merge_commits = required_git_output(repository, "rev-list", "--merges", "--first-parent", f"{earlier}..{head}").splitlines()
             rewritten = not commit_is_ancestor_of(repository, earlier, head)
-            delta_files = changed_files_with_classes_and_tiers(
-                repository, earlier, head, hook_registration_old_revision=diff_base)
+            earlier_merge_base = (required_git_output(repository, "merge-base", diff_base, earlier)
+                                  if merge_commits or rewritten else None)
+            reasons = plan["delta_only_review_reasons"]
+            if merge_commits:
+                reasons.append("the delta holds merge commit(s): " + ", ".join(commit[:12] for commit in merge_commits))
+            if rewritten:
+                reasons.append("the branch's history was rewritten")
+            try:
+                delta_files = changed_files_with_classes_and_tiers(
+                    repository, earlier, head, hook_registration_old_revision=diff_base,
+                    code_review_markdown_paths=code_review_markdown_paths)
+                earlier_files = (changed_files_with_classes_and_tiers(
+                    repository, earlier_merge_base, earlier, code_review_markdown_paths=code_review_markdown_paths)
+                                 if earlier_merge_base else [])
+            # The head and the base were read above, so only the earlier head's side can be unreadable here, and
+            # no fix on the branch changes a commit already reviewed; the whole pull request is reviewed instead.
+            except BashGuardHooksDispatcherGuardListUnreadableAtRevision as error:
+                reasons.append(
+                    f"the Bash guard hooks dispatcher's guard list at {error.revision}, on the earlier reviewed head's "
+                    f"side, could not be read ({error.problem}), so which files were registered hooks there is not known")
+                return plan
             if merge_commits or rewritten:
-                earlier_merge_base = required_git_output(repository, "merge-base", diff_base, earlier)
-                earlier_files = changed_files_with_classes_and_tiers(repository, earlier_merge_base, earlier)
                 own_paths = {entry["path"] for entry in changed_files + earlier_files}
                 delta_files = [entry for entry in delta_files if entry["path"] in own_paths]
                 plan["delta_files_restricted_to_pull_request_files"] = True
@@ -1224,21 +1542,26 @@ def compute_pull_request_review_plan(arguments):
             plan["tool_message_to_agent_text_delta"] = entries_with_fast_read_commands(
                 changed_tool_message_to_agent_text_entries(repository, earlier, head, delta_files), named_records)
             plan["delta_tier"], plan["delta_tier_decided_by"] = review_tier_and_deciding_reason(delta_files)
-            reasons = plan["delta_only_review_reasons"]
-            if merge_commits:
-                reasons.append("the delta holds merge commit(s): " + ", ".join(commit[:12] for commit in merge_commits))
-            if rewritten:
-                reasons.append("the branch's history was rewritten")
             plan["delta_only_review_applies"] = not reasons
     return plan
 
 
-def merged_tree_summary(merged_tree):
+def merged_tree_summary(merged_tree, base_branch):
+    verdict = merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD]
     if merged_tree["error"]:
-        return "could not be computed: " + merged_tree["error"]
-    if merged_tree["conflicting_paths"]:
-        return "conflict with origin/main in: " + ", ".join(merged_tree["conflicting_paths"])
-    return merged_tree["tree"]
+        git_answer = "git merge-tree could not compute the merged tree: " + merged_tree["error"]
+    elif merged_tree["conflicting_paths"]:
+        return f"{verdict} with origin/main in: " + ", ".join(merged_tree["conflicting_paths"])
+    elif merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]:
+        return f"{verdict} with origin/main: git merge-tree exits 1 but names no conflicted path"
+    else:
+        git_answer = "git merge-tree merges cleanly into tree " + merged_tree["tree"]
+    github_answer = (f"GitHub not asked, since its mergeable is about merging into {base_branch}, not main"
+                     if base_branch != "main" else
+                     {"CLEAN": "GitHub reports MERGEABLE", "CONFLICT": "GitHub reports CONFLICTING",
+                      "UNKNOWN": "GitHub reports UNKNOWN",
+                      "UNREADABLE": "gh could not read GitHub's mergeable again"}[verdict])
+    return f"{verdict}: {github_answer}; {git_answer}"
 
 
 def review_summary_line(review):
@@ -1250,7 +1573,7 @@ def plan_fact_lines(plan):
     lines = [f"head: {plan['head']}", f"base branch: {plan['base_branch']}",
              f"diff base: {plan['diff_base']} ({plan['diff_base_reason']})", f"merge base: {plan['merge_base']}",
              f"origin/main: {plan['origin_main']}" + (f"; WARNING: {plan['base_branch_behind_github_warning']}" if plan['base_branch_behind_github_warning'] else ""),
-             f"merged tree: {merged_tree_summary(plan['merged_tree'])}", f"author: {plan['author']}",
+             f"merged tree: {merged_tree_summary(plan['merged_tree'], plan['base_branch'])}", f"author: {plan['author']}",
              f"posting rule: {plan['posting_rule']}" + (f" ({plan['posting_rule_reason']})" if plan['posting_rule_reason'] else ""),
              f"tier: {plan['tier']}", f"  decided by: {plan['tier_decided_by']}",
              f"round: {plan['round']}" + (" (a fix round)" if plan['fix_round'] else "")]
@@ -1383,7 +1706,9 @@ def write_brief_skeleton_exclusively(path, text):
 
 def build_review_plan_argument_parser():
     parser = RefusingArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pull-request", type=int, required=True, metavar="N")
+    many_inputs.repeatable_command_line_option_add(
+        parser, "--pull-request", type=int, required=True, metavar="N",
+        help="the pull request to plan; give it once for each of several to plan them in turn")
     parser.add_argument("--repository", type=Path, default=Path.cwd(), metavar="DIR")
     parser.add_argument("--github-repository", default="nedsnodes/nedsnodes", metavar="OWNER/NAME")
     parser.add_argument("--json", action="store_true")
@@ -1393,15 +1718,13 @@ def build_review_plan_argument_parser():
     return parser
 
 
-def main(argv=None):
+def review_plan_of_one_pull_request_print(arguments, number):
+    """Print the plan of pull request `number`, as the module docstring says; its exit code."""
+    arguments = argparse.Namespace(**{**vars(arguments), "pull_request": number})
     try:
-        arguments = build_review_plan_argument_parser().parse_args(argv)
         if arguments.pull_request <= 0:
             raise ReviewPlanRefusal(f"--pull-request is not positive ({arguments.pull_request}), so no plan was computed.\n"
                                     "To select a pull request: use a positive integer, then run this again.")
-        if re.fullmatch(r"[^/\s]+/[^/\s]+", arguments.github_repository) is None:
-            raise ReviewPlanRefusal("--github-repository is not OWNER/NAME, so no plan was computed.\n"
-                                    "To select a GitHub repository: pass OWNER/NAME, then run this again.")
         if arguments.brief_skeleton is not None:
             if os.path.lexists(arguments.brief_skeleton):
                 raise ReviewPlanRefusal(f"the brief skeleton at {arguments.brief_skeleton} already exists, so writing it was stopped to preserve the seat's checks.\n"
@@ -1419,9 +1742,32 @@ def main(argv=None):
                 missing, None if arguments.json else json_rerun_command_line(arguments)), file=sys.stderr)
             return PLAN_PRINTED_WITH_MESSAGES_MISSING_FAST_READ_COMMAND_EXIT_STATUS
         return 0
+    except BashGuardHooksDispatcherGuardListUnreadableAtRevision as refusal:
+        print("pull-request-review-plan: " + pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dispatcher_guard_list(
+            refusal, review_plan_rerun_command_line(arguments)), file=sys.stderr)
+        return 1
     except ReviewPlanRefusal as refusal:
         print(f"pull-request-review-plan: {refusal}", file=sys.stderr)
         return 1
+
+
+def main(argv=None):
+    try:
+        arguments = build_review_plan_argument_parser().parse_args(argv)
+        if re.fullmatch(r"[^/\s]+/[^/\s]+", arguments.github_repository) is None:
+            raise ReviewPlanRefusal("--github-repository is not OWNER/NAME, so no plan was computed.\n"
+                                    "To select a GitHub repository: pass OWNER/NAME, then run this again.")
+        if arguments.brief_skeleton is not None and len(arguments.pull_request) > 1:
+            raise ReviewPlanRefusal("--brief-skeleton names one file, and more than one --pull-request was given, so no plan was computed.\n"
+                                    "To write a skeleton: run this again for one --pull-request at a time, each with its own --brief-skeleton path.\n"
+                                    "To print the plans without a skeleton: run this again without --brief-skeleton.")
+    except ReviewPlanRefusal as refusal:
+        print(f"pull-request-review-plan: {refusal}", file=sys.stderr)
+        return 1
+    return many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+        "--pull-request", arguments.pull_request,
+        lambda number: review_plan_of_one_pull_request_print(arguments, number),
+        exit_code_when_input_did_not_finish=2)
 
 
 if __name__ == "__main__":

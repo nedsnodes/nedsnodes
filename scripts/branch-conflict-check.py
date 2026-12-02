@@ -30,7 +30,14 @@ push names HEAD:<branch>, or HEAD:refs/heads/<branch> when the remote lacks
 the branch.
 When no branch can be asked about, or
 gh, git or the remote cannot answer, the report gives no answer and says how
-to rerun for one."""
+to rerun for one.
+
+--pull-request may be given more than once, as in --pull-request 5238
+--pull-request 5309, but then without --head or --branch, which name one
+commit and one branch: each pull request is checked in turn, its report
+under a line `==> --pull-request <number> <==`, and the exit code is the
+highest any check gave. A check that stops on an unhandled error counts as
+exit 2. With one --pull-request, or none, the report has no such line."""
 
 import argparse
 import importlib.util
@@ -42,16 +49,24 @@ import time
 from pathlib import Path, PurePosixPath
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
 
 DEFAULT_BASE = "origin/main"
 DEFAULT_FETCH_REMOTE = "origin"
 GITHUB_UNKNOWN_READS = 6
 GITHUB_UNKNOWN_SLEEP_SECONDS = 10
+GITHUB_MERGEABLE_READ_FIELDS = "mergeable,headRefOid,baseRefName"
+GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS = "CHANGED_BETWEEN_READS"
 # How many remote branches holding a branch's commits the merge answer names.
 HOLDER_BRANCHES_NAMED = 2
 
@@ -411,19 +426,30 @@ def github_base_branch(pull_request, runner=run):
     return out if status == 0 and out else None
 
 
-def github_mergeable(pull_request, runner=run, sleep=time.sleep,
+def github_mergeable(pull_request, head, base_branch, runner=run, sleep=time.sleep,
                      reads=GITHUB_UNKNOWN_READS,
                      sleep_seconds=GITHUB_UNKNOWN_SLEEP_SECONDS):
-    """Return (verdict, reads), polling past UNKNOWN; None means gh failed."""
+    """Return (verdict, reads), polling past UNKNOWN; None means gh failed, and
+    GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS that a read found the pull
+    request's head other than `head` or its base branch other than `base_branch`."""
     verdict = None
     for attempt in range(1, reads + 1):
         status, out = runner([
             "gh", "pr", "view", str(pull_request),
-            "--json", "mergeable", "-q", ".mergeable",
+            "--json", GITHUB_MERGEABLE_READ_FIELDS,
         ])
         if status != 0:
             return None, attempt
-        verdict = out
+        try:
+            answer = json.loads(out)
+            verdict, read_head, read_base = (
+                answer["mergeable"], answer["headRefOid"], answer["baseRefName"])
+        except (ValueError, TypeError, KeyError):
+            return None, attempt
+        # A pull request pushed or retargeted between reads has a mergeable
+        # about another merge than the one this run checks.
+        if read_head != head or read_base != base_branch:
+            return GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS, attempt
         if verdict in ("CONFLICTING", "MERGEABLE"):
             return verdict, attempt
         if attempt < reads:
@@ -431,7 +457,7 @@ def github_mergeable(pull_request, runner=run, sleep=time.sleep,
     return verdict or "UNKNOWN", reads
 
 
-def github_verdict_for_base(pull_request, base, base_branch, lines,
+def github_verdict_for_base(pull_request, head, base, base_branch, lines,
                             runner=run, sleep=time.sleep,
                             reads=GITHUB_UNKNOWN_READS,
                             sleep_seconds=GITHUB_UNKNOWN_SLEEP_SECONDS):
@@ -458,7 +484,8 @@ def github_verdict_for_base(pull_request, base, base_branch, lines,
             "cannot overrule git about merging into %s; this verdict is git's "
             "alone. Say so in the pull request." % (github_base, base))
         return False, 0
-    return github_mergeable(pull_request, runner, sleep, reads, sleep_seconds)
+    return github_mergeable(pull_request, head, base_branch, runner, sleep,
+                            reads, sleep_seconds)
 
 
 def unresolved_lines(side, rev):
@@ -904,12 +931,18 @@ def check(head, base, pull_request=None, runner=run, sleep=time.sleep,
                    commit_label(head_hash, runner)))
         else:
             verdict, taken = github_verdict_for_base(
-                pull_request, base, base_branch_name(base_full_ref, remote),
+                pull_request, head_hash, base, base_branch_name(base_full_ref, remote),
                 lines, runner, sleep, reads, sleep_seconds)
             if verdict is None:
                 lines.append(
                     "GITHUB: could not be asked (gh failed) -- git's answer "
                     "stands")
+            elif verdict == GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS:
+                lines.append(
+                    "GITHUB: not consulted -- pull request %d's head or base "
+                    "branch changed while GitHub was read, so its mergeability "
+                    "is about another merge -- git's answer stands"
+                    % pull_request)
             elif verdict is not False:
                 lines.append("GITHUB: %s after %d read(s)" % (verdict, taken))
                 if verdict == "UNKNOWN":
@@ -962,7 +995,9 @@ def main(argv=None):
         help="the commit to check; default: the pull request's pushed head "
              "with --pull-request, otherwise HEAD")
     parser.add_argument("--base", default=DEFAULT_BASE)
-    parser.add_argument("--pull-request", type=int, default=None)
+    many_inputs.repeatable_command_line_option_add(
+        parser, "--pull-request", type=int, metavar="NUMBER",
+        help="the pull request to check; give it once for each of several to check them in turn")
     parser.add_argument(
         "--branch", default=None,
         help="the branch whose open pull request says how a conflict is cleared; "
@@ -974,14 +1009,23 @@ def main(argv=None):
     parser.add_argument("--unknown-sleep-seconds", type=float,
                         default=GITHUB_UNKNOWN_SLEEP_SECONDS)
     args = parser.parse_args(argv)
+    if len(args.pull_request) > 1 and (args.head is not None or args.branch is not None):
+        parser.error("--head and --branch each name one commit or one branch, so they take one "
+                     "--pull-request at most. To check several pull requests, run again without --head "
+                     "and --branch; to check one commit or branch, give one --pull-request.")
 
-    status, lines = check(
-        args.head, args.base, args.pull_request,
-        reads=args.unknown_reads, sleep_seconds=args.unknown_sleep_seconds,
-        fetch=args.fetch, remote=args.fetch_remote, branch=args.branch)
-    for line in lines:
-        print(line)
-    return status
+    def check_one_pull_request_and_print_report(pull_request):
+        status, lines = check(
+            args.head, args.base, pull_request,
+            reads=args.unknown_reads, sleep_seconds=args.unknown_sleep_seconds,
+            fetch=args.fetch, remote=args.fetch_remote, branch=args.branch)
+        for line in lines:
+            print(line)
+        return status
+
+    return many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+        "--pull-request", args.pull_request or [None], check_one_pull_request_and_print_report,
+        exit_code_when_input_did_not_finish=EXIT_BAD_INVOCATION)
 
 
 if __name__ == "__main__":

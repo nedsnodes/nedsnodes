@@ -26,10 +26,17 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 HERE = Path(__file__).resolve().parents[1]
 PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
 _finder_spec = importlib.util.spec_from_file_location(
-    "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
-    HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+    "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
+    HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
 walk_finder = importlib.util.module_from_spec(_finder_spec)
 _finder_spec.loader.exec_module(walk_finder)
+_alerts_spec = importlib.util.spec_from_file_location(
+    "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
+    HERE.parents[1] / "general-tools"
+    / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
+user_alerts = importlib.util.module_from_spec(_alerts_spec)
+_alerts_spec.loader.exec_module(user_alerts)
+DEFAULT_SEAT = user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE
 WALK = "alerts-test-walk-2026-10-27"
 failures = []
 
@@ -439,6 +446,8 @@ def run_refusal_cases(root):
     check("an unreadable alert given alone gets no command to run again, and is told to the user while its file "
           "exists", "Run again" not in result.stderr
           and "still exists, it holds no readable alert: tell the user its path" in result.stderr, result.stderr)
+    check(f"an unreadable alert's refusal names {DEFAULT_SEAT}'s agent-session as the one an alert naming none is offered "
+          "again in", f"({DEFAULT_SEAT}'s, when the alert names none)" in result.stderr, result.stderr)
 
     checkout, home = walk_checkout(root, "missing-among-others")
     claimed_alert(home, "alert-a", "first")

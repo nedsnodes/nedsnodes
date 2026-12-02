@@ -22,6 +22,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from unittest import mock
 
 HOOK = Path(__file__).with_name("emergency-stop-file-shown-and-push-and-merge-refusal-hook.py")
 SKILL = Path(__file__).resolve().parents[3] / ".claude" / "skills" / "emergency-stop" / "SKILL.md"
@@ -51,10 +52,10 @@ def decoded(output):
     return json.loads(output)["hookSpecificOutput"] if output else None
 
 
-def main_with_failing_read_state(hook_payload):
+def main_with_failing_emergency_stop_file_state_read(hook_payload):
     """Run the hook's main() on hook_payload while reading the stop state raises; return its exit and stdout."""
-    original = hook.common.read_state
-    hook.common.read_state = lambda f: (_ for _ in ()).throw(RuntimeError("boom"))
+    original = hook.common.emergency_stop_file_state_read
+    hook.common.emergency_stop_file_state_read = lambda f: (_ for _ in ()).throw(RuntimeError("boom"))
     out = io.StringIO()
     sys_stdin = sys.stdin
     sys.stdin = io.StringIO(json.dumps(hook_payload))
@@ -63,7 +64,7 @@ def main_with_failing_read_state(hook_payload):
             status = hook.main()
     finally:
         sys.stdin = sys_stdin
-        hook.common.read_state = original
+        hook.common.emergency_stop_file_state_read = original
     return status, out.getvalue()
 
 
@@ -179,25 +180,27 @@ def main():
             released.wait(30)
             return hook.common.NoStop(_folder)
 
-        started = time.monotonic()
-        state = hook.read_state_within_deadline(folder, deadline_seconds=0.5, reader=hung_read)
-        waited = time.monotonic() - started
-        hung = decoded(hook.output_for(payload(session=hung_session), environment,
-                                       read_state=lambda f: hook.read_state_within_deadline(f, 0.5, hung_read)))
+        with mock.patch.object(hook.common, "READ_TIMEOUT_SECONDS", 0.5), \
+                mock.patch.object(hook.common, "emergency_stop_file_state_read", hung_read):
+            started = time.monotonic()
+            state = hook.common.emergency_stop_file_state_read_with_timeout(folder)
+            waited = time.monotonic() - started
+            hung = decoded(hook.output_for(payload(session=hung_session), environment))
         released.set()
-        check("hung folder read: given up at the deadline, as state unknown, and work continues",
+        check("hung folder read: given up at the timeout, as state unknown, and work continues",
               isinstance(state, hook.common.FolderUnreachable) and "took longer than 0.5 seconds" in state.error
               and waited < 5 and hung and "emergency-stop state unknown" in hung["additionalContext"],
               (state, waited, hung))
-        check("the deadline sits under Claude Code's 30-second hook timeout", 0 < hook.READ_DEADLINE_SECONDS < 30)
+        check("the timeout sits under Claude Code's 30-second hook timeout", 0 < hook.common.READ_TIMEOUT_SECONDS < 30)
         check("folder read returning in time: its state is used",
-              isinstance(hook.read_state_within_deadline(root / "gone"), hook.common.NoStop))
+              isinstance(hook.common.emergency_stop_file_state_read_with_timeout(root / "gone"), hook.common.NoStop))
 
         def failing_read(_folder):
             raise RuntimeError("injected")
 
         try:
-            hook.read_state_within_deadline(folder, reader=failing_read)
+            with mock.patch.object(hook.common, "emergency_stop_file_state_read", failing_read):
+                hook.common.emergency_stop_file_state_read_with_timeout(folder)
             raised = None
         except RuntimeError as error:
             raised = error
@@ -218,18 +221,18 @@ def main():
               hook.shown_before(not_a_folder / "session.json", "unknown") is False)
 
         broken = {**environment, "NEDSNODES_EMERGENCY_STOP_FOLDER": str(folder)}
-        status, out = main_with_failing_read_state(payload())
+        status, out = main_with_failing_emergency_stop_file_state_read(payload())
         shown = decoded(out)
         check("hook failure: says so in context, that the prompt went ahead, exit 0",
               status == 0 and shown and shown["hookEventName"] == "UserPromptSubmit"
               and "hook failed" in shown["additionalContext"]
               and "This prompt went ahead" in shown["additionalContext"], out)
-        status, out = main_with_failing_read_state(payload("PreToolUse", "ls"))
+        status, out = main_with_failing_emergency_stop_file_state_read(payload("PreToolUse", "ls"))
         shown = decoded(out)
         check("hook failure at PreToolUse: the note names that event, and says the tool call went ahead",
               status == 0 and shown and shown["hookEventName"] == "PreToolUse"
               and "This tool call went ahead" in shown["additionalContext"], out)
-        status, out = main_with_failing_read_state({"hook_event_name": "SessionStart"})
+        status, out = main_with_failing_emergency_stop_file_state_read({"hook_event_name": "SessionStart"})
         shown = decoded(out)
         check("hook failure at an event it is not wired for: reported as at UserPromptSubmit",
               status == 0 and shown and shown["hookEventName"] == "UserPromptSubmit"

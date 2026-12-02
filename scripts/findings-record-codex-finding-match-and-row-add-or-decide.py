@@ -70,23 +70,23 @@ def load_program(path, module_name):
 
 
 service_call = load_program(
-    REPOSITORY_ROOT / "nn-systems" / "nn-shared-database" / "nn-shared-database-service-call-common.py",
-    "nn_shared_database_service_call_common")
+    REPOSITORY_ROOT / "nn-systems" / "nn-shared-database" / "nn_shared_database_service_call__common.py",
+    "nn_shared_database_service_call__common")
 command_line_prefix = load_program(
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py",
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common")
 path_constants = load_program(
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
-    "ned_box_home_directory_and_its_mac_mount_point_path_constants_common")
+    / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py",
+    "ned_box_home_directory_and_its_mac_mount_point_path_constants__common")
 
 FINDINGS_RECORD_ROW_STATES = ("new", "filed", "decided-fix", "decided-not-worth-fixing", "needs-user", "fixed")
 MATCH_JUDGMENT_MODEL = "claude-sonnet-5-5"
 MATCH_JUDGMENT_TIMEOUT_SECONDS = 300
 MATCH_JUDGMENT_ANSWER = re.compile(r"\A(?:SAME (\d+)|NEW)\Z")
 CODEX_HEADING_PATH_AND_LINE = re.compile(r" — (\S+?):(\d+)(?:-\d+)?\s*\Z")
-# docs/agents/pr-reviewer-instructions.md asks a reviewer to end each finding on code with these hashtag lines.
+# docs/agents/pr-reviewer.prompt.md asks a reviewer to end each finding on code with these hashtag lines.
 FINDING_FACT_LINE_HASHTAG_FIELDS = {"#defect_already_on_main": "main_has_it",
                                     "#pull_request_triggers_the_defect": "this_pull_request_makes_it_happen",
                                     "#false_report_of_success_on_failure": "reports_success_on_failure",

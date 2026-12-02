@@ -26,6 +26,7 @@ import sys
 import types
 import tempfile
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -609,6 +610,44 @@ def run_liveness_or_cannot_tell_cases(workspace: Path):
         check("an identified supervisor is watching",
               answer == supervisor.SUPERVISOR_LIVENESS_WATCHING
               and explanation.startswith("supervisor alive — "), explanation)
+
+        # Injected, because chmod denies nothing to root or to an account with CAP_DAC_OVERRIDE.
+        # The denial is put at the state file's read itself, so it reaches every reader of it.
+        read_text = Path.read_text
+
+        def read_denied(path, *args, **kwargs):
+            if path == state_path:
+                raise PermissionError(13, "Permission denied", str(path))
+            return read_text(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read_denied):
+            answer, explanation = supervisor.supervisor_liveness_or_cannot_tell(
+                state_path, read_command_line=lambda _p: ("python3 /x/handoff-supervisor.py --agent threeway", True))
+        check("an identified supervisor whose state file cannot be read is watching, and the "
+              "explanation reports the read's failure",
+              answer == supervisor.SUPERVISOR_LIVENESS_WATCHING
+              and "heartbeat not read: " in explanation and "Permission denied" in explanation,
+              explanation)
+
+        identified = lambda _p: ("python3 /x/handoff-supervisor.py --agent threeway", True)  # noqa: E731
+        future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        for name, text, words in (
+                ("not-json", "{nope", "not readable as JSON: JSONDecodeError"),
+                ("a-list", "[1, 2]", "carries no last_poll_at"),
+                ("no-key", json.dumps({"consumed_counter": 3}), "carries no last_poll_at"),
+                ("empty-stamp", json.dumps({"last_poll_at": ""}), "carries no last_poll_at"),
+                ("garbage", json.dumps({"last_poll_at": "yesterday"}), "does not parse"),
+                ("a-number", json.dumps({"last_poll_at": 12345}), "does not parse"),
+                ("future", json.dumps({"last_poll_at": future}), "is in the future")):
+            state_path.write_text(text, encoding="utf-8")
+            answer, explanation = supervisor.supervisor_liveness_or_cannot_tell(
+                state_path, read_command_line=identified)
+            check(f"an identified supervisor whose heartbeat is {name} is watching, and the "
+                  "explanation says why the heartbeat was not read",
+                  answer == supervisor.SUPERVISOR_LIVENESS_WATCHING
+                  and "heartbeat not read: " in explanation and words in explanation,
+                  explanation)
+        supervisor.stamp_heartbeat(state_path, {"launched_session_id": "s"})
 
         answer, explanation = supervisor.supervisor_liveness_or_cannot_tell(
             state_path, read_command_line=lambda _p: ("python3 other.py", True))

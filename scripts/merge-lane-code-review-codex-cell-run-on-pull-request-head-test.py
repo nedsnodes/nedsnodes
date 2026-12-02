@@ -3,7 +3,7 @@
 
 A fake `gh` first on PATH logs its arguments and the GH_TOKEN it saw and
 prints a description, or fails when the case says so. A scratch --review-tools-worktree-at-main
-holds docs/agents/pr-reviewer-instructions.md and a fake
+holds docs/agents/pr-reviewer.prompt.md and a fake
 scripts/code-review-codex-cell.py that logs its arguments and
 whether GIT_DIR or GH_TOKEN reached it, writes a report, and exits with the
 case's code. The program runs with GIT_DIR set.
@@ -61,6 +61,8 @@ if os.environ.get("MERGE_LANE_CODEX_TEST_CELL_BREAKS_HEAD"):
     os.rename(os.path.join(repo, ".git"), os.path.join(repo, ".git-away"))
 print("cell stdout")
 print("cell stderr", file=sys.stderr)
+if os.environ.get("MERGE_LANE_CODEX_TEST_CELL_SURVIVOR_LINE"):
+    print(os.environ["MERGE_LANE_CODEX_TEST_CELL_SURVIVOR_LINE"], file=sys.stderr)
 sys.exit(int(os.environ.get("MERGE_LANE_CODEX_TEST_CELL_EXIT", "0")))
 '''
 
@@ -122,7 +124,7 @@ def main():
         (scratch / "main-checkout" / "scripts").mkdir(parents=True)
         (scratch / "main-checkout" / "scripts" / "code-review-codex-cell.py").write_text(
             FAKE_CODEX_CELL)
-        instructions = scratch / "main-checkout" / "docs" / "agents" / "pr-reviewer-instructions.md"
+        instructions = scratch / "main-checkout" / "docs" / "agents" / "pr-reviewer.prompt.md"
         instructions.parent.mkdir(parents=True)
         instructions.write_text("# PR reviewer instructions\n")
         token_directory = scratch / "home" / ".config" / "nedsnodes"
@@ -176,6 +178,18 @@ def main():
               f"exit {completed.returncode}\n{completed.stdout}")
         check("a failed run's record holds its exit code", json.loads(record.read_text())["exit_code"] == 3,
               record.read_text())
+
+        # The Codex cell's exit when its review is valid and a process Codex left survived the kill.
+        survivor_line = ("code-review-codex-cell: process 4321, which Codex left running when it ended, "
+                         "could not be killed: it still runs")
+        completed, _, _ = run_program(scratch, helpers, {
+            "MERGE_LANE_CODEX_TEST_CELL_EXIT": "75", "MERGE_LANE_CODEX_TEST_CELL_SURVIVOR_LINE": survivor_line})
+        check("a valid review after which a process Codex left survived exits 0 and prints the cell's line",
+              completed.returncode == 0
+              and f"PR 7: the review is valid and kept, but: {survivor_line}\n" in completed.stdout,
+              f"exit {completed.returncode}\n{completed.stdout}")
+        check("its record keeps the cell's exit code, which the posting program reads as a valid review",
+              json.loads(record.read_text())["exit_code"] == 75, record.read_text())
 
         completed, _, cell_calls = run_program(scratch, helpers,
                                                {"MERGE_LANE_CODEX_TEST_GH_FAILS": "1"})
@@ -332,10 +346,10 @@ def main():
         instructions.rename(instructions.with_suffix(".away"))
         completed, gh_calls, cell_calls = run_program(scratch, helpers)
         instructions.with_suffix(".away").rename(instructions)
-        check("a review tools worktree without pr-reviewer-instructions.md exits 2 before gh "
+        check("a review tools worktree without pr-reviewer.prompt.md exits 2 before gh "
               "or the review runs",
               completed.returncode == 2 and gh_calls == [] and cell_calls == []
-              and "pr-reviewer-instructions.md is missing" in completed.stdout,
+              and "pr-reviewer.prompt.md is missing" in completed.stdout,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

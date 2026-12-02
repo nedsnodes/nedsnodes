@@ -7,7 +7,9 @@ Usage:
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-list-waiting
   scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py merge-batch-run-in-queue-order [--merge-only <pull request>]
   Each takes --merge-queue-file, --merge-batches-directory, --merge-program-outputs-directory,
-  --merge-program, --follow-up-program and --gh, which only tests change.
+  --merge-program, --follow-up-program and --gh, which only tests change. The two directories
+  are given together or not at all, and when given are both other than their defaults, since
+  each one's default belongs with the other's.
 
 merge-lane-2 runs merge-batch-start, which starts merge-batch-run-in-queue-order as a
 process in its own session, so the merge batch outlives the command that started it, and
@@ -59,28 +61,53 @@ another process holds it. It makes passes over the queue file until a pass neith
 nor appends, then releases the lock and reads the file's size again, and makes another
 pass when a line was appended meanwhile. A pass chooses each next pull request from the
 queue file as it is once the next merge may start, so a HOLD- line appended during a merge
-holds that pull request. For each waiting pull request it reads GitHub:
-merged already gets a MERGED line; closed, or an nn-head-commit other than the queued one,
+holds that pull request; and it reads the queue file again just before the merge program
+starts, choosing again when the chosen line is no longer the pull request's last line, so a
+HOLD- line appended while it was chosen and checked holds it too. For each waiting pull
+request it reads GitHub: merged already gets a MERGED line; closed, or an nn-head-commit other than the queued one,
 gets a HELD line; a base branch other than main that is exactly one open pull request's
 branch is passed over until that pull request merges; any other base branch gets a HELD
 line. A HELD line is appended only while the line that was checked is still the pull
 request's last line; otherwise the pull request is read again at once, from the line a lane
 appended meanwhile. A pull request passed over as stacked is tried again after the next merge in the same
-pass. Otherwise it runs the merge program, with reviewed-since the merge account's latest
-review of the queued nn-head-commit, or the queued time when there is none, since that
-review is the record that its author read everything posted before it, and with this
-program's --merge-program-outputs-directory as its outputs directory.
+pass. Otherwise it runs the merge program, with this program's
+--merge-program-outputs-directory as its outputs directory. The time in an approved line is
+a record only: the merge gate works out reviewed-since itself.
 
-Before each merge, one function decides whether it may start. It stops the merge batch
-when the stop file, merge-queue-stopped.txt in the merge program's outputs directory,
-exists: the merge program writes it when it exits 3 or 4, whoever ran it, and this program
-writes it on each of its own stops. It waits, checking every 15 seconds, while any merge
-program holds merge-program.lock, which the merge program holds through its after-merge
-test run, so no merge starts while main's latest test run is still running.
+The merge program is given --after-merge-test-run-in-background-record-file, a record file
+in the after-merge-test-runs-in-background directory of the merge program's outputs
+directory, where the merge program finds it when run without that option, for
+every merge but the one --merge-only names, whose after-merge test run the merge program
+waits for, so the merge batch knows that run's result before any other merge. When the
+merge program exits 5, the pull request has merged and its after-merge test run goes on in
+the background: the MERGED line is appended and the prose-only count written at once, and
+the merge batch goes on merging. Each run's end is read from its record, and handled as the
+merge program's exit with that code is: 0 writes the MERGED notice; any other code, or a
+record with no exit code once the run has ended, as when it was killed, stops the merge
+batch with a STOPPED notice of its own, which also asks for the merge notice. A handled
+record moves into that directory's handled/ directory, and is removed once no older run is
+still going. Every record in the directory is read, so a run that a merge batch which died
+left going is handled by the next one. The merge batch keeps merge-batch.lock and the
+in-progress file, which names the runs not yet handled, until every run has ended: when
+nothing is left to merge, and also after a stop, merging nothing more meanwhile, and logs
+when they all have; until then merge-batch-resume refuses, saying so.
+
+Before each merge, one function decides whether it may start. It first handles every
+background after-merge test run that has ended. It stops the merge batch when the stop file,
+merge-queue-stopped.txt in the merge program's outputs directory, exists: the merge program
+writes it when it exits 3 or 4, whoever ran it, and this program creates it on each of its
+own stops, never replacing one already there, which its STOPPED notice quotes instead; while a run in the background is still going, it waits for that run's end
+before reading the stop file, since a run that fails writes it. It waits, checking every 15
+seconds, while any merge program holds
+merge-program.lock, which a merge program holds while it merges, and through its
+after-merge test run when that is not run in the background; and while 2 merges have been
+made after the merge whose after-merge test run is the oldest one still going in the
+background.
 
 Each outcome writes one notice file for merge-lane-2 in the notice directory, whose first
-line opens with its outcome state: MERGED <pr> <merge commit> <author>, with the follow-up
-request the follow-up program printed; HELD <pr> <author>, with the queue line written;
+line opens with its outcome state: MERGED <pr> <merge commit> <author>, with what the follow-up
+program's TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND printed after ticking the fix-later findings issue boxes the merge
+answers: the follow-up request and its fix-later findings issue's link; HELD <pr> <author>, with the queue line written;
 STOPPED, with the reason and the merge program's STOP, FAIL and SUMMARY lines, and, when
 GitHub shows the pull request merged, its merge commit, author and follow-up request. A
 stop file written outside the merge batch ends it with a STOPPED notice quoting that file;
@@ -89,10 +116,18 @@ sends the merge notices, handles each notice, moves it into handled/, and runs
 merge-batch-resume once a stopped merge batch is handled.
 
 merge-batch-resume refuses while a merge batch holds merge-batch.lock; otherwise, holding
-that lock, it removes the stop file and the in-progress file, then starts a merge batch. With --merge-only, that
-pull request, which must be waiting, merges first; the merge batch goes on only when it
-merged and its after-merge test run passed, and otherwise stops again, with the stop file
-and a stopped notice naming its outcome.
+that lock, it removes the stop file and the in-progress file, then starts a merge batch. With
+--merge-only, it first handles each ended after-merge test run in the background whose
+record is not yet handled, as one a merge batch that died left, writing a STOPPED notice for
+each that did not pass and printing it, since the merge program, run without the record
+file option, merges nothing while such a record is there; then that
+pull request, which must be waiting, merges first, its after-merge test run in the
+foreground; the merge batch goes on only when it merged and its after-merge test run
+passed, and otherwise stops again, with the stop file and a stopped notice naming its
+outcome.
+
+A gh read that fails with HTTP 502 or 504 is run once more, at once; this program itself
+runs no gh command that writes.
 
 merge-batch-list-waiting prints, without merging, each waiting pull request with its state
 on GitHub and its base branch.
@@ -134,15 +169,23 @@ _review_plan_spec = importlib.util.spec_from_file_location(
     "pull_request_review_plan", SCRIPTS / "pull-request-review-plan.py")
 review_plan = importlib.util.module_from_spec(_review_plan_spec)
 _review_plan_spec.loader.exec_module(review_plan)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    SCRIPTS.parent / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 
 REPOSITORY = "nedsnodes/nedsnodes"
-MERGE_ACCOUNT = "ned-review-merge"
 DEFAULT_MERGE_QUEUE_FILE = Path(
     "/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-queue-2026-11-21.txt")
 DEFAULT_MERGE_BATCHES_DIRECTORY = Path(
     "/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-queue-merge-batches")
 MERGE_PROGRAM = SCRIPTS / "merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py"
 FOLLOW_UP_PROGRAM = SCRIPTS / "pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py"
+# Ticks the boxes the merged pull request answers, files its fix-later findings issue, and prints its
+# #follow_up_request block and the issue's link.
+TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND = "tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue"
 MERGE_BATCH_LOCK_FILE_NAME = "merge-batch.lock"
 MERGE_BATCH_LOG_FILE_NAME = "merge-batch.log"
 PROSE_ONLY_MERGES_IN_A_ROW_FILE_NAME = "merge-batch-prose-only-merges-in-a-row.txt"
@@ -152,6 +195,7 @@ HIGH_PRIORITY_LABEL = "high-priority"
 REPOSITORY_ROOT = common.REPOSITORY_ROOT
 MERGE_IN_PROGRESS_FILE_NAME = "merge-batch-merge-in-progress.txt"
 MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME = "merge-batch-outcome-notices-for-merge-lane-2"
+MERGES_AFTER_THE_OLDEST_AFTER_MERGE_TEST_RUN_STILL_GOING_AT_WHICH_THE_NEXT_MERGE_WAITS = 2
 NEXT_MERGE_STARTS, NEXT_MERGE_WAITS, NEXT_MERGE_STOPS = "STARTS", "WAITS", "STOPS"
 SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS = 15
 MERGE_PROGRAM_EXIT_MEANINGS = {
@@ -159,7 +203,11 @@ MERGE_PROGRAM_EXIT_MEANINGS = {
     1: "it refused, yet GitHub shows the pull request merged",
     2: "it could not run, and merged nothing",
     3: "it merged, but a step after the merge, such as main's after-merge test run, did not pass",
-    4: "whether it merged is unknown"}
+    4: "whether it merged is unknown",
+    5: "it reported a merge, with its after-merge test run going on in the background, that "
+       "GitHub does not show"}
+AFTER_MERGE_TEST_RUN_IN_BACKGROUND_ENDED_WITH_NO_EXIT_CODE_MEANING = ("it ended with no exit code recorded, as when it is killed, "
+                                    "so whether main passes is unknown")
 
 APPROVED_LINE = re.compile(r"^(?P<hold>HOLD-\S+ )?(?P<pr>[0-9]+) (?P<head>[0-9a-f]{40}) "
                            r"(?P<since>\S+) (?P<author>\S+)")
@@ -175,6 +223,11 @@ class Stop(Exception):
 
 class ReadOrWriteFailed(Stop):
     """A file or GitHub could not be read or written, so the merge batch exits 1."""
+
+
+class BackgroundRunDidNotPass(Stop):
+    """An after-merge test run in the background did not pass; the merge program that ran it
+    may have written the stop file, which is then this merge batch's own."""
 
 
 class StopFileFound(Exception):
@@ -200,9 +253,11 @@ def parse_arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--merge-queue-file", type=absolute_path, default=DEFAULT_MERGE_QUEUE_FILE)
     parser.add_argument("--merge-batches-directory", type=absolute_path,
-                        default=DEFAULT_MERGE_BATCHES_DIRECTORY)
+                        help="needs --merge-program-outputs-directory too "
+                             f"(default: {DEFAULT_MERGE_BATCHES_DIRECTORY})")
     parser.add_argument("--merge-program-outputs-directory", type=absolute_path,
-                        default=common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY)
+                        help="needs --merge-batches-directory too (default: "
+                             f"{common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY})")
     parser.add_argument("--merge-program", type=absolute_path, default=MERGE_PROGRAM)
     parser.add_argument("--follow-up-program", type=absolute_path, default=FOLLOW_UP_PROGRAM)
     parser.add_argument("--gh", default="gh")
@@ -212,7 +267,27 @@ def parse_arguments(argv):
     for name in ("merge-batch-resume", "merge-batch-run-in-queue-order"):
         subcommands.add_parser(name).add_argument("--merge-only", type=int)
     subcommands.add_parser("merge-batch-list-waiting")
-    return parser.parse_args(argv)
+    arguments = parser.parse_args(argv)
+    if (arguments.merge_batches_directory is None) != (arguments.merge_program_outputs_directory is None):
+        parser.error("--merge-batches-directory and --merge-program-outputs-directory must be given "
+                     "together, because the in-progress file is in the first and the stop file in the "
+                     "second, and a merge batch reads both; nothing was read or written.\n"
+                     "  To use the default directories, give neither.\n"
+                     "  To use other directories, give both.")
+    if arguments.merge_batches_directory is not None and (
+            (arguments.merge_batches_directory == DEFAULT_MERGE_BATCHES_DIRECTORY.resolve())
+            != (arguments.merge_program_outputs_directory
+                == common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY.resolve())):
+        parser.error("one of --merge-batches-directory and --merge-program-outputs-directory is its "
+                     "default and the other is not, so a default run would read this batch's "
+                     "in-progress file without its stop file, or the other way round; nothing was "
+                     "read or written.\n"
+                     "  To use the default directories, give neither.\n"
+                     "  To use other directories, give two that are both other than the defaults.")
+    if arguments.merge_batches_directory is None:
+        arguments.merge_batches_directory = DEFAULT_MERGE_BATCHES_DIRECTORY
+        arguments.merge_program_outputs_directory = common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
+    return arguments
 
 
 class MergeQueuePullRequestMergeBatchRunner:
@@ -225,11 +300,20 @@ class MergeQueuePullRequestMergeBatchRunner:
         self.in_progress_file = self.directory / MERGE_IN_PROGRESS_FILE_NAME
         self.notices = self.directory / MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME
         self.prose_only_merges_in_a_row_file = self.directory / PROSE_ONLY_MERGES_IN_A_ROW_FILE_NAME
+        self.records = (arguments.merge_program_outputs_directory
+                        / merge_program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME)
+        self.handled_records = self.records / "handled"
+        # Reported once each, so a wait for the runs still going ends.
+        self.records_that_could_not_be_handled = set()
         self.merged_cleanly = None
         self.outcome = None
         # Set before each merge, from the count and the line as they are before it.
         self.prose_only_merges_in_a_row_after_this_merge = 0
         self.prose_only_by_merge_base_and_head = {}
+        # The in-progress file may be removed only while this is True, since without the lock
+        # it may be a running batch's.
+        self.holds_merge_batch_lock = False
+        self.stop_file_could_not_be_written = False
 
     # The merge queue file
 
@@ -248,18 +332,15 @@ class MergeQueuePullRequestMergeBatchRunner:
         self.log(f"appended to the merge queue file: {line}")
 
     def append_while_still_last(self, number, checked_line, line):
-        """Append line only while checked_line is still pull request number's last line.
+        """Append line only while checked_line, a last_line() answer, is still pull request
+        number's last line.
 
         Read and appended under one hold of the queue file's lock, so a line a lane appends
         meanwhile is never put behind the outcome of a check of the line before it.
         """
         with self.queue_locked():
-            last = None
-            for queued in Path(self.arguments.merge_queue_file).read_text().splitlines():
-                match = APPROVED_LINE.match(queued) or DONE_LINE.match(queued) or HELD_LINE.match(queued)
-                if match and int(match["pr"]) == number:
-                    last = queued
-            if last != checked_line:
+            lines = Path(self.arguments.merge_queue_file).read_text().splitlines()
+            if self.last_line(lines, number) != checked_line:
                 self.log(f"pull request {number} got a new line while it was checked, so "
                          f"{line!r} is not appended and the new line is read at once")
                 return False
@@ -268,28 +349,47 @@ class MergeQueuePullRequestMergeBatchRunner:
         self.log(f"appended to the merge queue file: {line}")
         return True
 
+    def last_line(self, lines, number):
+        """Return the place and text of pull request number's last line, or None.
+
+        The place tells a new approval from an earlier equal one; the text tells an edit made
+        in place, such as a HOLD- put in front of the line.
+        """
+        last = None
+        for place, line in enumerate(lines):
+            match = APPROVED_LINE.match(line) or DONE_LINE.match(line) or HELD_LINE.match(line)
+            if match and int(match["pr"]) == number:
+                last = place, line
+        return last
+
     def waiting(self, lines):
         """Return the waiting pull requests' approved lines, in the order of their last lines."""
+        return [line for line, _ in self.waiting_with_places(lines)]
+
+    def waiting_with_places(self, lines):
+        """Return (approved line, place) for each waiting pull request, in the order of their
+        last lines; the place is the one last_line() gives."""
         last = {}
-        for number, line in enumerate(lines, start=1):
+        for place, line in enumerate(lines):
             approved = APPROVED_LINE.match(line)
             other = DONE_LINE.match(line) or HELD_LINE.match(line)
             if approved:
                 last.pop(int(approved["pr"]), None)
-                last[int(approved["pr"])] = approved
+                last[int(approved["pr"])] = approved, place
             elif other:
                 last.pop(int(other["pr"]), None)
                 last[int(other["pr"])] = None
             elif not SKIPPED_LINE.match(line):
-                raise Stop(f"line {number} of {self.arguments.merge_queue_file} is of no kind "
+                raise Stop(f"line {place + 1} of {self.arguments.merge_queue_file} is of no kind "
                            f"this program reads: {line!r}")
-        return [line for line in last.values() if line is not None and not line["hold"]]
+        return [found for found in last.values() if found is not None and not found[0]["hold"]]
 
     # GitHub
 
     def gh(self, *arguments):
-        completed = subprocess.run([self.arguments.gh, *arguments], capture_output=True,
-                                   text=True, stdin=subprocess.DEVNULL)
+        # Every gh command this program runs is a read.
+        completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+            [self.arguments.gh, *arguments], text=True)
         if completed.returncode != 0:
             raise ReadOrWriteFailed(f"gh {' '.join(arguments[:3])} exited {completed.returncode}: "
                                     f"{completed.stderr.strip() or 'no error printed'}")
@@ -306,14 +406,6 @@ class MergeQueuePullRequestMergeBatchRunner:
     def pull_request(self, number):
         return self.gh_json("pr", "view", str(number), "--repo", REPOSITORY, "--json",
                             "state,headRefOid,baseRefName,mergeCommit")
-
-    def reviewed_since(self, number, head, queued_since):
-        reviews = self.gh_json("api", f"repos/{REPOSITORY}/pulls/{number}/reviews",
-                               "--paginate", "--slurp")
-        times = [review.get("submitted_at") for page in reviews for review in page
-                 if (review.get("user") or {}).get("login") == MERGE_ACCOUNT
-                 and review.get("commit_id") == head and review.get("submitted_at")]
-        return max(times) if times else queued_since
 
     def open_pull_requests_with_branch(self, branch):
         return self.gh_json("pr", "list", "--repo", REPOSITORY, "--head", branch,
@@ -356,10 +448,13 @@ class MergeQueuePullRequestMergeBatchRunner:
             if fetch.returncode:
                 raise Stop(f"git fetch of {' '.join(missing)} in {repository} exited "
                            f"{fetch.returncode}: {fetch.stderr.strip()}")
+        # Every Markdown file is classed by its fenced code, whether or not the description
+        # asks for that code's review.
         return all(entry["path"].startswith("docs/") and entry["path"].endswith(".md")
                    and entry["class"] == "prose"
                    for entry in review_plan.changed_files_with_classes_and_tiers(
-                       repository, merge_base, head))
+                       repository, merge_base, head,
+                       code_review_markdown_paths=review_plan.PULL_REQUEST_REVIEW_PLAN_EVERY_CHANGED_MARKDOWN_FILE_CODE_CODEX_REVIEW_TIER_REQUEST))
 
     def prose_only_merges_in_a_row(self):
         try:
@@ -426,27 +521,40 @@ class MergeQueuePullRequestMergeBatchRunner:
             "--merge-program-outputs-directory", str(self.arguments.merge_program_outputs_directory),
             "merge-batch-resume")) + " [--merge-only <pull request>]"
 
-    def stopped(self, reason, write_stop_file=True, holds_lock=True):
-        """Write the stop file and a STOPPED notice, each failure said in the log; return
-        whether every write succeeded.
+    def stopped(self, reason, waits_for_the_runs=False, stop=None):
+        """Create the stop file and write a STOPPED notice, each failure said in the log;
+        return whether every write succeeded.
 
-        The in-progress file is removed only once the stop file exists and the notice is
-        written, so a start keeps reporting DIED MID-MERGE until both are, and only by a
-        process holding merge-batch.lock, since without it the file may be a running batch's.
+        A stop file already there is kept and quoted, since the merge program may have just
+        written its reason. The in-progress file is removed only once the stop file exists and
+        the notice is written, so a start keeps reporting DIED MID-MERGE until both are, and
+        only while this process holds merge-batch.lock. With waits_for_the_runs, a batch that
+        waits next for its runs in the background keeps it while any is not yet handled. A stop
+        that is a BackgroundRunDidNotPass does not quote the stop file, which its run wrote.
         """
         written = True
         stop_text = f"{reason}, {now()}"
-        if write_stop_file:
-            try:
-                self.stop_file.parent.mkdir(parents=True, exist_ok=True)
-                self.stop_file.write_text(stop_text + "\n")
-            except OSError as error:
-                written = False
-                reason += (f"\nThe stop file {self.stop_file} could not be written ({error}), so "
-                           f"a later merge-batch-start may merge again: append a HOLD- line for "
-                           f"each waiting pull request until main is handled.")
+        kept = None
         try:
-            self.notice(f"stopped-{now()}.txt",
+            self.stop_file.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                # Appending, as the merge program does, so a reason it writes between this
+                # create and this write is kept beside this one.
+                with os.fdopen(os.open(self.stop_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                       | os.O_APPEND, 0o666), "w") as stop:
+                    stop.write(stop_text + "\n")
+            except FileExistsError:
+                kept = self.stop_file.read_text().strip()
+        except OSError as error:
+            written = False
+            self.stop_file_could_not_be_written = True
+            reason += (f"\nThe stop file {self.stop_file} could not be written ({error}), so "
+                       f"a later merge-batch-start may merge again: append a HOLD- line for "
+                       f"each waiting pull request until main is handled.")
+        if kept is not None and not isinstance(stop, BackgroundRunDidNotPass):
+            reason += f"; {self.stop_file}, written outside this merge batch, says: {kept}"
+        try:
+            self.notice(f"stopped-{now()}-{time.time_ns()}.txt",
                         f"STOPPED {reason}\n"
                         f"No merge starts until you resume. Find the cause from the reason above "
                         f"and the merge program's output it names.\n"
@@ -460,8 +568,11 @@ class MergeQueuePullRequestMergeBatchRunner:
         except Stop as unwritable:
             written = False
             self.log(f"STOPPED, and {unwritable}")
-        if written and holds_lock and self.stop_file.exists():
-            self.in_progress_file.unlink(missing_ok=True)
+        if written and self.holds_merge_batch_lock and self.stop_file.exists():
+            if waits_for_the_runs:
+                self.in_progress_file_names_the_runs_not_yet_handled()
+            else:
+                self.in_progress_file.unlink(missing_ok=True)
         self.log(f"STOPPED {reason}")
         return written
 
@@ -479,9 +590,9 @@ class MergeQueuePullRequestMergeBatchRunner:
             # The batch holding the lock reads the stop file before its next merge and ends.
             self.stopped(f"pull request {merge_only}, named by --merge-only to merge first, did "
                          f"not run: another merge batch held {MERGE_BATCH_LOCK_FILE_NAME} when "
-                         f"this one started, so the order --merge-only asked for was lost",
-                         holds_lock=False)
+                         f"this one started, so the order --merge-only asked for was lost")
             return 1
+        self.holds_merge_batch_lock = True
         try:
             if (written := self.died_mid_merge_stopped()) is not None:
                 return 0 if written else 1
@@ -490,7 +601,11 @@ class MergeQueuePullRequestMergeBatchRunner:
                 while self.one_pass(merge_only):
                     merge_only = None
                     size = os.path.getsize(self.arguments.merge_queue_file)
+                if self.background_runs_ended_handled():
+                    self.wait(SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS)
+                    continue
                 fcntl.flock(lock, fcntl.LOCK_UN)
+                self.holds_merge_batch_lock = False
                 if os.path.getsize(self.arguments.merge_queue_file) == size:
                     self.log("DONE: nothing left to merge")
                     return 0
@@ -498,19 +613,24 @@ class MergeQueuePullRequestMergeBatchRunner:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     return 0
+                self.holds_merge_batch_lock = True
                 # Another merge batch may have held the lock and died meanwhile.
                 if (written := self.died_mid_merge_stopped()) is not None:
                     return 0 if written else 1
         except StopFileFound as found:
             self.log(f"the stop file exists, so the merge batch ends: {found}")
-            return 0 if self.stopped(f"{self.stop_file}, written outside this merge batch, "
-                                     f"says: {found}", write_stop_file=False) else 1
+            written = self.stopped("the stop file appeared during this merge batch, so it "
+                                   "ends before its next merge", waits_for_the_runs=True)
+            return 0 if self.background_runs_waited_for_after_a_stop() and written else 1
         except (ReadOrWriteFailed, OSError) as failed:
-            self.stopped(str(failed))
+            self.stopped(str(failed), waits_for_the_runs=True)
+            self.background_runs_waited_for_after_a_stop()
             return 1
         except Stop as stop:
-            return 0 if self.stopped(str(stop)) else 1
+            written = self.stopped(str(stop), waits_for_the_runs=True, stop=stop)
+            return 0 if self.background_runs_waited_for_after_a_stop() and written else 1
         finally:
+            self.holds_merge_batch_lock = False
             lock.close()
 
     def died_mid_merge_stopped(self):
@@ -526,9 +646,6 @@ class MergeQueuePullRequestMergeBatchRunner:
         left = self.in_progress_file.read_text().strip()
         died = (f"a merge batch ended during a merge, so main is untested: "
                 f"{self.in_progress_file} says {left}")
-        if self.stop_file.exists():
-            return self.stopped(f"{died}; {self.stop_file} says: "
-                                f"{self.stop_file.read_text().strip()}", write_stop_file=False)
         return self.stopped(died)
 
     def one_pass(self, merge_only):
@@ -546,8 +663,8 @@ class MergeQueuePullRequestMergeBatchRunner:
                 self.wait(SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS)
             if decision[0] == NEXT_MERGE_STOPS:
                 raise StopFileFound(decision[1])
-            waiting = [line for line in self.waiting(self.queue_lines())
-                       if int(line["pr"]) not in tried]
+            lines = self.queue_lines()
+            waiting = [line for line in self.waiting(lines) if int(line["pr"]) not in tried]
             if merge_only is not None and merge_only not in tried:
                 first = [line for line in waiting if int(line["pr"]) == merge_only]
                 if not first:
@@ -565,7 +682,8 @@ class MergeQueuePullRequestMergeBatchRunner:
             tried.add(number)
             self.merged_cleanly = None
             self.outcome = None
-            appended_now = self.one_pull_request(line)
+            appended_now = self.one_pull_request(line, self.last_line(lines, number),
+                                                 in_background=number != merge_only)
             appended |= appended_now
             if self.outcome == READ_AGAIN_OUTCOME:
                 tried.discard(number)
@@ -585,9 +703,18 @@ class MergeQueuePullRequestMergeBatchRunner:
         """Return (NEXT_MERGE_STARTS, NEXT_MERGE_WAITS or NEXT_MERGE_STOPS, why).
 
         Requirement 3 of the approved design is decided here alone: no merge starts while
-        main's latest after-merge test run is failing (the stop file exists) or still running
-        (a merge program holds merge-program.lock, which it holds through that run).
+        any after-merge test run on main has failed (it stops the merge batch, or the stop
+        file exists), or while 2 merges have been made after the merge whose after-merge test
+        run is the oldest one still going. A merge program holding merge-program.lock is
+        merging, or waiting for an after-merge test run not run in the background.
         """
+        # First, so that this batch's own failed run is reported as its own.
+        going = self.background_runs_ended_handled()
+        if self.stop_file.exists() and going:
+            # A run that failed writes the stop file before it ends.
+            return NEXT_MERGE_WAITS, (f"{self.stop_file} exists while after-merge test runs in "
+                                      f"the background are still going, so their ends are "
+                                      f"handled before it is read")
         if self.stop_file.exists():
             return NEXT_MERGE_STOPS, self.stop_file.read_text().strip()
         lock_path = (self.arguments.merge_program_outputs_directory
@@ -597,13 +724,152 @@ class MergeQueuePullRequestMergeBatchRunner:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    return NEXT_MERGE_WAITS, (f"a merge program holds {lock_path}, so main's "
-                                              f"latest after-merge test run is still running")
+                    return NEXT_MERGE_WAITS, (f"a merge program holds {lock_path}, so a merge, "
+                                              f"or an after-merge test run it waits for, is "
+                                              f"still going")
+        if going:
+            oldest_file, oldest = going[0]
+            made_after = [path for directory in (self.records, self.handled_records)
+                          for path in directory.glob("*.json") if path.name > oldest_file.name]
+            if (len(made_after)
+                    >= MERGES_AFTER_THE_OLDEST_AFTER_MERGE_TEST_RUN_STILL_GOING_AT_WHICH_THE_NEXT_MERGE_WAITS):
+                return NEXT_MERGE_WAITS, (
+                    f"{len(made_after)} merges were made after pull request "
+                    f"{oldest['pull_request']}'s, whose after-merge test run, process "
+                    f"{oldest['process_id']}, is the oldest one still going")
         return NEXT_MERGE_STARTS, ""
 
-    def one_pull_request(self, line):
+    # After-merge test runs in the background
+
+    def background_runs_ended_handled(self):
+        """Handle each after-merge test run in the background that has ended, oldest first;
+        return (record file, record) for each still going, oldest first. A run that did not
+        pass raises Stop, once its record is moved to handled/, so the next call goes on with
+        the rest."""
+        going = []
+        records = sorted(self.records.glob("*.json")) if self.records.is_dir() else []
+        for record_file in records:
+            if record_file in self.records_that_could_not_be_handled:
+                continue
+            try:
+                record = merge_program.after_merge_test_run_in_background_record_read(record_file)
+            except (OSError, ValueError) as error:
+                self.records_that_could_not_be_handled.add(record_file)
+                raise ReadOrWriteFailed(
+                    f"the record {record_file} of an after-merge test run in the background "
+                    f"could not be read ({error}), so whether that run passed is unknown. Read "
+                    f"its output, {record_file.with_suffix('.out')}: unless its last lines show "
+                    f"the run passed, treat main as failing. Whether it passed or not, delete "
+                    f"the record file once you have read the output, since the next merge "
+                    f"batch reads it again") from None
+            if record["still_going"]:
+                going.append((record_file, record))
+            else:
+                self.background_run_end_handled(record_file, record)
+        oldest = going[0][0].name if going else None
+        if self.handled_records.is_dir():
+            for handled in self.handled_records.glob("*.json"):
+                if oldest is None or handled.name < oldest:
+                    handled.unlink()
+        return going
+
+    def background_run_end_handled(self, record_file, record):
+        """Handle one ended run as merged() handles the merge program's exit with its code."""
+        try:
+            self.handled_records.mkdir(parents=True, exist_ok=True)
+            os.replace(record_file, self.handled_records / record_file.name)
+        except OSError as error:
+            self.records_that_could_not_be_handled.add(record_file)
+            raise ReadOrWriteFailed(
+                f"the record {record_file} of pull request {record['pull_request']}'s after-merge "
+                f"test run, which has ended, could not be moved into {self.handled_records} "
+                f"({error}). Read the run's output, {record['output_file']}: unless its last "
+                f"lines show the run passed, treat main as failing. Whether it passed or not, "
+                f"delete the record file once you have read the output, rather than retry the "
+                f"move, since the next merge batch reads it again") from None
+        number, merge_commit = record["pull_request"], record["merge_commit"]
+        exit_code = record.get("exit_code")
+        author = self.queued_author(number)
+        if exit_code == merge_program.EXIT_MERGED:
+            # Only here: for a run that did not pass, stopped() rewrites the file once the stop
+            # is written, so the file is not removed while no stop records the failure.
+            self.in_progress_file_names_the_runs_not_yet_handled()
+            self.log(f"pull request {number}: its after-merge test run in the background passed")
+            self.notice(f"merged-{number}-{merge_commit[:12]}.txt",
+                        f"MERGED {number} {merge_commit} {author}\n"
+                        f"{self.follow_up_request(number, author)}")
+            return
+        output_file = Path(record["output_file"])
+        try:
+            report = "\n".join(line for line in output_file.read_text().splitlines()
+                               if MERGE_PROGRAM_REPORT_LINE.match(line))
+        except OSError as error:
+            report = f"its output could not be read: {error}"
+        what = (f"exited {exit_code}: "
+                f"{MERGE_PROGRAM_EXIT_MEANINGS.get(exit_code, 'an exit code it does not document')}"
+                if exit_code is not None else AFTER_MERGE_TEST_RUN_IN_BACKGROUND_ENDED_WITH_NO_EXIT_CODE_MEANING)
+        raise BackgroundRunDidNotPass(
+            f"pull request {number}: the merge program merged it as {merge_commit}, and its "
+            f"after-merge test run in the background, process {record['process_id']}, {what}; "
+            f"its output is in {output_file}"
+            + (f"\n{report}" if report else "")
+            + self.merge_notice_asked_for_in_a_stop(number, merge_commit, author))
+
+    def background_runs_waited_for_after_a_stop(self):
+        """Wait for every after-merge test run still going in the background, merging
+        nothing; each that does not pass gets a STOPPED notice of its own. Return whether
+        every notice was written.
+
+        A batch releases merge-batch.lock only once none of its runs is going, so without the
+        lock it has none to wait for, and the records and the in-progress file may be another
+        batch's.
+        """
+        if not self.holds_merge_batch_lock:
+            return True
+        written = True
+        while True:
+            try:
+                going = self.background_runs_ended_handled()
+            except Stop as stop:
+                written = self.stopped(str(stop), waits_for_the_runs=True, stop=stop) and written
+                continue
+            self.in_progress_file_names_the_runs_not_yet_handled()
+            if not going:
+                self.log("every after-merge test run in the background has ended, so the "
+                         "stopped merge batch ends and merge-batch-resume may run")
+                return written
+            self.wait(SECONDS_BETWEEN_NEXT_MERGE_MAY_START_CHECKS)
+
+    def in_progress_file_names_the_runs_not_yet_handled(self, merge_starting=None):
+        """Write in the in-progress file the merge starting, if any, and the runs not yet
+        handled; remove it when there are neither.
+
+        After a stop whose stop file could not be written, it is left as it is, since it is
+        then the only stop a later merge-batch-start finds.
+        """
+        if self.stop_file_could_not_be_written and not self.stop_file.exists():
+            return
+        records =[path for path in (sorted(self.records.glob("*.json"))
+                                     if self.records.is_dir() else [])
+                   if path not in self.records_that_could_not_be_handled]
+        lines = [f"pull request {merge_starting}, started {now()}"] if merge_starting else []
+        if records:
+            lines.append(f"after-merge test runs in the background not yet handled, whose "
+                         f"records are in {self.records}: "
+                         f"{', '.join(path.name for path in records)}")
+        if not lines:
+            self.in_progress_file.unlink(missing_ok=True)
+            return
+        self.in_progress_file.write_text("".join(line + "\n" for line in lines))
+
+    def queued_author(self, number):
+        authors = [match["author"] for match in map(APPROVED_LINE.match, self.queue_lines())
+                   if match and int(match["pr"]) == number]
+        return authors[-1] if authors else "(not in the merge queue file)"
+
+    def one_pull_request(self, line, checked_line, in_background):
         """Check and merge one waiting pull request, setting self.outcome; return whether a
-        line was appended."""
+        line was appended. checked_line is last_line()'s answer for line."""
         number, head, author = int(line["pr"]), line["head"], line["author"]
         state = self.pull_request(number)
         merge_commit = (state.get("mergeCommit") or {}).get("oid")
@@ -614,11 +880,11 @@ class MergeQueuePullRequestMergeBatchRunner:
             self.outcome = f"{merged_line}; this program did not see its after-merge test run"
             return True
         if state.get("state") == "CLOSED":
-            return self.held(number, author, "closed on GitHub", line.string)
+            return self.held(number, author, "closed on GitHub", checked_line)
         if state.get("headRefOid") != head:
             return self.held(number, author, f"nn-head-commit moved to {state.get('headRefOid')}"
                                              f": needs a review of the new nn-head-commit",
-                             line.string)
+                             checked_line)
         base = state.get("baseRefName")
         if base != "main":
             if len(self.open_pull_requests_with_branch(base)) == 1:
@@ -627,9 +893,8 @@ class MergeQueuePullRequestMergeBatchRunner:
                 return False
             return self.held(number, author, f"base branch {base} is not main and is not the "
                                              f"branch of exactly one open pull request",
-                             line.string)
-        return self.merged(number, head, author,
-                           self.reviewed_since(number, head, line["since"]), line.string)
+                             checked_line)
+        return self.merged(number, head, author, checked_line, in_background)
 
     def held(self, number, author, why, checked_line):
         held_line = f"HELD {number} {why}"
@@ -644,17 +909,29 @@ class MergeQueuePullRequestMergeBatchRunner:
                     f"its lane appends a new approved line for it.\n")
         return True
 
-    def merged(self, number, head, author, reviewed_since, checked_line):
+    def merged(self, number, head, author, checked_line, in_background):
+        with self.queue_locked():
+            lines = Path(self.arguments.merge_queue_file).read_text().splitlines()
+            if self.last_line(lines, number) != checked_line:
+                self.log(f"pull request {number} got a new line while it was chosen and checked, "
+                         f"so it does not merge now and its new line is read at once")
+                self.outcome = READ_AGAIN_OUTCOME
+                return False
         output_file = self.directory / f"merge-{number}.out"
-        self.in_progress_file.write_text(f"pull request {number}, started {now()}\n")
-        self.log(f"merging pull request {number} at {head} with reviewed-since {reviewed_since}")
+        in_background_option = []
+        if in_background:
+            self.records.mkdir(parents=True, exist_ok=True)
+            in_background_option = ["--after-merge-test-run-in-background-record-file",
+                                    str(self.records / f"{time.time_ns()}-pr{number}.json")]
+        self.in_progress_file_names_the_runs_not_yet_handled(merge_starting=number)
+        self.log(f"merging pull request {number} at {head}")
         with open(output_file, "w") as output:
             # The outputs directory is passed on, so the merge program locks and writes the
             # stop file in the directory this program reads them from.
             exit_code = subprocess.run(
                 [sys.executable, str(self.arguments.merge_program), str(number), head,
-                 reviewed_since, "--merge-lane-worktrees-and-outputs-directory",
-                 str(self.arguments.merge_program_outputs_directory)],
+                 "--merge-lane-worktrees-and-outputs-directory",
+                 str(self.arguments.merge_program_outputs_directory), *in_background_option],
                 stdout=output, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, cwd=self.arguments.merge_program.parent.parent).returncode
         text = output_file.read_text()
@@ -667,12 +944,21 @@ class MergeQueuePullRequestMergeBatchRunner:
         if on_github:
             self.append(f"MERGED {number} {merge_commit}")
             self.outcome = f"MERGED {number} {merge_commit}"
+        if (exit_code == merge_program.EXIT_MERGED_AND_AFTER_MERGE_TEST_RUN_GOES_ON_IN_BACKGROUND
+                and on_github):
+            self.in_progress_file_names_the_runs_not_yet_handled()
+            count_failure = self.prose_only_merge_counted()
+            if count_failure:
+                raise ReadOrWriteFailed(f"pull request {number} merged as {merge_commit}, and its "
+                                        f"MERGED notice is written once its after-merge test run "
+                                        f"in the background passes, but {count_failure}")
+            return True
         if exit_code == 0 and on_github:
             self.merged_cleanly = number
-            self.in_progress_file.unlink(missing_ok=True)
+            self.in_progress_file_names_the_runs_not_yet_handled()
             self.notice(f"merged-{number}-{merge_commit[:12]}.txt",
                         f"MERGED {number} {merge_commit} {author}\n"
-                        f"{self.follow_up_request(number)}")
+                        f"{self.follow_up_request(number, author)}")
             # Written after the MERGED notice, so a failed write cannot cost the author it.
             count_failure = self.prose_only_merge_counted()
             if count_failure:
@@ -680,7 +966,7 @@ class MergeQueuePullRequestMergeBatchRunner:
                                         f"MERGED notice is written, but {count_failure}")
             return True
         if exit_code == 1 and not on_github:
-            self.in_progress_file.unlink(missing_ok=True)
+            self.in_progress_file_names_the_runs_not_yet_handled()
             if "mergeStateStatus is DIRTY" in text:
                 why = ("conflicts with main (mergeStateStatus DIRTY): its author merges main "
                        "in, then the new nn-head-commit needs a new review")
@@ -689,15 +975,8 @@ class MergeQueuePullRequestMergeBatchRunner:
                               if line.startswith(("GATE REFUSED", "STOP"))), "no reason printed")
                 why = f"refused: {first}"
             return self.held(number, author, why, checked_line)
-        merge_notice = ""
-        if on_github:
-            # Resuming never reaches a pull request already MERGED, so its merge notice is
-            # sent from this stop.
-            merge_notice = (f"\nPull request {number} merged as {merge_commit}; its author "
-                            f"agent-seat is {author}. Send that agent-seat its merge notice, as "
-                            f"for a MERGED notice, with Claude Code's SendMessage tool: the merge "
-                            f"commit, and this follow-up request:\n"
-                            f"{self.follow_up_request(number)}")
+        merge_notice = (self.merge_notice_asked_for_in_a_stop(number, merge_commit, author)
+                        if on_github else "")
         count_failure = self.prose_only_merge_counted() if on_github else None
         raise (ReadOrWriteFailed if count_failure else Stop)(
             f"pull request {number}: the merge program exited {exit_code} and GitHub "
@@ -706,16 +985,23 @@ class MergeQueuePullRequestMergeBatchRunner:
             f"; its output is in {output_file}" + (f"\n{report}" if report else "")
             + merge_notice + (f"\nAlso, {count_failure}" if count_failure else ""))
 
-    def follow_up_request(self, number):
+    def merge_notice_asked_for_in_a_stop(self, number, merge_commit, author):
+        # Resuming never reaches a pull request already MERGED, so its merge notice is sent
+        # from the stop.
+        return (f"\nPull request {number} merged as {merge_commit}; its author agent-seat is "
+                f"{author}. Send that agent-seat its merge notice, as for a MERGED notice, with "
+                f"Claude Code's SendMessage tool: the merge commit, and this follow-up request:\n"
+                f"{self.follow_up_request(number, author)}")
+
+    def follow_up_request(self, number, author):
+        subcommand = [TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND, "--author-agent-seat", author]
         completed = subprocess.run(
-            [sys.executable, str(self.arguments.follow_up_program), str(number),
-             "print-follow-up-request-block-from-merge-lane-2-reviews"],
+            [sys.executable, str(self.arguments.follow_up_program), str(number), *subcommand],
             capture_output=True, text=True, stdin=subprocess.DEVNULL,
             cwd=self.arguments.follow_up_program.parent.parent)
         if completed.returncode != 0:
             return (f"The follow-up program exited {completed.returncode}; run it by hand: "
-                    f"python3 {self.arguments.follow_up_program} {number} "
-                    f"print-follow-up-request-block-from-merge-lane-2-reviews\n"
+                    f"python3 {self.arguments.follow_up_program} {number} {shlex.join(subcommand)}\n"
                     f"{completed.stdout}{completed.stderr}")
         return completed.stdout
 
@@ -747,19 +1033,23 @@ class MergeQueuePullRequestMergeBatchRunner:
                           f"will read any new line of {self.arguments.merge_queue_file} before it "
                           f"ends; nothing needs doing")
                 return 0
-            if self.in_progress_file.exists():
-                print(f"DIED MID-MERGE: {self.in_progress_file} was left by a merge batch that "
-                      f"ended during a merge, so that merge's outcome and main's after-merge test "
-                      f"run are unchecked; nothing was started.")
-                if self.died_mid_merge_stopped():
-                    print(f"The stop file and a stopped notice in {self.notices} now say that a "
-                          f"merge batch died mid-merge: handle that notice as it says.")
-                    return 0
-                print("FAILED: the stop file or the stopped notice could not be written, as the "
-                      "lines above say. Fix what they name, then run merge-batch-start again; "
-                      "until then the in-progress file is kept, so every merge-batch-start "
-                      "reports DIED MID-MERGE and starts nothing.")
-                return 1
+            self.holds_merge_batch_lock = True
+            try:
+                if self.in_progress_file.exists():
+                    print(f"DIED MID-MERGE: {self.in_progress_file} was left by a merge batch that "
+                          f"ended during a merge, so that merge's outcome and main's after-merge test "
+                          f"run are unchecked; nothing was started.")
+                    if self.died_mid_merge_stopped():
+                        print(f"The stop file and a stopped notice in {self.notices} now say that a "
+                              f"merge batch died mid-merge: handle that notice as it says.")
+                        return 0
+                    print("FAILED: the stop file or the stopped notice could not be written, as the "
+                          "lines above say. Fix what they name, then run merge-batch-start again; "
+                          "until then the in-progress file is kept, so every merge-batch-start "
+                          "reports DIED MID-MERGE and starts nothing.")
+                    return 1
+            finally:
+                self.holds_merge_batch_lock = False
         # Released before the merge batch starts, since that batch takes the lock itself.
         command = [sys.executable, str(Path(__file__).resolve()),
                    "--merge-queue-file", str(self.arguments.merge_queue_file),
@@ -813,14 +1103,44 @@ class MergeQueuePullRequestMergeBatchRunner:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if self.stop_file.exists():
+                    print(f"REFUSED: the merge batch has stopped, but still holds "
+                          f"{MERGE_BATCH_LOCK_FILE_NAME} while it waits for the after-merge test "
+                          f"runs in the background that {self.in_progress_file} names, and "
+                          f"writes a notice in {self.notices} for each as it ends; the stop file "
+                          f"is left in place.\n"
+                          f"Run merge-batch-resume again once its log, "
+                          f"{self.directory / MERGE_BATCH_LOG_FILE_NAME}, says every after-merge "
+                          f"test run in the background has ended.")
+                    return 2
                 print(f"REFUSED: a merge batch is running, and resume is only for a stopped one; "
                       f"the running batch will merge what is waiting. Read its log, "
                       f"{self.directory / MERGE_BATCH_LOG_FILE_NAME}, and run merge-batch-resume "
                       f"only after a stopped notice appears in {self.notices}.")
                 return 2
+            if merge_only is not None:
+                self.ended_runs_handled_before_the_merge_only_merge()
             self.stop_file.unlink(missing_ok=True)
             self.in_progress_file.unlink(missing_ok=True)
         return self.start(quiet=False, merge_only=merge_only)
+
+    def ended_runs_handled_before_the_merge_only_merge(self):
+        """Handle each ended after-merge test run in the background not yet handled, as one a
+        merge batch that died left, each that did not pass getting a STOPPED notice.
+
+        Run without the record file option, the merge program exits 2 while such a record
+        did not pass, so without this the --merge-only fix for main could never merge.
+        """
+        while True:
+            try:
+                self.background_runs_ended_handled()
+                return
+            except ReadOrWriteFailed:
+                raise
+            except Stop as stop:
+                self.stopped(str(stop), stop=stop)
+                print(f"HANDLED: {stop}\n"
+                      f"Its STOPPED notice is in {self.notices}; the --merge-only merge goes on.")
 
     def list_waiting(self):
         for line in self.waiting(self.queue_lines()):

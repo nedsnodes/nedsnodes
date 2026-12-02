@@ -6,7 +6,7 @@ makes, except the coordinating agent-seat's.
 
 Wired in .claude/settings.json for UserPromptSubmit and for PreToolUse on every
 tool, so running work sees a stop at its next tool call. The stop file is read
-by emergency-stop-file-in-force-read-common.py.
+by emergency_stop_file_in_force_read__common.py.
 
 What it shows:
 - In force: the rules and the file, cut to MAX_FILE_CHARACTERS, at every run.
@@ -14,7 +14,7 @@ What it shows:
   read; the stop is treated as in force, and no agent-seat is coordinating, so
   every push and merge is refused.
 - Log-store unreachable, as on a Mac whose mount of ned-box is gone, or not
-  read within READ_DEADLINE_SECONDS, as when that mount hangs: "emergency-stop
+  read within the reader's READ_TIMEOUT_SECONDS, as when that mount hangs: "emergency-stop
   state unknown" once per agent-session, and work continues.
 - Lifted: a note saying so and that held-back work resumes, once per
   agent-session for each stop file.
@@ -23,7 +23,7 @@ What it shows:
 The refusal matches `git push`, `gh pr merge` with -R or --repo anywhere
 before `merge`, and `gh api` with method PUT on a `pulls/<number>/merge` path,
 in a Bash call, read by
-nn-systems/general-tools/shell-command-tree-sitter-bash-reader-common.py, also
+nn-systems/general-tools/shell_command_tree_sitter_bash_reader__common.py, also
 inside a `bash -c` string and inside the remote command of `ssh`; a command the reader cannot read is refused too; a
 push made inside another program, or by a scheduled job, is not refused.
 
@@ -44,23 +44,20 @@ import os
 import re
 import sys
 import tempfile
-import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location(
-    "emergency_stop_file_in_force_read_common", HERE / "emergency-stop-file-in-force-read-common.py")
+    "emergency_stop_file_in_force_read__common", HERE / "emergency_stop_file_in_force_read__common.py")
 common = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(common)
 _shell_reader_spec = importlib.util.spec_from_file_location(
-    "shell_command_tree_sitter_bash_reader_common",
-    HERE.parent.parent / "general-tools" / "shell-command-tree-sitter-bash-reader-common.py")
+    "shell_command_tree_sitter_bash_reader__common",
+    HERE.parent.parent / "general-tools" / "shell_command_tree_sitter_bash_reader__common.py")
 shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
 _shell_reader_spec.loader.exec_module(shell_reader)
 
 MAX_FILE_CHARACTERS = 4000
-# Under Claude Code's 30-second hook timeout, so a hung mount gives the state-unknown note, not a killed hook.
-READ_DEADLINE_SECONDS = 5
 NOTE_RECORD_DIRECTORY_NAME = "nedschorus-emergency-stop-hook-notes"
 SESSION_ID_SAFE_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 GIT_OPTIONS_TAKING_A_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -208,33 +205,9 @@ def refusal_output(reason):
                                               "permissionDecisionReason": reason}}, ensure_ascii=False)
 
 
-def read_state_within_deadline(folder, deadline_seconds=READ_DEADLINE_SECONDS, reader=None):
-    """common.read_state(folder), or FolderUnreachable when it has not returned within deadline_seconds.
-
-    An error the read raises is raised here, so main() reports the hook as failed."""
-    reader = reader or common.read_state
-    outcome = {}
-
-    def read():
-        try:
-            outcome["state"] = reader(folder)
-        except BaseException as error:
-            outcome["error"] = error
-
-    # A daemon thread, because a read blocked on a hung mount cannot be interrupted, and must not hold the exit.
-    worker = threading.Thread(target=read, daemon=True)
-    worker.start()
-    worker.join(deadline_seconds)
-    if "error" in outcome:
-        raise outcome["error"]
-    if "state" in outcome:
-        return outcome["state"]
-    return common.FolderUnreachable(folder, f"reading {folder} took longer than {deadline_seconds} seconds")
-
-
-def output_for(payload, environment, read_state=read_state_within_deadline):
+def output_for(payload, environment):
     event = payload.get("hook_event_name") or "UserPromptSubmit"
-    state = read_state(common.emergency_stop_folder(environment))
+    state = common.emergency_stop_file_state_read_with_timeout(common.emergency_stop_folder(environment))
     record_path = note_record_path(payload.get("session_id"))
     if isinstance(state, common.NoStop):
         return None

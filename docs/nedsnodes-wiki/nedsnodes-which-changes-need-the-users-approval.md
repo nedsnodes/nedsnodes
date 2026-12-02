@@ -9,8 +9,8 @@ A change is the difference an agent's work makes, from before it starts to after
 - A change to what agent-instructions, a tool-message-to-agent or a prompt a program hands to an agent tells an agent to do, such as `CLAUDE.md`, a seat-brief, a skill and its prompts, a subagent definition in `.claude/agents/`, an `-instructions.md` or `-prompt.md` file, a prompt built in Python, or a hook's refusal.
 - A change to what a hook or a setting lets an agent do, or stops an agent doing.
 - Adding, removing or reordering a step that agent-instructions or a program tell agents to follow.
-- A change to what a document on main directs, decides or plans, including one a review finding asks for.
-- A change to code or data that makes a program do other than its design or a user-ruling says. A program's design is the design document on main it was built from, such as a GHI-MD that is a design; a program with none has no design for this purpose.
+- A change to what a document on main directs, decides or plans, including one a review finding asks for; in a design, this line covers only a change to a program's purpose, its scope, what the user sees or must do, or anything a user-ruling settled. A new design waits for the user, unless it marks each decision the user has not approved as open.
+- A change to code or data that makes a program do other than its design or a user-ruling says. A program's design is the design document on main it was built from, such as a GHI-MD that is a design, as the pull request that changes the program leaves that document; a program with none has no design for this purpose.
 - Choosing which term the project uses for a thing, coining a term, or adding, changing or removing a glossary entry.
 - Making a new system directory, whether for files moved into it or for new files.
 - Creating a wiki page: a Markdown file in `docs/nedsnodes-wiki/`, whether written there or moved in from elsewhere; moving a file into the wiki is never a cosmetic-change, though moving a page within the wiki can be.
@@ -44,27 +44,19 @@ A change is the difference an agent's work makes, from before it starts to after
 
 A specific change the user approved before an agent makes it, approved-by-walk or approved in conversation. A "y" approves only the question it answers, not another proposal in the same message. The user's approval reaches an agent second-hand, through a task prompt or another agent's message, only when that text quotes his exact words for this change, with the agent-session and time he wrote them. A user-approved-change includes:
 - a place that a change approved in this agent-session missed, fixed exactly as the change fixed the other places;
-- carrying a user-ruling to a place that does not yet say what the user-ruling says, such as a program's message, a prompt, code, a test or another document, changing only what is needed to make the place say what the user-ruling says, with the user-ruling cited in the commit message.
+- carrying a user-ruling to a place that does not yet say what the user-ruling says, such as a program's message, a prompt, code, a test or another document, changing only the words or code that state it, with the user-ruling cited in the commit message or the edited text; every other change in the same edit is judged on its own.
 
 ### cosmetic-change
 
 A change to prose that alters only its formatting or its place, never what it says. Only these count:
-- formatting: whitespace, Markdown markup, or joining a paragraph, list item or table row broken across lines onto one line, as `CLAUDE.md` asks, with no word changed and no list or block structure changed;
+- formatting: whitespace, Markdown markup, or joining a paragraph, list item or table row broken across lines onto one line, with no word changed and no list or block structure changed;
 - moving prose or a Markdown file to another place, as the paragraph that begins "A change is the difference an agent's work makes" says.
 
 A spelling, grammar or punctuation fix is an obvious-error-fix, which the project glossary defines, not a cosmetic-change. A change to a part of a file that a program reads as data, such as a GHI-MD's first heading or a row of the word table in `docs/nedsnodes-wiki/nedsnodes-style-guide.md`, is never a cosmetic-change, however small.
 
 ## Prose, code and data
 
-Each change is judged by the kind of text it changes. A file can hold more than one kind, and each part of it is judged by its own kind. A rule on this page that names no kind covers every kind.
-
-Prose is text that people or agents read: Markdown, the commands and code examples inside it included; every comment other than one that says what a piece of code does or why or tells a program what to do; and the English of a message a program prints or a prompt a program hands to an agent, even when it sits inside a program's source.
-
-Code is text that a program runs: source code, a test, a hook, a shell script, and a docstring or comment that says what a piece of code does or why or tells a program what to do. A program includes the operating system, a shell, git and Claude Code.
-
-Data is text that a program reads for its values rather than runs: a settings file such as `.claude/settings.json`, a JSON or YAML file, an environment variable, a crontab entry, and a part of a Markdown file that a program reads, such as a GHI-MD's first heading or a table row a script parses. A part that people read and a program also reads is prose and data at once, and a rule that covers prose only, such as obvious-error-fix or cosmetic-change, does not cover it. `CLAUDE.md`'s rule for reviewing a pull request reviews data as it reviews code; this page treats data as a kind of its own only to decide what needs approval.
-
-obvious-error-fix and cosmetic-change cover prose only, never code or data: a broken path in a script is a bug, fixed as any code change is, not an obvious-error. When it is unclear which kind a text is, ask the user. Logs are kept outside the repository, in the log-store, and this page does not cover them.
+Each part of a change is judged by its text-kind, which the project glossary defines. A rule on this page that names no text-kind covers every text-kind. When it is unclear which text-kind a part is, ask the user. Logs are kept outside the repository, in the log-store, and this page does not cover them.
 
 ## How to ask, and how to make a change
 

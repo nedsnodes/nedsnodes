@@ -1,5 +1,5 @@
 ---
-issue: "[Build the explain skill: re-say a message for a reader who does not carry the session's context — the draft exists, and the hold's reason expired](https://github.com/nedschorus/nedschorus/issues/603)"
+issue: "[Build the explain skill: re-say a message for a reader who does not carry the session's context — the draft exists, and the hold's reason expired](https://github.com/nedsnodes/nedsnodes/issues/603)"
 kind: design
 ---
 
@@ -253,7 +253,7 @@ two walks often live at once.
 | Review | never the bare id — a link on its pull request's title, ending `#pullrequestreview-<id>` |
 | Comment | the same shape, `#issuecomment-<id>` or `#discussion_r<id>` |
 | Branch | `origin/<name>` — the prefix types it |
-| Model or runtime | the vendor model id: `gpt-5.6-luna`, `gpt-6-astra`, Gemini 3.8 for "gem38". A nickname no record resolves is written "the model nicknamed <x>" |
+| Model or agent-binary | the vendor model id: `gpt-5.6-luna`, `gpt-6-astra`, Gemini 3.8 for "gem38". A nickname no record resolves is written "the model nicknamed <x>" |
 
 ### Group D — do not show at all
 
@@ -320,7 +320,7 @@ None for the skill, which is installed (see Outcome). When this outcome edit is 
 
 ## Search receipts
 
-- `scripts/ghi-guide-agent-ask.py` with `--include-closed`, asked 2026-09-21 for any issue covering an
+- `scripts/ghi-guide-ask.py` with `--include-closed`, asked 2026-09-21 for any issue covering an
   explain skill for one-shot explanations: returned GHI [Clarity
   registers](https://github.com/nedschorus/nedschorus/issues/138) (closed not planned), GHI
   [Build draft-md](https://github.com/nedschorus/nedschorus/issues/142) and GHI [Runtime-behavior

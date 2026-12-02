@@ -202,13 +202,13 @@ State: open
 
 ## E21 — possible problem: an assertion of the overview is contradicted
 
-Claim: `NEDSNODES_SESSION_REINCARNATION_OWNED_BY_CALLER`: set by `scripts/ghi-guide-agent-ask.py` for the `claude` it starts; silences `handoff-context-threshold-hook.py`; removed by the supervisor from every agent-session it starts.
+Claim: `NEDSNODES_SESSION_REINCARNATION_OWNED_BY_CALLER`: set by `scripts/ghi-guide-ask.py` for the `claude` it starts; silences `handoff-context-threshold-hook.py`; removed by the supervisor from every agent-session it starts.
 Found by: the overview claim check of 2026-11-05 against commit d08dc058fd63a331f346678ce36f067e533aa856; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/4f1e208f47643e513f48ee18957408dc1df2de05-2026-11-05T22-27-21-827479Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - The setter, the threshold-hook read and the removal hold: ghi-guide-agent-ask.py:575; handoff-context-threshold-hook.py:513-514 `if os.environ.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE): return 0`; handoff-supervisor.py:325.
-> - It silences more hooks than the threshold hook: agent-seat-due-task-raise-hook.py:754 `if environment.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE):`, absence-claim-locator-reminder-hook.py:460, cold-read-fast-read-due-for-linked-document-reminder-hook.py:509, ned-box-path-in-agent-reply-unclickable-on-mac-warning-hook.py:268, and nn-systems/general-tools/shell-command-tree-sitter-bash-reader-common.py:474.
+> - The setter, the threshold-hook read and the removal hold: ghi-guide-ask.py:575; handoff-context-threshold-hook.py:513-514 `if os.environ.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE): return 0`; handoff-supervisor.py:325.
+> - It silences more hooks than the threshold hook: agent-seat-due-task-raise-hook.py:754 `if environment.get(REINCARNATION_OWNED_BY_CALLER_VARIABLE):`, absence-claim-locator-reminder-hook.py:460, cold-read-fast-read-due-for-linked-document-reminder-hook.py:509, ned-box-path-in-agent-reply-unclickable-on-mac-warning-hook.py:268, and nn-systems/general-tools/shell_command_tree_sitter_bash_reader__common.py:474.
 > - An agent renaming or changing the variable from this entry alone would miss them.
 State: open
 
@@ -307,7 +307,7 @@ Found by: the overview claim check of 2026-11-08 against commit 31905b3dea48908b
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - scripts/agent-seat-idle-sweep-verdicts-print.py:68-70 `deferred_marker_files = _load("handoff_deferred_marker_and_refused_commands_files_common", …)`; :533 `marker = deferred_marker_files.handoff_deferred_marker_path(`
+> - scripts/agent-seat-idle-sweep-verdicts-print.py:68-70 `deferred_marker_files = _load("handoff_deferred_marker_and_refused_commands_files__common", …)`; :533 `marker = deferred_marker_files.handoff_deferred_marker_path(`
 > - It takes the path from the common module. A grep of that file for the literal `-handoff-deferred` finds only the module's file name.
 > - The rest of the row is supported: threshold hook :696-730 and :742-745; due-task hook :711-712; guard hook :192; writer :463; deferred-marker module :35 `"-handoff-deferred-fired"`; post-compaction :109-110.
 State: open
@@ -345,10 +345,10 @@ Found by: the overview claim check of 2026-11-08 against commit 31905b3dea48908b
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - scripts/agent-seat-idle-sweep-verdicts-print.py:68-70 `deferred_marker_files = _load("handoff_deferred_marker_and_refused_commands_files_common", ...)`
+> - scripts/agent-seat-idle-sweep-verdicts-print.py:68-70 `deferred_marker_files = _load("handoff_deferred_marker_and_refused_commands_files__common", ...)`
 > - scripts/agent-seat-idle-sweep-verdicts-print.py:533 `marker = deferred_marker_files.handoff_deferred_marker_path(`
 > - A grep for `handoff-deferred` or `DEFERRED` in that file finds no suffix spelled there. It takes the suffix from the shared module, like the other readers.
-> - The rest of the bullet is supported: agent-seat-due-task-raise-hook.py:711-712 reads both markers; the guard hook :47; the writer :463; post-compaction :109-110; handoff-deferred-marker-and-refused-commands-files-common.py:35 `"-handoff-deferred-fired"`; threshold hook :744.
+> - The rest of the bullet is supported: agent-seat-due-task-raise-hook.py:711-712 reads both markers; the guard hook :47; the writer :463; post-compaction :109-110; handoff_deferred_marker_and_refused_commands_files__common.py:35 `"-handoff-deferred-fired"`; threshold hook :744.
 State: open
 
 ## E33 — possible problem: an assertion of the overview is contradicted
@@ -600,7 +600,7 @@ State: open
 
 ## E52 — possible problem: an assertion of the overview is contradicted
 
-Claim: `nn-systems/handoff/session-handoff-field-names-common.py` holds the session-handoff's field names, so renaming a field is one edit there.
+Claim: `nn-systems/handoff/session_handoff_field_names__common.py` holds the session-handoff's field names, so renaming a field is one edit there.
 Found by: the overview claim check of 2026-11-12 against commit 1b6fb19aeab73778f234b7552b2f7dfec1ef2cef; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/c6db3c481b478830a1784c634a6acd8cd1b1e318-2026-11-12T06-25-19-226589Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
@@ -867,13 +867,13 @@ State: open
 
 ## E74 — possible problem: an assertion of the overview is contradicted
 
-Claim: Invariant: no program but the handoff-supervisor starts or resumes an agent-seat's agent-session, apart from `scripts/ghi-guide-agent-ask.py`, which starts and resumes the ghi-guide-agent's agent-sessions itself.
+Claim: Invariant: no program but the handoff-supervisor starts or resumes an agent-seat's agent-session, apart from `scripts/ghi-guide-ask.py`, which starts and resumes the ghi-guide's agent-sessions itself.
 Found by: the overview claim check of 2026-11-14 against commit 8b7af67ce5344461608f1b010f4a1ef2a2845c10; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/79ff41aec0a056755c485ecb8d1cbd4d082ddd85-2026-11-14T11-55-04-444110Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - docs/nedsnodes-wiki/nedsnodes-glossary.md:60: "**guide-agent** — ... It is not an agent-seat: a script runs it one question at a time, with no seat-brief and no handoffs". ghi-guide-agent is a guide-agent (glossary:56), so `ghi-guide-agent-ask.py` is not an exception to a rule about agent-seats; the "apart from" clause wrongly implies that ghi-guide-agent is an agent-seat.
-> - The rule itself holds. A search for `--resume` in *.py found these callers outside the handoff-system: ghi-guide-agent-ask.py:580, merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py:394 and run-codex-task-from-brief.py. None of them starts an agent-seat's agent-session.
+> - docs/nedsnodes-wiki/nedsnodes-glossary.md:60: "**guide-agent** — ... It is not an agent-seat: a script runs it one question at a time, with no seat-brief and no handoffs". ghi-guide is a guide-agent (glossary:56), so `ghi-guide-ask.py` is not an exception to a rule about agent-seats; the "apart from" clause wrongly implies that ghi-guide is an agent-seat.
+> - The rule itself holds. A search for `--resume` in *.py found these callers outside the handoff-system: ghi-guide-ask.py:580, merge-lane-pull-request-claude-reviewer-headless-run-and-review-post.py:394 and run-codex-task-from-brief.py. None of them starts an agent-seat's agent-session.
 > - No agent would act wrongly on it: the wording is loose, not wrong.
 State: open
 
@@ -892,12 +892,12 @@ State: open
 
 ## E76 — possible problem: an assertion of the overview is contradicted
 
-Claim: The name `<session>-handoff-deferred` is spelled only in `handoff-deferred-marker-and-refused-commands-files-common.py`, which each reader loads.
+Claim: The name `<session>-handoff-deferred` is spelled only in `handoff_deferred_marker_and_refused_commands_files__common.py`, which each reader loads.
 Found by: the overview claim check of 2026-11-15 against commit bc19cd32d263123a0dd057b1b97c5508db5650e6; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/e70fbebefd630555cf9348a1bf6fd2bda21c0ea6-2026-11-15T19-52-50-377663Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
-> - The code constant is only in the common module (`handoff-deferred-marker-and-refused-commands-files-common.py:34 HANDOFF_DEFERRED_MARKER_SUFFIX = "-handoff-deferred"`), but the threshold hook's docstring spells it too: scripts/handoff-context-threshold-hook.py:7 `<session>-handoff-deferred in ~/.claude/handoffs/, while Claude Code's background_tasks list`, and :13 `while <session>-handoff-deferred`.
+> - The code constant is only in the common module (`handoff_deferred_marker_and_refused_commands_files__common.py:34 HANDOFF_DEFERRED_MARKER_SUFFIX = "-handoff-deferred"`), but the threshold hook's docstring spells it too: scripts/handoff-context-threshold-hook.py:7 `<session>-handoff-deferred in ~/.claude/handoffs/, while Claude Code's background_tasks list`, and :13 `while <session>-handoff-deferred`.
 > - "Defined only in" would be accurate. A rename would leave that docstring stale, but no program would break.
 State: open
 
@@ -1123,7 +1123,7 @@ State: open
 
 ## E96 — possible problem: an assertion of the overview is contradicted
 
-Claim: "Transcripts under `~/.claude/projects/`: written by Claude Code; read by the extractor, the threshold hook, the post-compaction hook, the writer script, the handoff-supervisor, `agent-seat-transcript-worth-resuming-common.py`, `recover-crashed-seats.py`, the restart program, the agent-crash-watcher and the Remote Control reconnect watcher."
+Claim: "Transcripts under `~/.claude/projects/`: written by Claude Code; read by the extractor, the threshold hook, the post-compaction hook, the writer script, the handoff-supervisor, `agent_seat_transcript_worth_resuming__common.py`, `recover-crashed-seats.py`, the restart program, the agent-crash-watcher and the Remote Control reconnect watcher."
 Found by: the overview claim check of 2026-11-24 against commit 1f42f397daf844a568843b2a79dbfbc9e22735dd; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/40b7e8debb1bd81ee40f7db58e6252af5fc4ab96-2026-11-24T10-55-19-144212Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
@@ -1210,13 +1210,13 @@ Goes wrong when: a reader takes the assertion as exact.
 The claim check's evidence:
 > The stop-typing hook also reads the third: it calls the same function as the rename hook, not the first variable alone.
 > - nn-systems/handoff/handoff-asked-stop-typing-user-notice-user-prompt-submit-hook.py:78-79 `return launched.handoff_supervisor_launched_agent_session_agent_seat_name_or_empty_for_another_session(` / `os.environ, session_id)`
-> - nn-systems/handoff/handoff-supervisor-launched-agent-session-environment-variable-names-common.py:17 `if not session_id or session_id != environment.get(HANDOFF_SUPERVISOR_SESSION_ID_ENVIRONMENT_VARIABLE, ""):`
+> - nn-systems/handoff/handoff_supervisor_launched_agent_session_environment_variable_names__common.py:17 `if not session_id or session_id != environment.get(HANDOFF_SUPERVISOR_SESSION_ID_ENVIRONMENT_VARIABLE, ""):`
 > - The rest is supported: handoff-supervisor.py:2242-2244; handoff-write-and-check-supervisor.py:133-141; walk-me-through hook :222
 State: open
 
 ## E104 — possible problem: an assertion of the overview is contradicted
 
-Claim: `scripts/architecture-overview-path-template-and-checked-against-commit-reader-common.py` gives an overview's path and reads its commit "for the handoff-supervisor's overview refresh reminder".
+Claim: `scripts/architecture_overview_path_template_and_checked_against_commit_reader__common.py` gives an overview's path and reads its commit "for the handoff-supervisor's overview refresh reminder".
 Found by: the overview claim check of 2026-11-26 against commit 9191f6d9b5c34965bc7810df4c2dd54fbb10064b; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/6cd7f1f645a2991fade7d991ae844a3cb12c5765-2026-11-26T01-47-22-161551Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
@@ -1248,7 +1248,7 @@ State: open
 
 ## E107 — possible problem: an assertion of the overview is contradicted
 
-Claim: `nn-systems/handoff/session-handoff-field-names-common.py`: the session-handoff's field names, which the writer script and the handoff-supervisor load, so that renaming a field is one edit; every other reader takes them through the handoff-supervisor.
+Claim: `nn-systems/handoff/session_handoff_field_names__common.py`: the session-handoff's field names, which the writer script and the handoff-supervisor load, so that renaming a field is one edit; every other reader takes them through the handoff-supervisor.
 Found by: the overview claim check of 2026-11-20 against commit def45b1a956380a8c5e036ae1920c81476f65e0b; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/e58308bc81b6568017a777f497c826a5fd6ed400-2026-11-20T20-50-48-342979Z.md.
 Fixed by: regular maintenance, in the overview.
 Goes wrong when: a reader takes the assertion as exact.
@@ -1256,4 +1256,165 @@ The claim check's evidence:
 > - Two session-handoff field names are defined in handoff-supervisor.py, not in this module: handoff-supervisor.py:410-411 `COLD_READ_FULL_RUN_COMMAND_REFUSED_DURING_HANDOFF_DEFERRAL_FIELD_PREFIX = ("cold-read-full-run-command-refused-during-handoff-deferral-")` and :412 `BACKGROUND_TASK_PAST_WAIT_LIMIT_FIELD_PREFIX = "background-task-past-wait-limit-"`.
 > - The writer takes them from the supervisor, not from the module: handoff-write-and-check-supervisor.py:152-154.
 > - Ranked fix-later: renaming one of these fields still takes one edit, in handoff-supervisor.py, and a search finds it.
+State: open
+
+## E108 — possible problem: an assertion of the overview is contradicted
+
+Claim: When recover-crashed-seats.py starts a ned-box tmux server itself, it uses a scope of the user's systemd manager so the test suites yield CPU to the agent-seat. The exception: the merge program's after-merge test runs get as much CPU as the agent-seat. If the manager is unreachable, it starts outside and says so.
+Found by: the overview claim check of 2026-11-26 against commit c51f61cdc01acd6dde4c74db3220850e677337d9; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/8c591923162caf474b96f516d093e93d5fb1796f-2026-11-26T04-56-24-926799Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - Contradicts the exception: `scripts/run-all-test-suites.py:393-397` "Every scope is in one slice of the user's systemd, TEST_SUITE_CGROUP_SLICE, at CPU weight 10, a sibling of app.slice and of the tmux-spawn scopes tmux puts agent-seats in, whose weight is 100: while an agent-seat in such a scope wants the CPU, the suites together get a tenth of its share."
+> - `:1197-1198` every suite scope gets "--slice={TEST_SUITE_CGROUP_SLICE}" with no exception
+> - The after-merge run is a plain run-all-test-suites.py call: `scripts/merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py:979-984`
+> - A Grep for slice, weight, nice or systemd in that merge program found nothing, and no Grep found an after-merge slice or weight.
+> - The rest is supported: `recover-crashed-seats.py:138-147`, `:830-853`.
+State: open
+
+## E109 — possible problem: an assertion of the overview is contradicted
+
+Claim: At a session-handoff it ends the agent-session, removes finished worktrees, restarts itself on main's code, runs the extractor (`scripts/handoff-extract-conversation.py`) and launches the successor, with the exceptions Invariants gives; before it runs the extractor it stores, as the agent-seat's Remote Control name, a new title the user gave the outgoing agent-session in claude.ai that the agent-session's transcript holds and the rename hook, below, did not store, and then adds to the successor's initial-agent-instructions the instruction to tell the other agent-seats the new name; the restart program, below, restarts onto main's code a handoff-supervisor that did not restart itself.
+Found by: the overview claim check of 2026-11-28 against commit a44d35a54806ee73827fb5e802eab22c1054afde; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/fc81d06bac2f9e5fdec1437fe71baf37d1567a17-2026-11-28T06-56-22-875151Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The sentence ties the instruction to the title the handoff-supervisor stores itself. The code adds it whenever the name changed during the agent-session, a name the rename hook already stored included:
+> - nn-systems/handoff/handoff-supervisor.py:2587-2588 "Store a rename the launched agent-session's last turn end did not, and, when the name changed during that agent-session, add the instruction to tell the other agent-seats."
+> - nn-systems/handoff/handoff-supervisor.py:2621 "the Stop hook may have stored a name the agent-session handed off before announcing."; :2622-2625 `heard_names = ([launched_remote_control_name] ...) + recorded_names + ...`; `old_names = [name for ... if name != stored_name ...]`
+> - The rest holds: :3009, :3027, :3032-3035, :3039-3043 (rename step before `carry_over_to_successor`), and nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py:2 "Restart an agent-seat's old handoff-supervisor onto main's code".
+State: open
+
+## E110 — possible problem: an assertion of the overview is contradicted
+
+Claim: Before it runs the extractor, the handoff-supervisor stores as the agent-seat's Remote Control name a new title that the outgoing agent-session's transcript holds and the rename hook did not store, and then adds to the successor's initial-agent-instructions the instruction to tell the other agent-seats the new name.
+Found by: the overview claim check of 2026-11-26 against commit a0c4ae7e7c94df549833c314475cb29bccdfb5c9; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/4f7bb24b453c98f9b097d062ae2510e15811b6fc-2026-11-26T19-53-23-420718Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - nn-systems/handoff/handoff-supervisor.py:2620-2621: `# Any name the others may know the agent-seat by, other than the current one, gets a line:` / `# the Stop hook may have stored a name the agent-session handed off before announcing.`
+> - nn-systems/handoff/handoff-supervisor.py:2622-2625: the old names come from the launched name, the names announced since launch, and `rename.old_name`. The instruction is added whenever the stored name differs from any of them, even when the rename hook stored the name. The overview ties the instruction to a name the handoff-supervisor stored itself.
+State: open
+
+## E111 — possible problem: an assertion of the overview is contradicted
+
+Claim: `CLAUDE_CODE_TASK_LIST_ID` and `GIT_AUTHOR_NAME` are set by the launchers and by recovery on ned-box. The first is required by the handoff-supervisor and names the task list the writer prunes; the second names the agent-seat in `uncommitted-work-snapshots.py`.
+Found by: the overview claim check of 2026-11-26 against commit a0c4ae7e7c94df549833c314475cb29bccdfb5c9; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/4f7bb24b453c98f9b097d062ae2510e15811b6fc-2026-11-26T19-53-23-420718Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The setters are borne out (row 81).
+> - The readers are incomplete. Two components the overview lists elsewhere also read these variables:
+>   - scripts/worktree-owner-file-read-and-write.py:47-48: `--agent-session names the nearest \`claude\` process among this program's` / `parent processes, and the agent-seat GIT_AUTHOR_NAME names`
+>   - nn-systems/handoff/uncommitted-work-snapshots.py:950: `task_list = Path.home() / ".claude" / "tasks" / environment[TASK_LIST_ENVIRONMENT_VARIABLE]` (restore needs the first too, line 45)
+State: open
+
+## E112 — possible problem: an assertion of the overview is contradicted
+
+Claim: `<seat>-supervisor.lock`: held with flock by `handoff-supervisor.py`, which writes its process ID there; read for liveness by the writer script, `resupervise-seat.py`, `recover-crashed-seats.py` and `worktree-owner-file-read-and-write.py`, and by the restart program for the process ID to freeze.
+Found by: the overview claim check of 2026-12-01 against commit 6de0b145dfd33253b2ea359c08d8efd87e56ae2e; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/df58e14aa931d51392c00c644ee244233ecc739d-2026-12-01T04-21-10-214343Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The holder is borne out. `nn-systems/handoff/handoff-supervisor.py:2355`: `fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)`. Line 2373: `lock_file.write(f"{os.getpid()}\n")`.
+> - The listed readers are borne out:
+>   - `nn-systems/handoff/handoff-write-and-check-supervisor.py:1122`
+>   - `scripts/resupervise-seat.py:438`
+>   - `scripts/recover-crashed-seats.py:983`
+>   - `scripts/worktree-owner-file-read-and-write.py:245`
+>   - `nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py:288-290`
+> - The reader list is incomplete:
+>   - `scripts/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.py:1099` also reads the lock for liveness: `liveness, explanation = verdicts_print.supervisor.supervisor_liveness_or_cannot_tell(state_path)`. That function reads the lock through `_supervisor_lock_holder` (`nn-systems/handoff/handoff-supervisor.py:1010-1013`).
+>   - The restart program also reads it for liveness, not only for the process ID. `nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py:625`: `alive, liveness = supervisor.supervisor_liveness(`.
+State: open
+
+## E113 — possible problem: an assertion of the overview is contradicted
+
+Claim: `<seat>-dialog-NNNN.md`, the conversation-tail, and `<seat>-dialog-NNNN-complete.md`, the complete dialog: written by `handoff-extract-conversation.py`; read by the successor, and by `recover-crashed-seats.py` when no transcript is worth resuming.
+Found by: the overview claim check of 2026-12-01 against commit 6de0b145dfd33253b2ea359c08d8efd87e56ae2e; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/df58e14aa931d51392c00c644ee244233ecc739d-2026-12-01T04-21-10-214343Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The writer is borne out. `nn-systems/handoff/handoff-supervisor.py:2484` sets the output path `f"{settings.agent}-dialog-{generation:04d}.md"`, and `scripts/handoff-extract-conversation.py:1018` writes `f"{output_path.stem}-complete{output_path.suffix}"`. The successor reads the tail, which names the complete dialog (`scripts/handoff-extract-conversation.py:703`).
+> - `recover-crashed-seats.py` uses only the conversation-tail, never the complete dialog. `scripts/recover-crashed-seats.py:638-641`: `"""Return the newest <name>-dialog-NNNN.md for the --fresh-session-from-conversation-tail fallback."""`. It also only puts that path into a prompt (`scripts/recover-crashed-seats.py:1377`: `prompt = fresh_session_from_conversation_tail_prompt(conversation_tail)`). The new agent-session reads it.
+> - The condition is also loose. `scripts/recover-crashed-seats.py:1336` (`if verdict == "resume" and not fresh_session_from_conversation_tail:`) shows that it also uses the tail when `--fresh-session-from-conversation-tail` is given, even when a transcript is worth resuming.
+State: open
+
+## E114 — possible problem: an assertion of the overview is contradicted
+
+Claim: The agent-seat's task list under `~/.claude/tasks/`: written by Claude Code, on ned-box by the agent-crash-watcher, which adds a task for a failure an agent can fix, by the `restore` command of `uncommitted-work-snapshots.py`, which opens a task naming the branch it restores, and by `clean-worktrees.py`, which marks such a task completed once its branch's work is done; completed tasks removed by the writer script, which compares each with its copy in the log-store, `agent-session-files-by-machine/<machine>/tasks/` on ned-box, written by `transcript-mirror-to-log-store.py` and by the writer script itself just before it removes the task.
+Found by: the overview claim check of 2026-12-01 against commit 6de0b145dfd33253b2ea359c08d8efd87e56ae2e; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/df58e14aa931d51392c00c644ee244233ecc739d-2026-12-01T04-21-10-214343Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - Borne out:
+>   - `nn-systems/handoff/handoff-agent-crash-watcher.py:661,1118-1120`
+>   - `nn-systems/handoff/uncommitted-work-snapshots.py:950-955`
+>   - `nn-systems/handoff/handoff-write-and-check-supervisor.py:702-703` (rsync of the completed tasks to the store), 771, 823
+>   - `scripts/transcript-mirror-to-log-store.py:38,209`
+> - A writer is missing from the list. `nn-systems/handoff/handoff-task-list-close-keep-or-move-answers-check-and-apply.py:282-290` marks tasks completed (`task["status"] = due_task_hook.COMPLETED_TASK_STATUS`), and its docstring (lines 29-40) says that MOVE replaces moved tasks with a new one. The writer script loads and calls it (`nn-systems/handoff/handoff-write-and-check-supervisor.py:66,129-130`).
+> - "once its branch's work is done" is loose. `scripts/clean-worktrees.py:236-238` marks the task completed `when that commit is reachable from origin/main, or when git for-each-ref --contains names no ref holding it`, so a deleted, unmerged branch also closes it. `scripts/clean-worktrees.py:1991` says the same. The open entry E106 already reports this.
+State: open
+
+## E115 — possible problem: an assertion of the overview is contradicted
+
+Claim: The reference-checkout, `~/Projects/nedsnodes` on each machine: fast-forwarded to main by `launch-claude-ubuntu` on ned-box, by `launch-claude-mac` on the Mac, and, at each session-handoff that launches a successor without consulting the user, by every handoff-supervisor that runs from it, by the restart program, and, during an agent-session run from another checkout of the clone, by the `Stop` hook `checkout-freshness-catch-up.py`; put back on main by the reference-checkout leftovers-saving back-on-main program, which pushes any leftovers in it to a `reference-checkout-leftovers-<date>` branch first.
+Found by: the overview claim check of 2026-12-01 against commit 6de0b145dfd33253b2ea359c08d8efd87e56ae2e; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/df58e14aa931d51392c00c644ee244233ecc739d-2026-12-01T04-21-10-214343Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - Borne out:
+>   - `scripts/launch-claude-ubuntu:348` and `scripts/launch-claude-mac:306` (`--reference-pull`)
+>   - `nn-systems/handoff/handoff-supervisor.py:2686-2692`, 3042-3043 (not on an ask-user-before-restart handoff)
+>   - `nn-systems/handoff/handoff-supervisor-restart-onto-main-code-by-relaunch-from-reference-checkout.py:19,277-280`
+>   - `scripts/checkout-freshness-catch-up.py:1977-1982`
+>   - `nn-systems/handoff/handoff-reference-checkout-back-on-main-after-pushing-leftovers-to-a-branch.py:19-29,82`
+> - The Stop hook's condition is incomplete: it also fast-forwards when the agent-session runs in the reference-checkout itself. `scripts/checkout-freshness-catch-up.py:1971-1976`: `if current_branch(root) == "main": # A session seated in the reference copy itself: ff-only ... fast_forward_reference_checkout(root, ...)`.
+> - Searches for `fast_forward_to_origin_main_and_check_or_raise|--reference-pull|fast_forward_reference_checkout` and for `merge --ff-only|pull --ff-only` found no other writer. `scripts/ghi-guide-ask.py:847` fast-forwards only the ghi-guide's agent-home.
+State: open
+
+## E116 — possible problem: an assertion of the overview is contradicted
+
+Claim: `clean-worktrees.py`: the `clean-worktrees` job in the same file and the handoff-supervisor at each session-handoff that arrives during an agent-session and launches a successor; the launchers run it only to report; its commands that delete one named worktree or branch, an agent the first-prompt list sends there.
+Found by: the overview claim check of 2026-12-01 against commit 6de0b145dfd33253b2ea359c08d8efd87e56ae2e; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/df58e14aa931d51392c00c644ee244233ecc739d-2026-12-01T04-21-10-214343Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - Borne out:
+>   - `nn-systems/general-tools/scheduled-jobs-on-each-machine.json:75-87` (`"name": "clean-worktrees"`, `"arguments": ["--remove"]`)
+>   - `nn-systems/handoff/handoff-supervisor.py:2016` (`--remove`), called at 3037-3038
+>   - `scripts/launch-claude-mac:297` and `scripts/launch-claude-ubuntu:337` (`--only-done`)
+>   - `nn-systems/handoff/agent-seat-worktrees-and-branches-with-no-pull-request-first-prompt-list.py:42-44,240`
+> - An entry point is missing: a person or agent who runs `clean-worktrees.py --remove` because a program says to.
+>   - `nn-systems/handoff/uncommitted-work-snapshots.py:1065`, in its `list` command: `"due for deletion — delete with: scripts/clean-worktrees.py --remove"`.
+>   - `scripts/launch-claude-mac:294-296`: the launch report names "the command that removes them ... removal stays a deliberate, separate call".
+> - Searches for `clean-worktrees\.py` over `scripts` and `nn-systems`, tests left out, found no other program that runs it. `scripts/resupervise-seat.py`, `nn-systems/cold-read/cold-read-record-ship.py` and `scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py` only mention it.
+State: open
+
+## E117 — possible problem: an assertion of the overview is contradicted
+
+Claim: `nn-systems/handoff/uncommitted-work-snapshots.py`: the work-snapshot module that hook, the handoff-supervisor and `scripts/clean-worktrees.py` share; design in `nn-systems/handoff/handoff-uncommitted-work-snapshots-across-crashes.tool.design.md`.
+Found by: the overview claim check of 2026-12-01 against commit 329b3a3dc301917b488354a88d56bc57edc73764; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/c335e7dfb0670db321e2323186545a31fa023a87-2026-12-01T18-18-07-987239Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> - The three named programs do load the module: `scripts/uncommitted-work-snapshot-hook.py:31,44`; `nn-systems/handoff/handoff-supervisor.py:271-275`; `scripts/clean-worktrees.py:341-342`. The design file exists.
+> - The list of programs that share it is incomplete. Other programs, two of them in this system, also load it:
+>   - `scripts/worktree-owner-file-read-and-write.py:131-136` `load_uncommitted_work_snapshots_module_once` … `"uncommitted_work_snapshots", REPO_ROOT / "nn-systems" / "handoff" / "uncommitted-work-snapshots.py"`
+>   - `nn-systems/handoff/uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner.py:110` `snapshots = module_loaded_by_path("uncommitted_work_snapshots", ...)`
+>   - `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py:334-335`
+>   - `scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py:847-848`
+>   - `scripts/git-client-side-hooks-post-checkout-new-worktree-owner-file-write.py:98`
+State: open
+
+## E118 — possible problem: an assertion of the overview is contradicted
+
+Claim: `worktree-owner.json`, the owner file, in a worktree's own git directory: written through `worktree-owner-file-read-and-write.py`: for a worktree an agent makes with `scripts/agent-seat-worktree-create-with-owner-file.py`, or Claude Code makes for a subagent, for `claude --worktree` or for the EnterWorktree tool through its `WorktreeCreate` hook `nn-systems/general-tools/agent-seat-worktree-create-with-owner-file-claude-code-worktree-create-hook.py`, which runs it, by `agent-seat-worktree-create-with-owner-file.py`, which runs `git worktree add` with the git hooks turned off; for each other worktree `git worktree add` makes, by the git post-checkout hook `scripts/git-client-side-hooks/post-checkout`, whose program is `scripts/git-client-side-hooks-post-checkout-new-worktree-owner-file-write.py`; for the worktree it makes, by the `restore` command of `uncommitted-work-snapshots.py`; and by `scripts/worktree-owner-file-one-time-backfill-for-existing-worktrees-with-none.py` and the module's `write` command; read through the same module by `clean-worktrees.py`, and through `clean-worktrees.py` by the first-prompt list; deleted by git with the worktree.
+Found by: the overview claim check of 2026-12-01 against commit e0349a11a5c48a877d0decc43f9392316635252c; its report is /home/nedlern/nedsnodes-logs/overview-write-architecture-overview-claim-check-reports/nedsnodes-handoff-architecture-overview/4ca39472cb35f79f98165cdcea465ce4b86ee85a-2026-12-01T19-26-28-680929Z.md.
+Fixed by: regular maintenance, in the overview.
+Goes wrong when: a reader takes the assertion as exact.
+The claim check's evidence:
+> The list of readers leaves out a `Stop` hook that reads the owner file through the module:
+> - `nn-systems/general-tools/agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py:108-109`: "worktree_owner_file = load_module( \"worktree_owner_file_read_and_write\", REPO_ROOT / \"scripts\" / \"worktree-owner-file-read-and-write.py\")"; :218 "owner = worktree_owner_file.worktree_owner_file_read(worktree)"
+> The writers and the other readers are borne out: `scripts/agent-seat-worktree-create-with-owner-file.py:197` ("add = [\"-c\", f\"core.hooksPath={NO_HOOKS_DIRECTORY}\", \"worktree\", \"add\", \"--quiet\"]"), `nn-systems/general-tools/agent-seat-worktree-create-with-owner-file-claude-code-worktree-create-hook.py:39`, `scripts/git-client-side-hooks/post-checkout:19`, `nn-systems/handoff/uncommitted-work-snapshots.py:906` ("owners.worktree_owner_file_write(worktree, owners.OWNER_AGENT_SEAT, agent_seat)"), `scripts/worktree-owner-file-one-time-backfill-for-existing-worktrees-with-none.py` (exists) and `nn-systems/handoff/agent-seat-worktrees-and-branches-with-no-pull-request-first-prompt-list.py:216` ("owner_file = cleaner.owner_file"). Search: `worktree-owner-file-read-and-write|worktree_owner|owner_file` in Python files outside tests.
 State: open

@@ -10,7 +10,7 @@ before its first caller is listed once the caller exists; a caller may pass a
 per-file cache so unchanged files are not parsed again.
 
 Output lines are `<file>\t<kind>\t<name>`. Exit 0 with no output when nothing is new;
-exit 2, naming the git command, when git cannot answer.
+exit 2 if git cannot answer or a changed source could not be searched.
 """
 
 import argparse
@@ -24,9 +24,9 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
@@ -72,6 +72,11 @@ MAIN_TOKEN_PATTERN = re.compile(rb"[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+
 
 class GitFailure(Exception):
     pass
+
+
+class SourcesNotSearched(GitFailure):
+    """Files that could not be searched leave the list of names incomplete. A GitFailure, because every
+    caller that stops when git cannot answer must stop for this too."""
 
 
 def git_failure_text(subcommand: str, outcome: str, stderr: str = "") -> str:
@@ -145,10 +150,7 @@ def main_token_set(checkout: Path, main_commit: str):
 
 
 def python_top_level_names(text: str):
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
-        return []
+    tree = ast.parse(text)
     names = []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -180,22 +182,48 @@ def glossary_terms(text: str):
     return {match.group(1).strip() for match in GLOSSARY_ENTRY_PATTERN.finditer(text)}
 
 
-def every_glossary_term(checkout: Path):
+def naming_reference_text(checkout, path, unchecked):
+    try:
+        return (checkout / path).read_text()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError) as error:
+        if unchecked is not None:
+            unchecked[path] = str(error)
+        elif isinstance(error, UnicodeDecodeError):
+            raise
+        return ""
+
+
+def is_naming_reference(path):
+    return path == ORDINARY_HYPHENATED_WORDS_LIST_PATH or path.endswith(GLOSSARY_FILE_SUFFIX)
+
+
+def sources_not_searched_text(unchecked, whose_names):
+    """Name each file that could not be searched and say what to do about it."""
+    lines = [f"Could not search {path}: {reason}" for path, reason in sorted(unchecked.items())]
+    lines.append(f"Each file above could not be read or parsed, so the list of {whose_names} new shared names may be "
+                 "incomplete.")
+    if any(is_naming_reference(path) for path in unchecked):
+        lines.append("A glossary or the ordinary-hyphenated-words list is among them, and either may exempt a "
+                     "hyphenated phrase, so no hyphenated phrase is listed.")
+    return "\n".join(lines + [
+        "If every file above is yours to change, fix each one so that it opens, is valid UTF-8 and, for a Python "
+        "file, parses. Then run the same command again.",
+        "Otherwise, tell the agent that dispatched you, or the user if none did, which files are not yours to "
+        "change, and wait for the answer before fixing any of them."])
+
+
+def every_glossary_term(checkout: Path, unchecked=None):
     terms = set()
     for path in git_output.nul_separated_fields(
             git(["ls-files", "-z", f"*{GLOSSARY_FILE_SUFFIX}"], checkout)):
-        try:
-            terms.update(term.lower() for term in glossary_terms((checkout / path).read_text()))
-        except OSError:
-            continue
+        terms.update(term.lower() for term in glossary_terms(naming_reference_text(checkout, path, unchecked)))
     return terms
 
 
-def ordinary_hyphenated_words(checkout: Path):
-    try:
-        text = (checkout / ORDINARY_HYPHENATED_WORDS_LIST_PATH).read_text()
-    except OSError:
-        return set()
+def ordinary_hyphenated_words(checkout: Path, unchecked=None):
+    text = naming_reference_text(checkout, ORDINARY_HYPHENATED_WORDS_LIST_PATH, unchecked)
     return set(ORDINARY_HYPHENATED_WORD_LINE_PATTERN.findall(text))
 
 
@@ -255,20 +283,24 @@ def names_used_in_other_files(names_and_files, checkout: Path):
             if files_mentioning.get(name, set()) - defining_files[name]}
 
 
-def new_shared_names(checkout: Path, already_reported=frozenset(), file_cache=None):
+def new_shared_names(checkout: Path, already_reported=frozenset(), file_cache=None, unchecked=None):
     """Find the branch's new shared names.
 
     already_reported holds "kind\\tname" keys the caller has already shown, which are
     skipped before the costly checks. file_cache maps a path to its content digest and
-    candidates, and is updated in place. Returns sorted (file, kind, name) triples.
+    candidates, and is updated in place. When provided, unchecked collects path-specific errors;
+    when not, a source that could not be searched raises SourcesNotSearched, so a caller never gets a
+    partial list it cannot tell from a whole one. Returns sorted (file, kind, name) triples.
     """
     file_cache = {} if file_cache is None else file_cache
     main_commit = git(["rev-parse", MAIN_REF], checkout).strip()
     merge_base = git(["merge-base", "HEAD", MAIN_REF], checkout).strip()
     main_paths = set(git_output.nul_separated_fields(
         git(["ls-tree", "-r", "--name-only", "-z", main_commit], checkout)))
-    known_terms = every_glossary_term(checkout)
-    exempt_phrases = ordinary_hyphenated_words(checkout)
+    collector = {} if unchecked is None else unchecked
+    known_terms = every_glossary_term(checkout, collector)
+    exempt_phrases = ordinary_hyphenated_words(checkout, collector)
+    filters_incomplete = bool(collector)
     paths = changed_files(checkout, merge_base)
 
     found = []
@@ -276,30 +308,33 @@ def new_shared_names(checkout: Path, already_reported=frozenset(), file_cache=No
     for path in paths:
         if path not in main_paths:
             found.append((path, KIND_FILE_PATH, path))
+        if PurePosixPath(path).suffix not in (".md", ".py"):
+            continue
         try:
             content = (checkout / path).read_bytes()
-        except OSError:
+            # Older cache entries could contain empty results for files that never parsed.
+            digest = hashlib.sha256(b"parsed-source\0" + content + main_commit.encode()).hexdigest()
+            cached = file_cache.get(path)
+            if cached and cached.get("digest") == digest:
+                file_candidates = [tuple(pair) for pair in cached["candidates"]]
+            else:
+                file_candidates = candidates_in_file(path, content.decode(), checkout, main_commit)
+                file_cache[path] = {"digest": digest, "candidates": [list(pair) for pair in file_candidates]}
+        except (OSError, ValueError, SyntaxError) as error:
+            file_cache.pop(path, None)
+            collector[path] = str(error)
             continue
-        digest = hashlib.sha256(content + main_commit.encode()).hexdigest()
-        cached = file_cache.get(path)
-        if cached and cached.get("digest") == digest:
-            file_candidates = [tuple(pair) for pair in cached["candidates"]]
-        else:
-            try:
-                text = content.decode()
-            except UnicodeDecodeError:
-                text = ""
-            file_candidates = candidates_in_file(path, text, checkout, main_commit) if text else []
-            file_cache[path] = {"digest": digest, "candidates": [list(pair) for pair in file_candidates]}
         for kind, name in file_candidates:
             if f"{kind}\t{name}" in already_reported:
                 continue
             if kind == KIND_MARKDOWN_HYPHENATED_PHRASE and (
-                    name in known_terms or listed_word_or_its_form(name, exempt_phrases)):
+                    filters_incomplete or name in known_terms or listed_word_or_its_form(name, exempt_phrases)):
                 continue
             candidates.append((path, kind, name))
     for stale in set(file_cache) - set(paths):
         del file_cache[stale]
+    if unchecked is None and collector:
+        raise SourcesNotSearched(sources_not_searched_text(collector, "the branch's"))
 
     if candidates:
         on_main = main_token_set(checkout, main_commit)
@@ -318,11 +353,18 @@ def new_shared_names_in_files_changed_since(checkout: Path, base_commit: str, co
     name base_commit's tree already holds, such as one a pull request added before its fix-round.
 
     Contents are read from the checkout's files, as new_shared_names() reads them, so commit should be
-    what the checkout has checked out. Raises GitFailure when git cannot answer.
+    what the checkout has checked out. Raises GitFailure when git cannot answer, and its subclass
+    SourcesNotSearched when a changed file, a glossary or the ordinary-hyphenated-words list could not be
+    searched; a file outside the change that could not be searched stops nothing.
     """
     changed = set(git_output.nul_separated_fields(
         git(["diff", "-z", "--name-only", "--diff-filter=AMR", base_commit, commit], checkout)))
-    names = [triple for triple in new_shared_names(checkout) if triple[0] in changed]
+    unchecked = {}
+    names = [triple for triple in new_shared_names(checkout, unchecked=unchecked) if triple[0] in changed]
+    unchecked = {path: reason for path, reason in unchecked.items()
+                 if path in changed or is_naming_reference(path)}
+    if unchecked:
+        raise SourcesNotSearched(sources_not_searched_text(unchecked, "the round's"))
     if not names:
         return []
     base_paths = set(git_output.nul_separated_fields(
@@ -365,13 +407,16 @@ def main() -> int:
     arguments = parser.parse_args()
     try:
         checkout = Path(git(["rev-parse", "--show-toplevel"], Path(arguments.checkout)).strip())
-        names = new_shared_names(checkout)
+        unchecked = {}
+        names = new_shared_names(checkout, unchecked=unchecked)
     except GitFailure as failure:
         print(f"new-shared-names-in-changed-files-list: {failure}", file=sys.stderr)
         return 2
     for path, kind, name in names:
         print(f"{path}\t{kind}\t{name}")
-    return 0
+    if unchecked:
+        print(sources_not_searched_text(unchecked, "the branch's"), file=sys.stderr)
+    return 2 if unchecked else 0
 
 
 if __name__ == "__main__":

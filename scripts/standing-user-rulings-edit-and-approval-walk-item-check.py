@@ -16,14 +16,14 @@ Usage:
   --repository-checkout  default the checkout this file is in; its origin/main gives each stored tag the name the
             index file shows, as the index program's option of the same name does.
 
-This is the lookup of the ruling-agent design, docs/issues/2118-ruling-agent-keeps-user-rulings-checks-approval-
+This is the lookup of the ruling-guide design, docs/issues/2118-ruling-agent-keeps-user-rulings-checks-approval-
 walk.md, section "The store, the lookup and the index file": tags and key phrases in, standing entries out, newest
 first. It opens the store read-only and needs no model; judging whether an entry bears on a question is
-ruling-agent's prompt's work, not this program's. The write commands and the approval-walk item check that the
+ruling-guide's prompt's work, not this program's. The write commands and the approval-walk item check that the
 design gives this file are later parts of its build order.
 
 An entry matches when it carries any given tag or contains any given phrase. Only standing entries are returned.
-When an entry found is in a pair that ruling-agent's prompt linked, the other entry of every such pair is returned
+When an entry found is in a pair that ruling-guide's prompt linked, the other entry of every such pair is returned
 too, when it is standing, marked with the pair's id and state.
 
 OUTPUT. JSON Lines on stdout. The first line: {"lookup_store": ..., "tags": [...], "phrases": [...],
@@ -57,7 +57,7 @@ EXIT_OK, EXIT_COULD_NOT_RUN = 0, 2
 
 NOTHING_TO_LOOK_UP_INSTRUCTIONS = (
     "Run it again with one or more --tag or --phrase options, each repeatable, for example:\n"
-    f"  python3 {Path(__file__).resolve()} lookup --tag 'GHI 2118' --phrase 'ruling-agent'")
+    f"  python3 {Path(__file__).resolve()} lookup --tag 'GHI 2118' --phrase 'ruling-guide'")
 EMPTY_PHRASE_INSTRUCTIONS = (
     "Run it again with every --phrase holding at least one word; drop each --phrase that is empty or only spaces.")
 STORE_MISSING_INSTRUCTIONS_TEMPLATE = (

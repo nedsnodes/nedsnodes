@@ -37,21 +37,21 @@ _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
 CHECK_SCRIPT = Path(__file__).with_name("dangling-path-citation-check.py")
 LINT_SCRIPT = Path(__file__).with_name("md-drift-lint.py")
 LINT_OVERVIEW_PATH_MODULE = Path(__file__).with_name(
-    "architecture-overview-path-template-and-checked-against-commit-reader-common.py")
+    "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 GIT_OUTPUT_MODULE = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-                     / "git-machine-readable-output-runner-and-parser-common.py")
+                     / "git_machine_readable_output_runner_and_parser__common.py")
 NEXT_STEP_LINES_MODULE = GIT_OUTPUT_MODULE.with_name(
-    "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
-REPOSITORY_NAMES_MODULE = GIT_OUTPUT_MODULE.with_name("github-repository-name-and-name-before-project-rename-common.py")
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
+REPOSITORY_NAMES_MODULE = GIT_OUTPUT_MODULE.with_name("github_repository_name_and_name_before_project_rename__common.py")
 
 failures = []
 
@@ -134,6 +134,57 @@ def commit_change(root: Path, relative: str, text: str, executable=False):
         path.chmod(0o755)
     git(root, "add", "-A")
     git(root, "commit", "-qm", f"change {relative}")
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace)
+    build_repository(root)
+    (root / "docs/bad.txt").write_bytes(b"scripts/already-here.py\xff\n")
+    (root / "docs/good.md").write_text("See `scripts/already-here.py`.\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "citations")
+    base = git(root, "rev-parse", "HEAD").stdout.strip()
+    git(root, "rm", "-q", "scripts/already-here.py")
+    git(root, "commit", "-qm", "remove cited file")
+    code, out, err = run_check(root, base, "--only-citations-of-removed-paths")
+    check("an unreadable candidate for a removed path is named beside the confirmed citation",
+          code == 2 and "docs/bad.txt" in err and "docs/good.md:1:" in out, (code, out, err))
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace)
+    base = build_repository(root)
+    (root / "docs/bad.txt").write_bytes(b"bad\xff\n")
+    (root / "docs/picture.bin").write_bytes(b"\x00\xff")
+    (root / "docs/good.md").write_text("See `scripts/does-not-exist.py`.\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "changed files")
+    code, out, err = run_check(root, base)
+    check("changed text that cannot be decoded leaves other findings visible and binary files alone",
+          code == 2 and "docs/bad.txt" in err and "docs/picture.bin" not in err
+          and "docs/good.md:1:" in out, (code, out, err))
+
+
+with tempfile.TemporaryDirectory() as workspace:
+    root = Path(workspace)
+    build_repository(root)
+    (root / "scripts/undecodable.py").write_bytes(b"# \xff\n")
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\n")
+    base = git(root, "rev-parse", "HEAD").stdout.strip()
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\nSee `scripts/already-here.py`.\n")
+    code, out, err = run_check(root, base)
+    check("an unreadable script a Markdown file cites leaves the check of its changed lines complete",
+          code == 0 and "Could not check" not in err, (code, out, err))
+    commit_change(root, "docs/citing.md", "Run `scripts/undecodable.py --flag`.\nSee `scripts/absent.py`.\n")
+    code, out, err = run_check(root, base)
+    check("a dangling path beside a citation of an unreadable script is still found",
+          code == 1 and "docs/citing.md:2:" in out, (code, out, err))
+    (root / "docs/undecodable.md").write_bytes(b"\xff\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "undecodable Markdown")
+    code, out, err = run_check(root, base)
+    check("a changed Markdown file that cannot be decoded is still reported as unchecked",
+          code == 2 and "docs/undecodable.md" in err and "scripts/undecodable.py" not in err, (code, out, err))
 
 
 with tempfile.TemporaryDirectory() as workspace:
@@ -482,6 +533,11 @@ echo hello
     code, out, err = run_check(root, base)
     check("a -test.py name the replaced list never held is exempt forward too",
           "absent-under-another-test-name" not in out, f"{code} {out!r} {err!r}")
+    commit_change(root, "scripts/some_other_program__common__test.py",
+                  'FIXTURE = "scripts/absent-under-a-double-underscore-test-name.py"\n')
+    code, out, err = run_check(root, base)
+    check("a __test.py name, outside a tests directory, is exempt forward",
+          "absent-under-a-double-underscore-test-name" not in out, f"{code} {out!r} {err!r}")
     commit_change(root, "scripts/subsystem/tests/subsystem-test-fixture.py",
                   'FIXTURE = "scripts/absent-under-a-tests-directory.py"\n')
     code, out, err = run_check(root, base)
@@ -927,7 +983,7 @@ echo hello
     # FORWARD: the placeholder is in the MIDDLE, so the token's first
     # component is a real directory of this repository and its ending is a
     # real extension, and nothing else would refuse it. Two live lines of
-    # nn-systems/cold-read/cold-read-cell-common.py are written exactly so.
+    # nn-systems/cold-read/cold_read_cell__common.py are written exactly so.
     git(root, "checkout", "-q", "-b", "placeholder-forward", base)
     commit_change(root, "scripts/illustrates-shapes.py",
                   "# a program of the shape <system>/scripts/absent-illustration.py\n"

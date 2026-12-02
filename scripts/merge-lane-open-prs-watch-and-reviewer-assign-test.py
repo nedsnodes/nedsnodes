@@ -43,6 +43,15 @@ import threading
 import time
 from pathlib import Path
 
+# Before anything runs git: the conflict-message cases `git init` scratch repositories, which a
+# variable that redirects git would send into another repository.
+_git_environment_fixture_spec = importlib.util.spec_from_file_location(
+    "git_redirecting_environment_removal_test_fixture",
+    Path(__file__).resolve().with_name("git-redirecting-environment-removal-test-fixture.py"))
+_git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
+_git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
+_git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
+
 WATCH_SCRIPT = Path(__file__).with_name("merge-lane-open-prs-watch-and-reviewer-assign.py")
 
 _spec = importlib.util.spec_from_file_location("watch_open_pull_requests",
@@ -1952,11 +1961,13 @@ class PollOnceMachine:
         self.merge_queue_program_exit = 0
         self.merge_queue_program_output = ""
         self.merge_queue_program_sleep = 0
+        self.merge_queue_program_tokens = scratch / "fake-merge-queue-program-tokens.txt"
 
     def fake_merge_queue_program_write(self):
         self.merge_queue_program.write_text(
-            "import sys, time\n"
+            "import os, sys, time\n"
             f"open({str(self.merge_queue_program_calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            f"open({str(self.merge_queue_program_tokens)!r}, 'a').write(os.environ.get('GH_TOKEN', '') + '\\n')\n"
             f"time.sleep({self.merge_queue_program_sleep})\n"
             f"print({self.merge_queue_program_output!r}, end='')\n"
             f"sys.exit({self.merge_queue_program_exit})\n", encoding="utf-8")
@@ -2583,6 +2594,22 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
           and f"--merge-queue-file {machine.merge_queue_file}" in calls[0] and silent(machine, code),
           f"{code} {calls} {machine.tasks_read()} {machine.event_lines()} {machine.output!r} {machine.errors!r}")
 
+    machine = machine_for("merge-batch-then-conflict-check", WAITING_MERGE_QUEUE_LINE + "\n")
+    seen = []
+    original_sent = watcher_module.waiting_pull_request_conflict_messages_sent
+    watcher_module.waiting_pull_request_conflict_messages_sent = (
+        lambda checkout, repo, token, pull_requests, state: seen.append(
+            (checkout, [pull_request["number"] for pull_request in pull_requests],
+             len(machine.merge_queue_program_call_lines()))) or [])
+    try:
+        code = machine.run(assignment_options=["--merge-lane-pr-review-assignments-file", str(machine.assignments),
+                                               "--waiting-pull-request-conflict-messages"])
+    finally:
+        watcher_module.waiting_pull_request_conflict_messages_sent = original_sent
+    check("--poll-once with --waiting-pull-request-conflict-messages runs the conflict check once, in the "
+          "checkout it runs from, on the polled pull requests, after the merge batch start",
+          code == 0 and seen == [(watcher_module.WATCHER_CHECKOUT, [1], 1)], f"{code} {seen}")
+
     machine = machine_for("merge-batch-nothing-waiting",
                           f"MERGED 7 {'b' * 40}\n{'HOLD-why ' + WAITING_MERGE_QUEUE_LINE}\n# a comment\n")
     code = machine.run()
@@ -2590,6 +2617,14 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
           "task, no event and no output, so merge-lane-2 is not told anything",
           not machine.merge_queue_program_call_lines() and silent(machine, code),
           f"{code} {machine.merge_queue_program_call_lines()} {machine.tasks_read()} {machine.output!r}")
+
+    machine = machine_for("merge-batch-died-after-its-last-line-merged", f"MERGED 7 {'b' * 40}\n")
+    machine.merge_batches.mkdir(exist_ok=True)
+    (machine.merge_batches / "merge-batch-merge-in-progress.txt").write_text("pull request 7\n")
+    machine.run()
+    check("with no line waiting, a merge batch's in-progress file still makes the poll run "
+          "merge-batch-start, so a batch that died after its last line merged reports DIED MID-MERGE",
+          len(machine.merge_queue_program_call_lines()) == 1, machine.merge_queue_program_call_lines())
 
     machine = machine_for("merge-batch-already-running", WAITING_MERGE_QUEUE_LINE + "\n")
     machine.merge_queue_program = watcher_module.MERGE_QUEUE_PROGRAM
@@ -2644,27 +2679,297 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
           and "cannot be read" in tasks[0]["subject"]
           and str(machine.merge_queue_file) in tasks[0]["description"], f"{code} {tasks}")
 
+    def calls(machine):
+        return len(machine.merge_queue_program_call_lines())
+
     machine = machine_for("merge-batch-stacked-line-waits", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    stacked = dict(poll_once_pull_request(7), base_branch="branch-1")
+    machine.poll = [poll_once_pull_request(1), stacked]
     machine.run()
     code = machine.run()
-    check("a line still waiting on a second poll, with the queue file and the open pull requests "
-          "unchanged, as a stacked line the first batch passed over is, starts no second batch",
-          len(machine.merge_queue_program_call_lines()) == 1 and silent(machine, code),
-          f"{code} {machine.merge_queue_program_call_lines()} {machine.tasks_read()} {machine.output!r}")
-    machine.poll = []
-    code = machine.run()
-    check("once an open pull request leaves the open list, as the stacked line's parent does when it "
-          "merges, the next poll starts a batch again",
-          len(machine.merge_queue_program_call_lines()) == 2 and code == 0,
-          f"{code} {machine.merge_queue_program_call_lines()}")
+    check("a line still waiting on a second poll, with nothing it is decided by changed, as a "
+          "stacked line the first batch passed over is, starts no second batch",
+          calls(machine) == 1 and code == 0,
+          f"{code} {machine.merge_queue_program_call_lines()} {machine.tasks_read()}")
+    machine.poll = [poll_once_pull_request(1, head="b"), stacked, poll_once_pull_request(2)]
+    machine.run()
+    check("a new head or a newly opened pull request that the waiting line is not decided by "
+          "starts no batch", calls(machine) == 1, machine.merge_queue_program_call_lines())
+    machine.poll = [stacked, poll_once_pull_request(2)]
+    machine.run()
+    check("once the pull request whose branch is the stacked line's base leaves the open list, as "
+          "it does when it merges, the next poll starts a batch again",
+          calls(machine) == 2, machine.merge_queue_program_call_lines())
+    machine.poll = [dict(stacked, base_branch="main")]
+    machine.run()
+    check("a waiting pull request retargeted to main with its head unchanged starts a batch",
+          calls(machine) == 3, machine.merge_queue_program_call_lines())
     with machine.merge_queue_file.open("a", encoding="utf-8") as queue:
         queue.write(f"8 {'c' * 40} 2026-11-26T06:00:00Z nedlern (approved)\n")
+    machine.run()
+    check("a waiting line appended to the queue file makes the next poll start a batch again",
+          calls(machine) == 4, machine.merge_queue_program_call_lines())
+    before = calls(machine)
+    machine.run()
+    without_in_progress_file = calls(machine) - before
+    machine.merge_batches.mkdir(exist_ok=True)
+    (machine.merge_batches / "merge-batch-merge-in-progress.txt").write_text("pull request 7\n")
+    before = calls(machine)
+    machine.run()
+    check("a merge batch's in-progress file makes the next poll run merge-batch-start, though the "
+          "poll before it, with the same inputs, ran none, so a batch that died reports DIED MID-MERGE",
+          (without_in_progress_file, calls(machine) - before) == (0, 1),
+          f"{without_in_progress_file} {calls(machine) - before}")
+    check("merge-batch-start runs with the watcher's token as GH_TOKEN",
+          machine.merge_queue_program_tokens.read_text(encoding="utf-8").splitlines()
+          == [FIXTURE_TOKEN] * 5,
+          # Never the token itself: without the fix the child sees the caller's real GH_TOKEN.
+          [token == FIXTURE_TOKEN for token in
+           machine.merge_queue_program_tokens.read_text(encoding="utf-8").splitlines()])
+
+    machine = machine_for("merge-batch-line-held-and-appended-again", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    machine.run()
+    for appended in (f"HOLD-why {WAITING_MERGE_QUEUE_LINE}", WAITING_MERGE_QUEUE_LINE):
+        with machine.merge_queue_file.open("a", encoding="utf-8") as queue:
+            queue.write(appended + "\n")
+        machine.run()
+    calls_once_appended_again = calls(machine)
+    machine.run()
+    check("the same approved line appended again after a HOLD- line, as when the hold clears, starts "
+          "one batch, and the poll after it starts none",
+          calls_once_appended_again == 2 and calls(machine) == 2,
+          f"{calls_once_appended_again} {machine.merge_queue_program_call_lines()}")
+
+    for name, other_line, other_output, expected in (
+            ("merge-batch-line-held-in-place-and-released", "", None, [1, 1, 2, 2]),
+            ("merge-batch-line-held-while-another-waits-and-no-batch-starts",
+             WAITING_MERGE_QUEUE_LINE.replace("7", "8", 1) + "\n",
+             "", [1, 2, 3, 3])):
+        started = "STARTED: a merge batch; its log is merge-batch.log\n"
+        machine = machine_for(name, WAITING_MERGE_QUEUE_LINE + "\n" + other_line)
+        counts = []
+        for prefix in ("", "HOLD-why ", "", ""):
+            machine.merge_queue_file.write_text(f"{prefix}{WAITING_MERGE_QUEUE_LINE}\n{other_line}", encoding="utf-8")
+            machine.merge_queue_program_output = other_output if prefix and other_output is not None else started
+            machine.run()
+            counts.append(calls(machine))
+        check(f"{name}: a line held in place and released starts one batch again, and the poll after "
+              "it starts none", counts == expected, f"{counts}")
+
+    machine = machine_for("merge-batch-start-forgotten-after-the-poll's-state-write", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    machine.run()
+    machine.merge_queue_file.write_text(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n", encoding="utf-8")
+    saved_write = watcher_module.poll_state_write
+    writes = []
+
+    def write_counted(path, state):
+        writes.append("merge_batch_started_for" in state)
+        saved_write(path, state)
+
+    watcher_module.poll_state_write = write_counted
+    try:
+        code = machine.run()
+    finally:
+        watcher_module.poll_state_write = saved_write
+    check("a poll that sees other inputs forgets the last merge batch start in a state write after "
+          "the poll's own", code == 0 and writes == [True, False], f"{code} {writes}")
+
+    other_line = WAITING_MERGE_QUEUE_LINE.replace("7", "8", 1)
+    machine = machine_for("merge-batch-start-not-forgotten", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    machine.run()
+    machine.merge_queue_file.write_text(f"{WAITING_MERGE_QUEUE_LINE}\n{other_line}\n", encoding="utf-8")
+
+    def write_refused_once_it_forgets_the_start(path, state):
+        if "merge_batch_started_for" not in state:
+            raise OSError("disk full")
+        saved_write(path, state)
+
+    watcher_module.poll_state_write = write_refused_once_it_forgets_the_start
+    try:
+        code = machine.run()
+    finally:
+        watcher_module.poll_state_write = saved_write
+    tasks = machine.tasks_read()
+    check("a merge batch start that cannot be forgotten in the state file makes --poll-once exit 1, "
+          "opens one task, and still runs merge-batch-start for the lines that wait",
+          code == 1 and len(tasks) == 1
+          and "forget the last merge batch start" in tasks[0]["subject"]
+          and "disk full" in tasks[0]["description"] and calls(machine) == 2,
+          f"{code} {tasks} {machine.merge_queue_program_call_lines()}")
+
+    machine = machine_for("merge-queue-lock-held-while-the-poll-delivers-events", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.poll = [poll_once_pull_request(1), poll_once_pull_request(2)]
+    ran = threading.Thread(target=machine.run)
+    with open(f"{machine.merge_queue_file}.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        ran.start()
+        deadline = time.monotonic() + 10
+        while not machine.task_files() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        tasks_while_held = machine.tasks_read()
+        calls_while_held = calls(machine)
+    ran.join(30)
+    check("a poll that finds the merge queue file's lock held records and delivers its events before "
+          "it waits on that lock, and starts the merge batch once the lock is free",
+          len(tasks_while_held) == 1 and calls_while_held == 0 and not ran.is_alive()
+          and calls(machine) == 1, f"{tasks_while_held} {calls_while_held} {calls(machine)}")
+
+    machine = machine_for("merge-queue-line-held-during-event-delivery", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    saved_append = watcher_module.event_lines_append
+
+    def append_while_the_line_is_put_on_hold(path, lines, now):
+        machine.merge_queue_file.write_text(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n", encoding="utf-8")
+        saved_append(path, lines, now)
+
+    watcher_module.event_lines_append = append_while_the_line_is_put_on_hold
+    try:
+        machine.run()
+    finally:
+        watcher_module.event_lines_append = saved_append
+    calls_after_the_hold = calls(machine)
+    machine.merge_queue_file.write_text(WAITING_MERGE_QUEUE_LINE + "\n", encoding="utf-8")
+    machine.run()
+    check("a line put on hold while the poll delivers its events starts no merge batch, and once the "
+          "same approval is back the next poll starts one",
+          calls_after_the_hold == 0 and calls(machine) == 1,
+          f"{calls_after_the_hold} {machine.merge_queue_program_call_lines()}")
+
+    machine = machine_for("merge-queue-hold-cleared-during-event-delivery", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
+    machine.run()
+    with machine.merge_queue_file.open("a", encoding="utf-8") as queue:
+        queue.write(f"HOLD-why {WAITING_MERGE_QUEUE_LINE}\n")
+
+    def append_while_the_hold_clears(path, lines, now):
+        with machine.merge_queue_file.open("a", encoding="utf-8") as queue:
+            queue.write(WAITING_MERGE_QUEUE_LINE + "\n")
+        saved_append(path, lines, now)
+
+    watcher_module.event_lines_append = append_while_the_hold_clears
+    try:
+        machine.run()
+    finally:
+        watcher_module.event_lines_append = saved_append
+    calls_once_cleared = calls(machine)
+    machine.run()
+    check("a hold no poll saw, cleared while the poll delivers its events by appending the same "
+          "approval again, starts one merge batch, and the poll after it starts none",
+          calls_once_cleared == 2 and calls(machine) == 2,
+          f"{calls_once_cleared} {machine.merge_queue_program_call_lines()}")
+
+    for option in ("--merge-batches-directory", "--merge-program-outputs-directory"):
+        machine = machine_for(f"merge-batch-only{option}", f"MERGED 7 {'b' * 40}\n")
+        machine.merge_batches.mkdir()
+        errors = io.StringIO()
+        saved_module = watcher_module.merge_queue_program_module
+        saved_fetch = watcher_module.fetch_open_pull_requests
+
+        def module_whose_default_batches_directory_is_the_scratch_one():
+            module = saved_module()
+            module.DEFAULT_MERGE_BATCHES_DIRECTORY = machine.merge_batches
+            return module
+
+        (machine.merge_batches / "merge-batch-merge-in-progress.txt").write_text("pull request 7\n")
+        watcher_module.merge_queue_program_module = module_whose_default_batches_directory_is_the_scratch_one
+        watcher_module.fetch_open_pull_requests = lambda _repo, _token: ([], None)
+        machine.fake_merge_queue_program_write()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code = watcher_module.main([
+                    "--poll-once", "--token-file", str(token_file),
+                    "--poll-once-directory", str(machine.directory),
+                    "--task-list-directory", str(machine.tasks),
+                    "--needs-a-look-directory", str(machine.notices),
+                    "--merge-queue-file", str(machine.merge_queue_file),
+                    "--merge-queue-program", str(machine.merge_queue_program),
+                    "--merge-lane-pr-review-assignments-file", str(machine.assignments),
+                    option, str(machine.merge_batches)])
+        finally:
+            watcher_module.merge_queue_program_module = saved_module
+            watcher_module.fetch_open_pull_requests = saved_fetch
+        check(f"{option} given without the other directory option exits 2 saying so, and runs no "
+              "merge-batch-start, though a merge batch left its in-progress file",
+              code == 2 and "must be given together" in errors.getvalue() and calls(machine) == 0,
+              f"{code} {errors.getvalue()!r} {machine.merge_queue_program_call_lines()}")
+
+    machine = machine_for("merge-batch-not-started-is-asked-again", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.run()
     code = machine.run()
-    check("a line appended to the queue file makes the next poll start a batch again",
-          len(machine.merge_queue_program_call_lines()) == 3 and code == 0,
-          f"{code} {machine.merge_queue_program_call_lines()}")
+    check("a merge-batch-start that starts nothing, as ALREADY RUNNING or STOPPED do quietly, is "
+          "not recorded, so the next poll runs it again",
+          calls(machine) == 2 and silent(machine, code),
+          f"{code} {machine.merge_queue_program_call_lines()} {machine.output!r}")
+
+    machine = machine_for("merge-batch-poll-failed", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.poll = "HTTP 502"
+    machine.run()
+    check("a run whose GitHub poll failed starts no merge batch, since the batch reads GitHub too",
+          calls(machine) == 0, machine.merge_queue_program_call_lines())
+
+    machine = machine_for("merge-queue-not-utf-8", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_file.write_bytes(b"\xff\n")
+    code = machine.run()
+    tasks = machine.tasks_read()
+    check("a merge queue file that is not UTF-8 starts nothing, makes --poll-once exit 1 and opens "
+          "one task naming the file",
+          code == 1 and calls(machine) == 0 and len(tasks) == 1
+          and "cannot be read" in tasks[0]["subject"]
+          and str(machine.merge_queue_file) in tasks[0]["description"], f"{code} {tasks}")
+
+    machine = machine_for("merge-batch-start-cannot-spawn", WAITING_MERGE_QUEUE_LINE + "\n")
+    saved_run = watcher_module.subprocess.run
+
+    def spawn_refused(command, **keywords):
+        if "merge-batch-start" in command:
+            raise BlockingIOError("[Errno 11] Resource temporarily unavailable")
+        return saved_run(command, **keywords)
+
+    watcher_module.subprocess.run = spawn_refused
+    try:
+        code = machine.run()
+    finally:
+        watcher_module.subprocess.run = saved_run
+    tasks = machine.tasks_read()
+    check("a merge-batch-start that cannot be spawned makes --poll-once exit 1 and open one task",
+          code == 1 and len(tasks) == 1 and "merge-batch-start failed" in tasks[0]["subject"]
+          and "Resource temporarily unavailable" in tasks[0]["description"], f"{code} {tasks}")
+
+    machine = machine_for("merge-queue-program-cannot-load", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.poll = [poll_once_pull_request(1), poll_once_pull_request(2)]
+    saved_module = watcher_module.merge_queue_program_module
+
+    def load_refused():
+        raise SyntaxError("invalid syntax")
+
+    watcher_module.merge_queue_program_module = load_refused
+    try:
+        code = machine.run()
+    finally:
+        watcher_module.merge_queue_program_module = saved_module
+    tasks = [task for task in machine.tasks_read() if "cron job failed" in task["subject"]]
+    check("a merge queue program that cannot be loaded makes --poll-once exit 1 and open one task, "
+          "after the poll has recorded its events",
+          code == 1 and len(tasks) == 1 and "cannot be loaded" in tasks[0]["subject"]
+          and "invalid syntax" in tasks[0]["description"]
+          and any("OPENED" in line for line in machine.event_lines()),
+          f"{code} {tasks} {machine.event_lines()}")
+
+    machine = machine_for("merge-batch-state-unusable", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.state_path.write_text("not json", encoding="utf-8")
+    code = machine.run()
+    tasks = machine.tasks_read()
+    check("an unusable state file's task says that no merge batch starts until it is repaired",
+          code == 1 and len(tasks) == 1
+          and "No merge batch starts until this is repaired" in tasks[0]["description"],
+          f"{code} {tasks}")
 
     machine = machine_for("merge-batch-start-not-recorded", WAITING_MERGE_QUEUE_LINE + "\n")
+    machine.merge_queue_program_output = "STARTED: a merge batch; its log is merge-batch.log\n"
     saved_write = watcher_module.poll_state_write
 
     def write_refused_once_it_records_a_start(path, state):
@@ -2683,28 +2988,340 @@ def run_poll_once_merge_batch_start_cases(scratch_root, token_file):
           code == 1 and len(tasks) == 1 and "record the merge batch start" in tasks[0]["subject"]
           and "disk full" in tasks[0]["description"], f"{code} {tasks}")
 
-    machine = machine_for("merge-queue-size-unreadable", WAITING_MERGE_QUEUE_LINE + "\n")
-    saved_getsize = watcher_module.os.path.getsize
 
-    def getsize_refused(path):
-        if Path(path) == machine.merge_queue_file:
-            raise OSError("input/output error")
-        return saved_getsize(path)
+class ConflictRepositories:
+    """An origin repository and a checkout cloned from it before the pull requests' commits exist,
+    so the conflict check must fetch them by commit."""
 
-    watcher_module.os.path.getsize = getsize_refused
+    IDENTITY = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def __init__(self, scratch):
+        self.origin = scratch / "origin"
+        self.checkout = scratch / "checkout"
+        self.git(scratch, "init", "-q", "-b", "main", str(self.origin))
+        self.git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+        (self.origin / "shared.txt").write_text("one\ntwo\nthree\nfour\nfive\n", encoding="utf-8")
+        self.git(self.origin, "add", ".")
+        self.git(self.origin, "commit", "-q", "-m", "base")
+        self.git(scratch, "clone", "-q", str(self.origin), str(self.checkout))
+
+    def git(self, where, *arguments):
+        return subprocess.run(["git", "-C", str(where), *arguments], check=True, capture_output=True, text=True,
+                              env={**os.environ, **self.IDENTITY}).stdout.strip()
+
+    def commit_on(self, branch, start, path, text):
+        """Commit text into path on a new branch from start in the origin; return the commit."""
+        self.git(self.origin, "checkout", "-q", "-B", branch, start)
+        (self.origin / path).write_text(text, encoding="utf-8")
+        self.git(self.origin, "add", ".")
+        self.git(self.origin, "commit", "-q", "-m", branch)
+        head = self.git(self.origin, "rev-parse", "HEAD")
+        self.git(self.origin, "checkout", "-q", "main")
+        return head
+
+    def main(self):
+        return self.git(self.origin, "rev-parse", "main")
+
+
+def conflict_pull_request(number, head, seat=None, author="nedlern", body="", base_branch="main",
+                          head_branch=None, reviews=()):
+    return {"number": number, "head_sha": head, "title": f"title {number}", "body": body, "is_draft": False,
+            "author": author, "first_commit_author_name": seat, "created_at": "2026-12-02T00:00:00Z",
+            "base_branch": base_branch, "head_branch": head_branch or f"branch-{number}",
+            "reviews": list(reviews), "mac_claude_reviews": []}
+
+
+@contextlib.contextmanager
+def conflict_check_world(scratch, seats=("seat-a", "seat-b")):
+    """HOME with a task list and an agent-home for each seat, and a fake run_gh that answers main's
+    nn-head-commit from repositories.main() and records each comment."""
+    home = scratch / "home"
+    for seat in seats:
+        (home / ".claude" / "tasks" / f"nedsnodes-{seat}-tasks").mkdir(parents=True)
+        (home / "agents" / seat).mkdir(parents=True)
+    repositories = ConflictRepositories(scratch)
+    world = {"repositories": repositories, "comments": [], "main_answer": None, "comment_exit": 0}
+
+    def fake_run_gh(arguments, token, timeout=None):
+        if arguments[0] == "api":
+            answer = world["main_answer"] or (0, repositories.main() + "\n", "")
+            return subprocess.CompletedProcess(arguments, answer[0], answer[1], answer[2])
+        world["comments"].append(arguments)
+        return subprocess.CompletedProcess(arguments, world["comment_exit"], "", "comment refused")
+
+    original_home, original_run_gh = os.environ.get("HOME"), watcher_module.run_gh
+    os.environ["HOME"] = str(home)
+    watcher_module.run_gh = fake_run_gh
     try:
-        code = machine.run()
+        yield world
     finally:
-        watcher_module.os.path.getsize = saved_getsize
-    tasks = machine.tasks_read()
-    check("a merge queue file whose size cannot be read starts nothing, makes --poll-once exit 1 "
-          "and opens one task naming the file",
-          code == 1 and not machine.merge_queue_program_call_lines() and len(tasks) == 1
-          and "cannot be read" in tasks[0]["subject"]
-          and "input/output error" in tasks[0]["description"], f"{code} {tasks}")
+        watcher_module.run_gh = original_run_gh
+        if original_home is None:
+            del os.environ["HOME"]
+        else:
+            os.environ["HOME"] = original_home
+
+
+def seat_tasks(scratch, seat):
+    directory = scratch / "home" / ".claude" / "tasks" / f"nedsnodes-{seat}-tasks"
+    return [json.loads(path.read_text(encoding="utf-8")) for path in sorted(directory.glob("*.json"))]
+
+
+def conflicts_sent(world, pull_requests, state):
+    return watcher_module.waiting_pull_request_conflict_messages_sent(
+        world["repositories"].checkout, watcher_module.DEFAULT_REPO, FIXTURE_TOKEN, pull_requests, state)
+
+
+def run_waiting_pull_request_conflict_message_cases():
+    with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
+        scratch, repositories = Path(directory), world["repositories"]
+        base = repositories.main()
+        changes_line_one = repositories.commit_on("pr-1", base, "shared.txt", "ONE\ntwo\nthree\nfour\nfive\n")
+        also_changes_line_one = repositories.commit_on("pr-2", base, "shared.txt", "uno\ntwo\nthree\nfour\nfive\n")
+        unrelated = repositories.commit_on("pr-3", base, "other.txt", "alone\n")
+        state = {}
+        pull_requests = [conflict_pull_request(1, changes_line_one, "seat-a"),
+                         conflict_pull_request(2, also_changes_line_one, "seat-b"),
+                         conflict_pull_request(3, unrelated, "seat-a")]
+        failures = conflicts_sent(world, pull_requests, state)
+        tasks_a, tasks_b = seat_tasks(scratch, "seat-a"), seat_tasks(scratch, "seat-b")
+        check("two waiting pull requests that merge cleanly into main alone but conflict once either merges "
+              "first each get the message about two pull requests on their author's task list, naming the "
+              "other pull request and its author; an unrelated one gets none",
+              failures == [] and len(tasks_a) == 1 and len(tasks_b) == 1
+              and tasks_a[0]["subject"] == (f"Pull requests #1 (nn-head-commit {changes_line_one[:8]}) and #2 "
+                                            f"(nn-head-commit {also_changes_line_one[:8]}) overlap: check "
+                                            f"whether one replaces the other")
+              and tasks_b[0]["subject"] == (f"Pull requests #2 (nn-head-commit {also_changes_line_one[:8]}) and "
+                                            f"#1 (nn-head-commit {changes_line_one[:8]}) overlap: check "
+                                            f"whether one replaces the other")
+              and "conflict once either merges first, in shared.txt" in tasks_a[0]["description"]
+              and "by seat-b" in tasks_a[0]["description"]
+              and "agree with agent-seat seat-b which to keep, sending it a message with Claude Code's SendMessage tool addressed to seat-b" in tasks_a[0]["description"]
+              and "agree with agent-seat seat-a" in tasks_b[0]["description"]
+              and "Complete this task once one of the two is closed" in tasks_a[0]["description"]
+              and world["comments"] == [],
+              f"{failures} {tasks_a} {tasks_b}")
+        conflicts_sent(world, pull_requests, state)
+        check("a second run at the same nn-head-commits sends nothing again",
+              len(seat_tasks(scratch, "seat-a")) == 1 and len(seat_tasks(scratch, "seat-b")) == 1,
+              f"{seat_tasks(scratch, 'seat-a')}")
+
+        newer = repositories.commit_on("pr-2", also_changes_line_one, "shared.txt", "uno\ntwo\nthree\nfour\nFIVE\n")
+        pull_requests[1] = conflict_pull_request(2, newer, "seat-b")
+        conflicts_sent(world, pull_requests, state)
+        check("a new nn-head-commit on either pull request of a pair that still conflicts sends both "
+              "authors a new message naming the new nn-head-commit, even while the earlier message's task "
+              "is still open",
+              len(seat_tasks(scratch, "seat-a")) == 2 and len(seat_tasks(scratch, "seat-b")) == 2
+              and newer[:8] in seat_tasks(scratch, "seat-a")[1]["subject"]
+              and newer[:8] in seat_tasks(scratch, "seat-b")[1]["description"],
+              f"{seat_tasks(scratch, 'seat-a')} {seat_tasks(scratch, 'seat-b')}")
+
+        repositories.git(repositories.origin, "merge", "-q", "--no-edit", "pr-1")
+        merged_main = repositories.main()
+        remaining = [pull_requests[1], pull_requests[2]]
+        failures = conflicts_sent(world, remaining, state)
+        newest_b = seat_tasks(scratch, "seat-b")[-1]
+        check("once the first of a pair merges, main has moved, and the next run sends the second's author "
+              "the conflict-with-main message, which names the command to run",
+              failures == [] and len(seat_tasks(scratch, "seat-b")) == 3
+              and newest_b["subject"] == (f"Pull request #2 (nn-head-commit {newer[:8]}) conflicts with main: "
+                                     f"replace it with a new pull request")
+              and "python3 scripts/branch-conflict-check.py --pull-request 2" in newest_b["description"]
+              and "If it prints REFUSED or FAILED" in newest_b["description"]
+              and "Complete this task once #2 is closed and replaced" in newest_b["description"]
+              and merged_main[:8] in newest_b["description"],
+              f"{failures} {newest_b}")
+
+        verdict = {"state": "APPROVED", "body": "", "commit": {"oid": newer}}
+        before = len(seat_tasks(scratch, "seat-b"))
+        stale = conflict_pull_request(2, newer, "seat-b", reviews=[verdict])
+        conflicts_sent(world, [stale, pull_requests[2]], {})
+        check("a pull request with a verdict on its newest commit does not wait for review, so it gets no "
+              "conflict-with-main message",
+              len(seat_tasks(scratch, "seat-b")) == before, f"{seat_tasks(scratch, 'seat-b')[before:]}")
+
+    with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
+        scratch, repositories = Path(directory), world["repositories"]
+        base = repositories.main()
+        bottom = repositories.commit_on("bottom", base, "a.txt", "a\n")
+        top = repositories.commit_on("top", bottom, "b.txt", "b\n")
+        replaced = repositories.commit_on("old", base, "c.txt", "c\n")
+        replacing = repositories.commit_on("new", base, "d.txt", "d\n")
+        replaces_line = f"Fixes it.\n\n#replaces https://github.com/{watcher_module.DEFAULT_REPO}/pull/30\n"
+        pull_requests = [conflict_pull_request(10, bottom, "seat-a", head_branch="bottom"),
+                         conflict_pull_request(11, top, "seat-a", base_branch="bottom", head_branch="top"),
+                         conflict_pull_request(30, replaced, None, author="someone"),
+                         conflict_pull_request(31, replacing, "seat-b", body=replaces_line)]
+        failures = conflicts_sent(world, pull_requests, {})
+        descriptions = [task["description"] for task in seat_tasks(scratch, "seat-a")]
+        check("a stacked pair that shares commits gets the message about two pull requests, both to the one "
+              "agent-seat that wrote both, saying how the two overlap",
+              failures == [] and len(descriptions) == 2
+              and all("one is stacked on the other; the two share commits" in text
+                      and "you wrote both, so decide which to keep" in text for text in descriptions),
+              f"{failures} {descriptions}")
+        comments = world["comments"]
+        tasks_b = seat_tasks(scratch, "seat-b")
+        check("a pull request naming another in a #replaces line gets the message on its author's task list, "
+              "and the replaced one's author, no agent-seat here, gets it as a comment on the pull request "
+              "that names the other author's agent-seat",
+              len(tasks_b) == 1 and "#replaces line" in tasks_b[0]["description"]
+              and "GitHub account someone" in tasks_b[0]["description"]
+              and "agree with its author which to keep, by a comment on pull request #30" in tasks_b[0]["description"]
+              and len(comments) == 1 and comments[0][:3] == ["pr", "comment", "30"]
+              and "by seat-b" in comments[0][comments[0].index("--body") + 1],
+              f"{tasks_b} {comments}")
+
+    with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
+        scratch, repositories = Path(directory), world["repositories"]
+        base = repositories.main()
+        approved_head = repositories.commit_on("approved", base, "e.txt", "e\n")
+        waiting_head = repositories.commit_on("waiting", base, "f.txt", "f\n")
+        verdict = {"state": "APPROVED", "body": "", "commit": {"oid": approved_head}}
+        replaces_line = f"#replaces https://github.com/{watcher_module.DEFAULT_REPO}/pull/40\n"
+        failures = conflicts_sent(world, [
+            conflict_pull_request(40, approved_head, None, author="mac-seat-login", reviews=[verdict]),
+            conflict_pull_request(41, waiting_head, "seat-b", body=replaces_line)], {})
+        tasks_b = seat_tasks(scratch, "seat-b")
+        check("a pull request that already has a merge-lane verdict, by an author with no agent-seat here, gets "
+              "no comment, since a comment would hold its merge, and the waiting one's author is told not to "
+              "comment on it",
+              failures == [] and world["comments"] == [] and len(tasks_b) == 1
+              and "do not comment on it" in tasks_b[0]["description"]
+              and "by a comment on pull request #40" not in tasks_b[0]["description"],
+              f"{failures} {world['comments']} {tasks_b}")
+
+    with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
+        scratch, repositories = Path(directory), world["repositories"]
+        base = repositories.main()
+        mine = repositories.commit_on("pr-5", base, "shared.txt", "one\nTWO\nthree\nfour\nfive\n")
+        repositories.git(repositories.origin, "checkout", "-q", "main")
+        (repositories.origin / "shared.txt").write_text("one\nzwei\nthree\nfour\nfive\n", encoding="utf-8")
+        repositories.git(repositories.origin, "commit", "-q", "-am", "main moves")
+        pull_requests = [conflict_pull_request(5, mine, None, author="mac-seat-login")]
+        world["comment_exit"] = 1
+        state = {}
+        failures = conflicts_sent(world, pull_requests, state)
+        check("a message whose comment cannot be posted is a failure naming gh's error, and is not "
+              "recorded as sent",
+              len(failures) == 1 and "comment refused" in failures[0]
+              and state["waiting_pull_request_conflicts"]["sent"] == [], f"{failures} {state}")
+        world["comment_exit"] = 0
+        failures = conflicts_sent(world, pull_requests, state)
+        check("the next run sends the message that failed, as a comment, since its author is no "
+              "agent-seat on this machine",
+              failures == [] and len(world["comments"]) == 2
+              and "conflicts with main" in world["comments"][1][world["comments"][1].index("--body") + 1],
+              f"{failures} {world['comments']}")
+
+        task_list = scratch / "home" / ".claude" / "tasks" / "nedsnodes-seat-a-tasks"
+        task_list.chmod(0o500)
+        try:
+            failures = conflicts_sent(world, [conflict_pull_request(5, mine, "seat-a")], {})
+        finally:
+            task_list.chmod(0o700)
+        check("a task that cannot be opened on the author's task list is a failure naming the task list",
+              len(failures) == 1 and str(task_list) in failures[0], f"{failures}")
+
+        world["main_answer"] = (1, "", "HTTP 502")
+        failures = conflicts_sent(world, pull_requests, {})
+        check("main's nn-head-commit that cannot be read is a failure naming gh's error, and checks nothing",
+              len(failures) == 1 and "HTTP 502" in failures[0], f"{failures}")
+        world["main_answer"] = None
+
+        failures = conflicts_sent(world, [conflict_pull_request(6, "f" * 40, "seat-a")], {})
+        check("an nn-head-commit the origin does not have is a failure naming the fetch",
+              len(failures) == 1 and "git fetch" in failures[0], f"{failures}")
+
+        original_timeout = watcher_module.WAITING_PULL_REQUEST_CONFLICT_CHECK_GIT_TIMEOUT_SECONDS
+        watcher_module.WAITING_PULL_REQUEST_CONFLICT_CHECK_GIT_TIMEOUT_SECONDS = 0
+        try:
+            failures = conflicts_sent(world, pull_requests, {})
+        finally:
+            watcher_module.WAITING_PULL_REQUEST_CONFLICT_CHECK_GIT_TIMEOUT_SECONDS = original_timeout
+        check("a git step that does not finish in time is a failure saying so",
+              len(failures) == 1 and "did not finish" in failures[0], f"{failures}")
+
+        def merge_tree_fails(checkout, ours, theirs):
+            raise watcher_module.WaitingPullRequestConflictCheckFailed("git merge-tree exited 128: bad object")
+        original_merge_tree = watcher_module.waiting_pull_request_merge_tree
+        watcher_module.waiting_pull_request_merge_tree = merge_tree_fails
+        try:
+            failures = conflicts_sent(world, pull_requests, {"waiting_pull_request_conflicts": "not a dict"})
+        finally:
+            watcher_module.waiting_pull_request_merge_tree = original_merge_tree
+        check("a merge-tree that fails is a failure naming it, and a cache that is not an object is "
+              "started afresh", failures == ["git merge-tree exited 128: bad object"], f"{failures}")
+
+        repositories.git(repositories.checkout, "fetch", "-q", "origin", "main")
+        result = watcher_module.waiting_pull_request_conflict_check_git(
+            repositories.checkout, ["merge-tree", "--write-tree", "--name-only", "--no-messages", "main", "nonexistent"])
+        try:
+            watcher_module.waiting_pull_request_merge_tree(repositories.checkout, "main", "nonexistent")
+            raised = ""
+        except watcher_module.WaitingPullRequestConflictCheckFailed as error:
+            raised = str(error)
+        check("a merge-tree that cannot read a commit, which exits 1 as for a conflict but prints no tree, "
+              "is a failure, not a conflict",
+              result.returncode == 1 and "exited 1 with no tree" in raised
+              and "not something we can merge" in raised, raised)
+
+        try:
+            watcher_module.waiting_pull_request_shares_commits(repositories.checkout, base, "nonexistent", base)
+            raised = ""
+        except watcher_module.WaitingPullRequestConflictCheckFailed as error:
+            raised = str(error)
+        check("a merge-base that fails is a failure naming it", "git merge-base" in raised, raised)
+
+        original_git = watcher_module.waiting_pull_request_conflict_check_git
+
+        def is_ancestor_fails(checkout, arguments, environment=None):
+            if "--is-ancestor" in arguments:
+                return subprocess.CompletedProcess(arguments, 128, "", "fatal: bad")
+            return original_git(checkout, arguments, environment)
+        watcher_module.waiting_pull_request_conflict_check_git = is_ancestor_fails
+        try:
+            watcher_module.waiting_pull_request_shares_commits(repositories.checkout, base, base, base)
+            raised = ""
+        except watcher_module.WaitingPullRequestConflictCheckFailed as error:
+            raised = str(error)
+        finally:
+            watcher_module.waiting_pull_request_conflict_check_git = original_git
+        check("a merge-base --is-ancestor that fails is a failure naming it", "--is-ancestor" in raised, raised)
+
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = Path(directory)
+        task_list = scratch / "merge-lane-2-tasks"
+        task_list.mkdir()
+        arguments = type("Arguments", (), {"waiting_pull_request_conflict_messages": True,
+                                           "repo": watcher_module.DEFAULT_REPO})()
+        original_sent = watcher_module.waiting_pull_request_conflict_messages_sent
+        watcher_module.waiting_pull_request_conflict_messages_sent = (
+            lambda *_arguments, **_keywords: ["git fetch in x exited 128: no route"])
+        try:
+            code = watcher_module.waiting_pull_request_conflict_messages_reported(
+                arguments, task_list, {}, scratch / "missing-directory" / "poll-state.json", [], FIXTURE_TOKEN)
+        finally:
+            watcher_module.waiting_pull_request_conflict_messages_sent = original_sent
+        tasks = [json.loads(path.read_text(encoding="utf-8")) for path in task_list.glob("*.json")]
+        check("a run whose conflict check fails, and whose state file cannot be written, exits 1 and opens "
+              "one task on the watcher's task list naming both and what to repair",
+              code == 1 and len(tasks) == 1
+              and tasks[0]["subject"].endswith(watcher_module.WAITING_PULL_REQUEST_CONFLICT_CHECK_FAILURE_KIND)
+              and "no route" in tasks[0]["description"] and "could not be written" in tasks[0]["description"]
+              and "Repair the cause each line names, on ned-box" in tasks[0]["description"]
+              and "If you cannot make the repair" in tasks[0]["description"], f"{code} {tasks}")
+        arguments.waiting_pull_request_conflict_messages = False
+        check("without --waiting-pull-request-conflict-messages no check runs",
+              watcher_module.waiting_pull_request_conflict_messages_reported(
+                  arguments, task_list, {}, scratch / "poll-state.json", [], FIXTURE_TOKEN) == 0, "")
 
 
 if __name__ == "__main__":
+    run_waiting_pull_request_conflict_message_cases()
     run_unit_cases()
     run_merge_lane_pull_request_review_assignment_unit_cases()
     run_merge_lane_pull_request_review_assignment_watcher_cases()

@@ -198,11 +198,11 @@ records_reader = importlib.util.module_from_spec(_records_reader_spec)
 _records_reader_spec.loader.exec_module(records_reader)
 
 _claude_code_session_transcript_lookup_and_text_search_common_spec = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_lookup_and_text_search_common",
-    Path(__file__).with_name("claude-code-session-transcript-lookup-and-text-search-common.py")
+    "claude_code_session_transcript_lookup_and_text_search__common",
+    Path(__file__).with_name("claude_code_session_transcript_lookup_and_text_search__common.py")
 )
-claude_code_session_transcript_lookup_and_text_search_common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
-_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search_common)
+claude_code_session_transcript_lookup_and_text_search__common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
+_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search__common)
 
 # Reuse retirement rules so every socket holding the seat’s name is cleared consistently.
 _resupervise_spec = importlib.util.spec_from_file_location(
@@ -221,7 +221,7 @@ _claude_json_presets_spec.loader.exec_module(claude_json_presets)
 # Re-export the names for callers that reach them through this module.
 _worth_resuming_spec = importlib.util.spec_from_file_location(
     "seat_transcript_worth_resuming",
-    Path(__file__).with_name("agent-seat-transcript-worth-resuming-common.py"))
+    Path(__file__).with_name("agent_seat_transcript_worth_resuming__common.py"))
 worth_resuming = importlib.util.module_from_spec(_worth_resuming_spec)
 _worth_resuming_spec.loader.exec_module(worth_resuming)
 FIRST_PROMPT_AFTER_RECORDED_EXIT_MARKER = worth_resuming.FIRST_PROMPT_AFTER_RECORDED_EXIT_MARKER
@@ -258,7 +258,7 @@ def default_handoff_directory() -> Path:
 
 def harness_project_directory(seat_directory: Path, projects_root: Path) -> Path:
     # The harness replaces every non-ASCII-alphanumeric character, including underscores.
-    return claude_code_session_transcript_lookup_and_text_search_common.project_directory_for_seat(seat_directory, projects_root)
+    return claude_code_session_transcript_lookup_and_text_search__common.project_directory_for_seat(seat_directory, projects_root)
 
 
 def run_tmux(*arguments_after_tmux, socket_name=None, environment=None, command_prefix=()):
@@ -659,9 +659,9 @@ def reach_clause_for_a_running_seat(name: str) -> str:
 WINDOW_SENDER_PATH = Path(__file__).resolve().with_name(
     "open-mac-window-from-ned-box.py")
 _mac_reference_checkout_path_constant_specification = importlib.util.spec_from_file_location(
-    "mac_reference_checkout_launcher_scripts_directory_path_constant_common",
+    "mac_reference_checkout_launcher_scripts_directory_path_constant__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "mac-reference-checkout-launcher-scripts-directory-path-constant-common.py")
+    / "mac_reference_checkout_launcher_scripts_directory_path_constant__common.py")
 mac_reference_checkout_path_constant = importlib.util.module_from_spec(_mac_reference_checkout_path_constant_specification)
 _mac_reference_checkout_path_constant_specification.loader.exec_module(mac_reference_checkout_path_constant)
 mac_launcher_command = (

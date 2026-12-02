@@ -18,7 +18,7 @@ every one of these suites runs its cell out of a copy.
 
 WHY THIS MODULE EXISTS (user-ruled 2026-09-21, walk
 md-skills-seat-open-decisions-2026-09-20 item 14). Six suites --
-cold-read-agy-cell, cold-read-cell-common, cold-read-fast-read,
+cold-read-agy-cell, cold_read_cell__common, cold-read-fast-read,
 cold-read-grid, cold-read-restater-judge-cell and
 cold-read-restater-judge-runner -- each carried their own
 build_scratch_repository, 25 to 34 lines apiece, and nine statements were
@@ -44,7 +44,7 @@ from pathlib import Path
 # one directory up.
 SYSTEM_DIRECTORY = Path(__file__).resolve().parent.parent
 GIT_OUTPUT_MODULE = (SYSTEM_DIRECTORY.parent / "general-tools"
-                     / "git-machine-readable-output-runner-and-parser-common.py")
+                     / "git_machine_readable_output_runner_and_parser__common.py")
 
 # The seed commit's author. One fixed name rather than a parameter: nothing
 # reads it, and it points a scratch checkout left behind by a crashed run
@@ -59,22 +59,37 @@ SEED_COMMIT_AUTHOR_EMAIL = "test@test.invalid"
 # copied into every scratch repository too.
 GIT_REDIRECTING_REMOVAL_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common", GIT_REDIRECTING_REMOVAL_MODULE)
+    "git_redirecting_environment_variables_removal__common", GIT_REDIRECTING_REMOVAL_MODULE)
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 GIT_REDIRECTING_ENVIRONMENT_VARIABLES = git_redirecting_removal.GIT_REDIRECTING_ENVIRONMENT_VARIABLES
 # cold-read-grid.py reads ned-box's home and the Mac's mount of it from this module.
 NED_BOX_HOME_MODULE = (
-    SYSTEM_DIRECTORY.parent / "general-tools" / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+    SYSTEM_DIRECTORY.parent / "general-tools" / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
+# cold-read-agy-cell.py takes its agy run slot through this module.
+AGY_RUN_SLOT_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "agy_runs_at_most_twelve_at_once_on_ned_box_slot_take_and_release__common.py")
 # cold-read-fast-read.py reads the glossaries through this program's functions.
 NEW_SHARED_NAMES_LIST_PROGRAM = (
     SYSTEM_DIRECTORY.parent.parent / "scripts" / "new-shared-names-in-changed-files-list.py")
 # cold-read-claude-cell.py starts its claude command line from this module.
 CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
+# cold-read-codex-cell.py kills what Codex leaves running through this module.
+CODEX_LEFT_RUNNING_KILL_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
+
+# cold-read-fast-read.py runs several --target reads through this module, which loads the second.
+REPEATABLE_COMMAND_LINE_OPTION_MODULES = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common.py",
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py")
 
 
 def git(repository, *arguments):
@@ -108,12 +123,17 @@ def commit_seeded_cold_read_scratch_repository(repository):
     shutil.copy2(GIT_OUTPUT_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(GIT_REDIRECTING_REMOVAL_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(NED_BOX_HOME_MODULE, repository / "nn-systems" / "general-tools")
+    shutil.copy2(AGY_RUN_SLOT_MODULE, repository / "nn-systems" / "general-tools")
     shutil.copy2(CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE, repository / "nn-systems" / "general-tools")
+    for module in REPEATABLE_COMMAND_LINE_OPTION_MODULES:
+        shutil.copy2(module, repository / "nn-systems" / "general-tools")
+    shutil.copy2(CODEX_LEFT_RUNNING_KILL_MODULE, repository / "nn-systems" / "general-tools")
     (repository / "scripts").mkdir(exist_ok=True)
     shutil.copy2(NEW_SHARED_NAMES_LIST_PROGRAM, repository / "scripts")
     # The records tree is gitignored in the real repository, which is what
-    # keeps a reviewer's own report out of the detector's sight.
-    (repository / ".gitignore").write_text("cold-read-records/\n", encoding="utf-8")
+    # keeps a reviewer's own report out of the detector's sight; so is the bytecode of a module
+    # that a cell loads first.
+    (repository / ".gitignore").write_text("cold-read-records/\n__pycache__/\n", encoding="utf-8")
     git(repository, "init", "-b", "main")
     # Auto maintenance off: with the whole scripts/ directory committed (as it
     # was until the cold read moved into nn-systems/cold-read/ on 2026-09-23), git

@@ -669,7 +669,8 @@ def run_probe(scratch):
         # the suite could plant where the runner writes makes the runner refuse to write.
         try:
             runner.recording_of(checkout, PROBE_SUITE, result, recording_dir,
-                                {PROBE_SUITE, "tracked.txt"}, "HEAD", strace is not None)
+                                {PROBE_SUITE, "tracked.txt"}, "HEAD", strace is not None,
+                                untracked=set())
             runner.blob_hashes(checkout, ["tracked.txt"])
             runner.write_case_times_suite_resources_and_junit_xml_of_run(log_dir, [result])
             refused = None

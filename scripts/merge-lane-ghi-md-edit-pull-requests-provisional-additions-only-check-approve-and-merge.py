@@ -55,8 +55,7 @@ different place in one file, nothing checks the file main ends up with.
 A passing pull request is approved as ned-review-merge, pinned to the
 nn-head-commit that was read, and merged by running
 merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py
-from the checkout this program is in, with the approval's time as the
-reviewed-since time. That merge program runs scripts/merge-gate.sh from this
+from the checkout this program is in. That merge program runs scripts/merge-gate.sh from this
 program's own review tools worktree, by default
 ~/.cache/merge-lane-review-worktrees/merge-lane-ghi-md-edit-pull-requests-check-approve-and-merge-review-tools-worktree-at-main, which is
 made when missing and moved to origin/main before each merge, so no review
@@ -139,6 +138,12 @@ _common_spec = importlib.util.spec_from_file_location(
         "merge-lane-pull-request-helpers-common-options-paths-and-token.py"))
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_gh_read_command_spec = importlib.util.spec_from_file_location(
+    "gh_read_command_run_once_more_on_http_502_or_504",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "gh-read-command-run-once-more-on-http-502-or-504.py")
+gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
+_gh_read_command_spec.loader.exec_module(gh_read_command)
 
 PROGRAM = Path(__file__).stem
 REPOSITORY = common.REPOSITORY
@@ -148,7 +153,7 @@ MERGE_PROGRAM = Path(__file__).resolve().with_name(
 TITLE_PREFIX = "GHI-MD edit for issue"
 PROVISIONAL_HEADING = "## Provisional additions (not yet vetted by the user)"
 MARKDOWN_PARSER_MODULE = (CHECKOUT / "nn-systems" / "general-tools"
-                          / "markdown-commonmark-parser-with-tables-common.py")
+                          / "markdown_commonmark_parser_with_tables__common.py")
 # Every character Python's str.splitlines() splits on except "\n": CommonMark reads a carriage
 # return as a line break where git does not, and other Markdown tools split on the rest.
 LINE_BREAKS_OTHER_THAN_NEWLINE = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
@@ -244,12 +249,18 @@ def write_record(path, record):
         raise Stopped(f"could not write the record {path}: {error}") from error
 
 
-def gh_bytes(environment, *arguments):
-    """Run gh; return its stdout as bytes, or raise Stopped naming the call and its error."""
+def gh_bytes(environment, *arguments, writes=False):
+    """Run gh; return its stdout as bytes, or raise Stopped naming the call and its error.
+
+    A command that writes is given writes=True, so that it is never run again."""
     try:
-        completed = subprocess.run(["gh", *arguments], capture_output=True,
-                                   env=environment, stdin=subprocess.DEVNULL,
-                                   timeout=GH_TIMEOUT_SECONDS)
+        if writes:
+            completed = subprocess.run(["gh", *arguments], capture_output=True,
+                                       env=environment, stdin=subprocess.DEVNULL,
+                                       timeout=GH_TIMEOUT_SECONDS)
+        else:
+            completed = gh_read_command.gh_read_command_run_once_more_on_http_502_or_504(
+                ["gh", *arguments], env=environment, timeout=GH_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Stopped(f"gh {' '.join(arguments[:3])} could not run: {error}") from error
     if completed.returncode != 0:
@@ -269,8 +280,8 @@ def merge_output_last_lines(output):
     return "\n".join(lines[max(start, 0):])
 
 
-def gh_json(environment, *arguments):
-    output = gh_bytes(environment, *arguments).decode("utf-8", errors="replace")
+def gh_json(environment, *arguments, writes=False):
+    output = gh_bytes(environment, *arguments, writes=writes).decode("utf-8", errors="replace")
     try:
         return json.loads(output)
     except ValueError as error:
@@ -281,7 +292,7 @@ def markdown_parser():
     """Return the project's CommonMark parser; raise Stopped when markdown-it-py cannot be loaded."""
     try:
         specification = importlib.util.spec_from_file_location(
-            "markdown_commonmark_parser_with_tables_common", MARKDOWN_PARSER_MODULE)
+            "markdown_commonmark_parser_with_tables__common", MARKDOWN_PARSER_MODULE)
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
         return module.markdown_parser()
@@ -509,17 +520,16 @@ class Invocation:
         section_is_new = PROVISIONAL_HEADING not in base_text.split("\n")
         review_tools_worktree_move_to_main(self.arguments.review_tools_worktree_at_main)
         try:
-            review = gh_json(self.environment, "api", "--method", "POST",
-                             f"repos/{REPOSITORY}/pulls/{number}/reviews",
-                             "-f", f"commit_id={head}", "-f", "event=APPROVE",
-                             "-f", f"body={approval_body(path, section_is_new)}")
-            reviewed_since = review["submitted_at"]
-        except (Stopped, KeyError, TypeError) as error:
+            gh_json(self.environment, "api", "--method", "POST",
+                    f"repos/{REPOSITORY}/pulls/{number}/reviews",
+                    "-f", f"commit_id={head}", "-f", "event=APPROVE",
+                    "-f", f"body={approval_body(path, section_is_new)}", writes=True)
+        except Stopped as error:
             self.failed = True
             self.report(pull_request, f"its approval failed: {error}")
             return
         merge = subprocess.run(
-            [sys.executable, str(MERGE_PROGRAM), str(number), head, reviewed_since,
+            [sys.executable, str(MERGE_PROGRAM), str(number), head,
              *common.directory_options_argv(self.arguments)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             stdin=subprocess.DEVNULL, cwd=CHECKOUT)

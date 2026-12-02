@@ -1706,15 +1706,39 @@ with tempfile.TemporaryDirectory() as scratch:
           and "refused-wt: record shipment FAILED, worktree kept — " in refused.stdout
           and refused.returncode == 1,
           refused.stdout + refused.stderr)
-    check("--remove tells a worktree whose record was refused to rename it, and gives no retry "
-          "step when every unshipped record was refused",
-          "refused-wt: for each record whose line starts REFUSED:, rename its directory as that "
-          "line says; the next scripts/clean-worktrees.py --remove then ships it and removes "
-          "the worktree" in refused.stdout
+    check("--remove tells a worktree whose record was refused to do what the refusal says, "
+          "and gives no retry step when every unshipped record was refused",
+          "refused-wt: for each record whose line starts REFUSED:, do what that line says; the "
+          "next scripts/clean-worktrees.py --remove then ships it and removes the worktree"
+          in refused.stdout
           and "whose line does not start REFUSED:" not in refused.stdout
           and "for each walk whose line starts REFUSED:" not in refused.stdout,
           refused.stdout)
     remove_worktree_for_next_case(refused_wt)
+
+    # A log-store triage newer than the worktree's is refused too, and a rename would only ship a
+    # second record holding the stale triage: the cleanup's line must not say to rename.
+    newer_triage_store = scratch / "newer-triage-store"
+    newer_triage_stored = newer_triage_store / "cold-read-records" / cold_read_record_name
+    newer_triage_stored.mkdir(parents=True)
+    (newer_triage_stored / "fast-read.md").write_text("report\n", encoding="utf-8")
+    (newer_triage_stored / "cold-read-triage.md").write_text(
+        "# triage\nruling: the user's answer\n", encoding="utf-8")
+    newer_triage_wt = worktree_holding_records("newer-triage-wt")
+    stale_triage = newer_triage_wt / "cold-read-records" / cold_read_record_name / "cold-read-triage.md"
+    stale_triage.write_text("# triage\n", encoding="utf-8")
+    stale_seconds = (newer_triage_stored / "cold-read-triage.md").stat().st_mtime - 3600
+    os.utime(stale_triage, (stale_seconds, stale_seconds))
+    newer_triage = run_clean_shipping_to(str(newer_triage_store / "cold-read-records"), None, "--remove")
+    check("--remove keeps a worktree whose triage is older than the log-store's, and its "
+          "line defers to the refusal's instead of saying to rename",
+          newer_triage_wt.exists()
+          and "REFUSED:" in newer_triage.stdout and "was modified at" in newer_triage.stdout
+          and "newer-triage-wt: for each record whose line starts REFUSED:, do what that line "
+              "says" in newer_triage.stdout
+          and "rename its directory" not in newer_triage.stdout,
+          newer_triage.stdout + newer_triage.stderr)
+    remove_worktree_for_next_case(newer_triage_wt)
 
     # A shipper that dies before printing its line: a record file it cannot read raises, uncaught.
     silent_wt = worktree_holding_records("silent-wt")
@@ -1743,10 +1767,10 @@ with tempfile.TemporaryDirectory() as scratch:
         walk_directory = path / "docs" / "walk"
         walk_directory.mkdir(parents=True)
         for suffix, text in (("", "# walk\n\n## Item 1 of 1\n"), ("-minutes", "# minutes\n\nItem 1 ruled.\n"),
-                             ("-draft", "# draft\n"), ("-suggestions", "# an earlier walk's fast read report\n")):
+                             ("__draft", "# draft\n"), ("-suggestions", "# an earlier walk's fast read report\n")):
             (walk_directory / f"{walk_name}{suffix}.md").write_text(text, encoding="utf-8")
-        (walk_directory / "never-presented-2026-10-31-draft.md").write_text("# draft\n", encoding="utf-8")
-        (walk_directory / f"{walk_name}-round-1-draft.md").write_text("# round 1\n", encoding="utf-8")
+        (walk_directory / "never-presented-2026-10-31__draft.md").write_text("# draft\n", encoding="utf-8")
+        (walk_directory / f"{walk_name}-round-1__draft.md").write_text("# round 1\n", encoding="utf-8")
         (walk_directory / "notes.txt").write_text("not a walk file\n", encoding="utf-8")
         return path
 
@@ -1771,9 +1795,9 @@ with tempfile.TemporaryDirectory() as scratch:
           "no walk role, and removes the worktree anyway",
           "walk-wt: 3 file(s) in docs/walk/ no walk ships" in shipped.stdout
           and "docs/walk/notes.txt" in shipped.stdout
-          and "docs/walk/never-presented-2026-10-31-draft.md" in shipped.stdout
-          and f"docs/walk/{walk_name}-round-1-draft.md" in shipped.stdout
-          and not (walk_store / "walk" / "never-presented-2026-10-31-draft.md").exists(),
+          and "docs/walk/never-presented-2026-10-31__draft.md" in shipped.stdout
+          and f"docs/walk/{walk_name}-round-1__draft.md" in shipped.stdout
+          and not (walk_store / "walk" / "never-presented-2026-10-31__draft.md").exists(),
           shipped.stdout)
     check("--remove counts an earlier walk's <name>-suggestions.md as shipped, not as a file no walk ships",
           (walk_store / "walk" / f"{walk_name}-suggestions.md").is_file()
@@ -1781,6 +1805,20 @@ with tempfile.TemporaryDirectory() as scratch:
                       for line in shipped.stdout.splitlines() if "no walk ships" in line),
           shipped.stdout)
     remove_worktree_for_next_case(walk_wt)
+
+    # A walk started before its draft took the name <name>__draft.md holds it as <name>-draft.md.
+    hyphen_draft_walk_wt = managed / "hyphen-draft-walk-wt"
+    git(checkout, "worktree", "add", "-b", "hyphen-draft-walk-wt-branch", str(hyphen_draft_walk_wt), "origin/main")
+    give_stopped_owner(hyphen_draft_walk_wt)
+    (hyphen_draft_walk_wt / "docs" / "walk").mkdir(parents=True)
+    hyphen_draft_walk = "hyphen-draft-walk-2026-10-30"
+    for suffix, text in (("", "# walk\n\n## Item 1 of 1\n"), ("-minutes", "# minutes\n"), ("-draft", "# draft\n")):
+        (hyphen_draft_walk_wt / "docs" / "walk" / f"{hyphen_draft_walk}{suffix}.md").write_text(text, encoding="utf-8")
+    shipped = run_clean_shipping_to(str(walk_store / "cold-read-records"), None, "--remove")
+    check("--remove ships an earlier walk's <name>-draft.md, not discarding it as a file no walk ships",
+          (walk_store / "walk" / f"{hyphen_draft_walk}-draft.md").is_file()
+          and "no walk ships" not in shipped.stdout
+          and not hyphen_draft_walk_wt.exists() and shipped.returncode == 0, shipped.stdout + shipped.stderr)
 
     unreachable_walk_wt = worktree_holding_a_walk("unreachable-walk-wt")
     unreachable = run_clean_shipping_to(
@@ -1807,14 +1845,14 @@ with tempfile.TemporaryDirectory() as scratch:
 
     refused_walk_store = scratch / "refused-walk-store"
     (refused_walk_store / "walk").mkdir(parents=True)
-    (refused_walk_store / "walk" / f"{walk_name}-draft.md").write_text(
+    (refused_walk_store / "walk" / f"{walk_name}__draft.md").write_text(
         "# another checkout's draft\n", encoding="utf-8")
     refused_walk_wt = worktree_holding_a_walk("refused-walk-wt")
     refused = run_clean_shipping_to(str(refused_walk_store / "cold-read-records"), None, "--remove")
     check("--remove keeps a worktree whose walk was REFUSED a draft, exits 1, and says the walk's "
           "owner decides which copy is right",
           refused_walk_wt.exists()
-          and (refused_walk_wt / "docs" / "walk" / f"{walk_name}-draft.md").is_file()
+          and (refused_walk_wt / "docs" / "walk" / f"{walk_name}__draft.md").is_file()
           and "refused-walk-wt: record shipment FAILED, worktree kept — " in refused.stdout
           and f"(REFUSED: {walk_name}" in refused.stdout
           and "refused-walk-wt: for each walk whose line starts REFUSED:, the log-store holds "
@@ -1881,15 +1919,15 @@ with tempfile.TemporaryDirectory() as scratch:
           overlapping.stdout + overlapping.stderr)
     remove_worktree_for_next_case(overlapping_walk_wt)
 
-    # Walk foo-draft has minutes and no walk text, beside a whole walk foo: a shipper given foo-draft.md
-    # would resolve it to foo, ship foo, and the removal would delete foo-draft's minutes.
+    # Walk foo__draft has minutes and no walk text, beside a whole walk foo: a shipper given foo__draft.md
+    # would resolve it to foo, ship foo, and the removal would delete foo__draft's minutes.
     unpresented_walk_wt = managed / "unpresented-walk-wt"
     git(checkout, "worktree", "add", "-b", "unpresented-walk-wt-branch", str(unpresented_walk_wt), "origin/main")
     give_stopped_owner(unpresented_walk_wt)
     unpresented_directory = unpresented_walk_wt / "docs" / "walk"
     unpresented_directory.mkdir(parents=True)
     for file_name, text in ((f"{walk_name}.md", "# walk\n"), (f"{walk_name}-minutes.md", "# minutes\n"),
-                            (f"{walk_name}-draft-minutes.md", "# minutes of a walk with no walk text\n")):
+                            (f"{walk_name}__draft-minutes.md", "# minutes of a walk with no walk text\n")):
         (unpresented_directory / file_name).write_text(text, encoding="utf-8")
     unpresented = run_clean_shipping_to(str(scratch / "unpresented-walk-store" / "cold-read-records"),
                                         None, "--remove")
@@ -1897,7 +1935,7 @@ with tempfile.TemporaryDirectory() as scratch:
           "another walk's name with a role suffix added",
           unpresented_walk_wt.exists()
           and f"unpresented-walk-wt: record shipment FAILED, worktree kept — removing it would delete "
-          f"a record the log-store does not hold: docs/walk/{walk_name}-draft-minutes.md (FAILED:"
+          f"a record the log-store does not hold: docs/walk/{walk_name}__draft-minutes.md (FAILED:"
           in unpresented.stdout and unpresented.returncode == 1,
           unpresented.stdout + unpresented.stderr)
     remove_worktree_for_next_case(unpresented_walk_wt)
@@ -2286,6 +2324,30 @@ with tempfile.TemporaryDirectory() as scratch:
     not_a_worktree = run_one_named(REMOVE_WORKTREE_FLAG, str(scratch / "nowhere"))
     check(f"{REMOVE_WORKTREE_FLAG} on a path that is no worktree keeps nothing removed and fails",
           kept_and_failed(not_a_worktree, str(scratch / "nowhere")), not_a_worktree.stdout)
+    first_of_two_wt = named_worktree("first-of-two-wt")
+    second_of_two_wt = named_worktree("second-of-two-wt")
+    nowhere = str(scratch / "nowhere")
+    several = run_one_named(REMOVE_WORKTREE_FLAG, str(first_of_two_wt), REMOVE_WORKTREE_FLAG, nowhere,
+                            REMOVE_WORKTREE_FLAG, str(second_of_two_wt))
+    several_lines = several.stdout.splitlines()
+    headers = [f"==> {REMOVE_WORKTREE_FLAG} {path} <==" for path in (first_of_two_wt, nowhere, second_of_two_wt)]
+    check(f"{REMOVE_WORKTREE_FLAG} given three times handles each worktree in turn, each one's lines under "
+          "its header, and goes on past the one it kept",
+          [line for line in several_lines if line.startswith("==> ")] == headers
+          and not first_of_two_wt.exists() and not second_of_two_wt.exists()
+          and several_lines.index(headers[0])
+          < next((number for number, line in enumerate(several_lines)
+                  if line.startswith("first-of-two-wt: removed")), -1)
+          < several_lines.index(headers[1]) < several_lines.index(headers[2]),
+          several.stdout + several.stderr)
+    check(f"{REMOVE_WORKTREE_FLAG} given three times, one of them kept, exits 1, the highest any gave",
+          several.returncode == 1, several.returncode)
+    twice_branch = run_one_named(FORCE_DELETE_BRANCH_FLAG, "a", FORCE_DELETE_BRANCH_FLAG, "b")
+    check(f"{FORCE_DELETE_BRANCH_FLAG} given twice is refused as a bad invocation",
+          twice_branch.returncode == 2 and "Usage:" in twice_branch.stderr, twice_branch.stderr)
+    mixed = run_one_named(REMOVE_WORKTREE_FLAG, nowhere, FORCE_DELETE_BRANCH_FLAG, "a")
+    check(f"{REMOVE_WORKTREE_FLAG} with {FORCE_DELETE_BRANCH_FLAG} is refused as a bad invocation",
+          mixed.returncode == 2 and "Usage:" in mixed.stderr, mixed.stderr)
     main_checkout_named = run_one_named(REMOVE_WORKTREE_FLAG, str(checkout))
     check(f"{REMOVE_WORKTREE_FLAG} never removes the main checkout",
           kept_and_failed(main_checkout_named, str(checkout)) and checkout.exists(),

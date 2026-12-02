@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Give one document the cold-read-fast-read: one fast-clarify cold-read-cell
+"""Give each document --target names the cold-read-fast-read: one fast-clarify cold-read-cell
 on the fast cold-read-tier and, at the same time, unless --without-question-4
 is given, one cold-read-cell on Opus for Question 4.
 
 Usage:
-  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo-draft.md
-  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo-draft.md --without-question-4
+  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo__draft.md
+  nn-systems/cold-read/cold-read-fast-read.py --target docs/walk/foo__draft.md --without-question-4
   nn-systems/cold-read/cold-read-fast-read.py --target <file> --text-intended-reader-category agent-readable
+  nn-systems/cold-read/cold-read-fast-read.py --target a.md --target b.md
   nn-systems/cold-read/cold-read-fast-read.py --record-finding-outcomes-in-cold-read-record <record directory> \
       --finding-outcome 'Q2.1=applied' --finding-outcome 'Q4.1=declined: <reason>' ...
 
@@ -34,9 +35,9 @@ for its record. When the cold-read-target belongs to a class the
 /cold-read skill's step 2 sends to the cold-read-full-run -- CLAUDE.md, a
 skill or its prompt, a file under docs/agents/, a wiki file, a design, a test
 design, a design-contract -- the read also says that, unless step 2 exempts
-the change, this fast read does not finish the review: one line on stderr and one line in the report (user-ruled 2026-09-17,
-item 4 of nedschorus#418, after a skill change merged on a fast read alone).
-It warns and never refuses, because the fast read is the cold-read-full-run's
+the change, this cold-read-fast-read does not finish the review: one line on stderr and one line in the report (user-ruled 2026-09-17,
+item 4 of nedschorus#418, after a skill change merged on a cold-read-fast-read alone).
+It warns and never refuses, because the cold-read-fast-read is the cold-read-full-run's
 first step. When the cold-read-target is a walk draft, the read also lists every
 bare issue or pull request number in it -- `#426`, `nedschorus#418`, a link
 whose text is the number, and a task number written `#N` too, because
@@ -46,13 +47,28 @@ when the read itself failed there is no suggestions file, so that line says so
 and the numbers are listed on stderr instead, each with its line
 (user-ruled 2026-09-17, item 5 of nedschorus#418: the walk-me-through skill
 forbids bare numbers, and walk files had carried 33 and 35 of them
-unchecked). Bare file names are deliberately not checked, by the same rulings;
-the walk's word limit for an item is checked by the walk check program,
-nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py,
-before it reads an item. Every cold-read-cell's own progress -- the
+unchecked). Bare file names are deliberately not checked, by the same rulings.
+Every cold-read-cell's own progress -- the
 launcher's stderr, the agent-binary's stderr, the stray-write and recovery lines --
 is re-emitted on this program's stderr, so a caller watching stdout gets the
 one line and a caller reading stderr gets the whole account.
+
+SEVERAL DOCUMENTS. --target given once for each of several documents gives
+each its own read, as everything else here says of one, with the other options
+applied to every read. The reads run at the same time, at most
+COLD_READ_FAST_READS_AT_ONCE_AT_MOST of them, each as its own run of this
+program with one --target. Each read's stdout and stderr are printed whole
+once it and every target before it have ended, so in the order the targets
+were given, each under a line
+`==> --target <path as given> <==` on that stream, so its one stdout line is
+the line after its header. The exit code is the highest any read gave; a
+read killed by a signal counts as 1. When this program is stopped by SIGTERM
+or SIGHUP, the reads still running are sent SIGTERM, and stop as one read
+does; the reads already finished are printed first, then what each stopped
+read printed, and stderr ends by naming the targets whose read did not finish
+or never started. The same walk draft given twice keeps one report, because
+both reads write its one suggestions file. With one --target, no header line
+is printed.
 
 WHAT THE REVIEWER ACTUALLY READS is not the cold-read-target but a copy of it
 with an id on every sentence, `<file stem>-with-sentence-ids.md`, written by
@@ -73,7 +89,7 @@ with the cold-read-record, as the evidence of what was put in front of the
 reviewer, and `target/` still holds the cold-read-target's own bytes. On the
 walk route it is scratch.
 
-WHERE THE REPORT GOES. A walk draft, `docs/walk/<name>-draft.md` in this
+WHERE THE REPORT GOES. A walk draft, `docs/walk/<name>__draft.md` in this
 checkout or in any other git worktree, gets its suggestions file beside it:
 `docs/walk/<name>-cold-read-fast-read.md`, which is what the walk reads next.
 Anything else -- a design, a skill, a record copy, a file in no git
@@ -226,12 +242,12 @@ text, and then gives a ready-made command: this program with
 --record-finding-outcomes-in-cold-read-record naming the record directory and one
 --finding-outcome '<id>=<applied, or declined: reason>' for each finding.
 Which lines are findings, and how they are numbered, is
-nn-systems/cold-read/cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py's to say. A
+nn-systems/cold-read/cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py's to say. A
 walk draft's read has no cold-read-record, so it prints no command and its
 findings get no outcomes. After revising, the agent replaces each placeholder
 with `applied` or `declined: <reason>` and runs the command. That invocation
 launches nothing: it refuses, writing nothing, with REFUSED on stdout, its
-problems on stderr and exit 64, when the directory holds no fast read report,
+problems on stderr and exit 64, when the directory holds no cold-read-fast-read report,
 when the report has no findings, when the record already holds its outcomes
 file, and when a value is malformed, names a finding the report lacks or one
 given before, or when a finding has no value. Otherwise it writes
@@ -272,7 +288,7 @@ started, and the report's `## Question 4: What should be code` section holds
 one line saying Question 4 was not asked because of that option. The walk
 check program,
 nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py,
-passes it on every fast read it runs. A read run from the Mac on ned-box
+passes it on every cold-read-fast-read it runs. A read run from the Mac on ned-box
 passes the option on to the read there.
 
 NEW WORDS. The fast-clarify cell also lists, in a section headed
@@ -327,7 +343,7 @@ RECORD_SHIPPED_LINE_PREFIX = "shipped:"
 # has hyphens.
 _record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names",
-    pathlib.Path(__file__).with_name("cold-read-record-names-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_record_names__common.py"))
 record_names = importlib.util.module_from_spec(_record_names_spec)
 _record_names_spec.loader.exec_module(record_names)
 # Loaded for where a read's record lands and for a record name free in the store.
@@ -337,8 +353,8 @@ record_shipper = importlib.util.module_from_spec(_record_shipper_spec)
 _record_shipper_spec.loader.exec_module(record_shipper)
 # Finds a report's findings and checks and records the agent's outcome for each.
 _finding_outcomes_spec = importlib.util.spec_from_file_location(
-    "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common",
-    pathlib.Path(__file__).with_name("cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py"))
+    "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common",
+    pathlib.Path(__file__).with_name("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py"))
 finding_outcomes = importlib.util.module_from_spec(_finding_outcomes_spec)
 _finding_outcomes_spec.loader.exec_module(finding_outcomes)
 # Reads the fast-clarify cell's section of words with a meaning of their own and checks each word against a fresh reader's guess.
@@ -348,11 +364,20 @@ _new_words_spec = importlib.util.spec_from_file_location(
 new_words = importlib.util.module_from_spec(_new_words_spec)
 _new_words_spec.loader.exec_module(new_words)
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common",
+    "git_redirecting_environment_variables_removal__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
+# A read whose report lists many new words runs up to nine model cells at once, the Question 4 cell and
+# new_words.NEW_WORDS_CHECKED_AT_ONCE word checks, so four reads run 36 at most.
+COLD_READ_FAST_READS_AT_ONCE_AT_MOST = 4
 WALK_DIRECTORY_RELATIVE = pathlib.Path("docs") / "walk"
 RECORDS_DIR = record_names.RECORDS_DIR
 
@@ -365,20 +390,17 @@ FAST_READ_ATTEMPTS = 2
 # They count only on a line agy opens with its error prefix: the launcher's
 # output also carries the model's own text, which can quote them.
 GEMINI_MONTHLY_SPENDING_CAP_TEXT = "exceeded its monthly spending cap"
-AGY_ERROR_LINE_PREFIX = "AGY_ERROR:"
 GEMINI_SPENDING_CAP_PAGE = "https://ai.studio/spend"
-# Gemini's words when the Ultra sign-in's quota is used up, and the reset time
-# it gives after them, as in `Resets in 2h27m27s.`; counted on agy's error line
-# only, as the cap's words are. A retry fails the same way until the reset.
-GEMINI_ULTRA_QUOTA_TEXT = "Individual quota reached"
+# The reset time Gemini gives after its quota words, agy_cell.common's
+# GEMINI_ULTRA_QUOTA_TEXT, as in `Resets in 2h27m27s.`.
 GEMINI_ULTRA_QUOTA_RESET = re.compile(r"Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
 ULTRA_QUOTA_LINE_OPENING = "Ultra quota used up; Sonnet read this;"
 ULTRA_QUOTA_RELAY_INSTRUCTION = (
     "Copy the line above into your next message to the user, because he wants "
-    "to know when the fast read fell back to Sonnet.")
+    "to know when the cold-read-fast-read fell back to Sonnet.")
 SONNET_BACKUP_HASHTAG = "#cold_read_fast_read_sonnet_backup_ran"
 # The launcher's own refusal code (EXIT_BAD_INVOCATION in
-# nn-systems/cold-read/cold-read-cell-common.py), which this program also uses for its
+# nn-systems/cold-read/cold_read_cell__common.py), which this program also uses for its
 # own refusal and never retries.
 EXIT_BAD_INVOCATION = 64
 
@@ -434,7 +456,7 @@ Write your report to {REPORT_PATH}, once, when your analysis is complete. That f
 WHAT_SHOULD_BE_CODE_QUESTION_REPORT_SECTION_HEADING = "## Question 4: What should be code"
 WITHOUT_QUESTION_4_OPTION = "--without-question-4"
 WITHOUT_QUESTION_4_SECTION_LINE = (
-    f"Question 4 was not asked: this fast read was run with {WITHOUT_QUESTION_4_OPTION}.")
+    f"Question 4 was not asked: this cold-read-fast-read was run with {WITHOUT_QUESTION_4_OPTION}.")
 WHAT_SHOULD_BE_CODE_QUESTION = WHAT_SHOULD_BE_CODE_QUESTION_REPORT_SECTION_HEADING + """
 What here relies on an LLM following English instructions, or on a human remembering to do something, where code could do the job? The model handles what truly needs interpretation: understanding ambiguous intent, classifying semantically complex material, drafting open-ended content, ranking alternatives no known libraries or algorithms cover. Code handles everything where variability adds nothing: validation, parsing, calculation, state transitions, sequencing, retries, deduplication, filtering, formatting contracts, invariant enforcement, tool routing when the rule is known. Go through every step the text gives to a model or a person, and ask whether code could do it, constrain it to a bounded choice, take over its state or control flow, or check its result. A step that works reliably today, costs little, and fails loudly is not an issue, and neither is one that code already does. BE CONCISE: for each step, quote the exact phrase, then a sentence naming the work and the code that could do or check it. Number each item, most useful first. If there are none, say "No issues"."""
 
@@ -491,7 +513,7 @@ TEXT_INTENDED_READER_CATEGORY_OPTION = "--text-intended-reader-category"
 TEXT_INTENDED_READER_CATEGORIES = ("human-readable", "human-and-agent-readable", "agent-readable")
 TEXT_INTENDED_READER_CATEGORY_DEFAULT = "human-and-agent-readable"
 TEXT_INTENDED_READER_CATEGORY_STAMP_FIELD = "text_intended_reader_category"
-WALK_DRAFT_SUFFIX = "-draft.md"
+WALK_DRAFT_SUFFIX = "__draft.md"
 # Both endings are the walk-me-through skill's to name; this program only
 # follows them, and nn-systems/skills/walk-me-through/tests/walk-file-endings-match-the-skill-test.py fails
 # if these two drift from what .claude/skills/walk-me-through/SKILL.md says.
@@ -532,17 +554,17 @@ FULL_RUN_NAME_SUFFIXES = (
 
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 # git's words when the -C directory does not exist; LC_ALL=C keeps them in English.
 GIT_DIRECTORY_MISSING_MESSAGE = "cannot change to"
 _ned_box_home_spec = importlib.util.spec_from_file_location(
-    "ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
+    "ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+    / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
 ned_box_home = importlib.util.module_from_spec(_ned_box_home_spec)
 _ned_box_home_spec.loader.exec_module(ned_box_home)
 # Module attributes, so the test can point them at scratch directories: no
@@ -563,10 +585,10 @@ _claude_cell_spec = importlib.util.spec_from_file_location(
 claude_cell = importlib.util.module_from_spec(_claude_cell_spec)
 _claude_cell_spec.loader.exec_module(claude_cell)
 SONNET_BACKUP_MODEL = claude_cell.TIER_TO_CLAUDE_MODEL_CHAIN[FAST_READ_TIER][0]
-# Loaded only for stop_process_tree, which stops the Question 4 cell's
-# process group, the model it started included, at its time limit.
+# Loaded for stop_process_tree, which stops a cell's process group, the model
+# it started included, and for exit_on_sigterm.
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py"))
+    "cold_read_cell__common", pathlib.Path(__file__).with_name("cold_read_cell__common.py"))
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 # The claude launcher sets no time limit of its own, so this is only the
@@ -664,7 +686,7 @@ def lines_ending_with_message_for_the_user(message_for_the_user: str,
 
 
 def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tuple = ()) -> int:
-    """Run the fast read on ned-box on `ned_box_target` with `options`, with
+    """Run the cold-read-fast-read on ned-box on `ned_box_target` with `options`, with
     the script of the ned-box checkout holding it, relay its output in Mac
     mount paths, and return its exit code, or 1 when it could not be run."""
     directory = str(pathlib.PurePosixPath(ned_box_target).parent)
@@ -683,7 +705,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
     command_for_a_person = f"{checkout_entry}{fast_read_invocation}"
     rerun_command = cold_read_fast_read_script_rerun_shell_command_line_for_mac(ned_box_target, options)
     print(f"{PROGRAM}: git on this machine cannot read the ned-box worktree "
-          f"holding the target, so the fast read runs on ned-box on "
+          f"holding the target, so the cold-read-fast-read runs on ned-box on "
           f"{ned_box_target}.", file=sys.stderr)
     try:
         completed = subprocess.run(
@@ -725,7 +747,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
                   f"the document has no cold-read-fast-read result yet; if a complete "
                   f"report appears at {report_place}, that is its result.",
                   holds_a_command=False), file=sys.stderr)
-        print(f"FAILED (no fast read result: the fast read on ned-box did not finish "
+        print(f"FAILED (no cold-read-fast-read result: the cold-read-fast-read on ned-box did not finish "
               f"within {minutes} minutes)")
         return 1
     except OSError as error:
@@ -739,7 +761,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
               f"this program could not:\n"
               f"ssh {NED_BOX_SSH_TARGET} {shlex.quote(command_for_a_person)}",
               file=sys.stderr)
-        print("FAILED (no fast read ran: ssh could not be started to reach ned-box)")
+        print("FAILED (no cold-read-fast-read ran: ssh could not be started to reach ned-box)")
         return 1
     if completed.returncode == SSH_EXIT_CONNECTION_FAILED:
         ssh_words = completed.stderr.strip() or "nothing"
@@ -754,7 +776,7 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
                   f"command fails with 'Permission denied', ned-box refused this Mac's key; "
                   f"if it fails another way, check that ned-box is on and on the LAN.",
                   holds_a_command=True), file=sys.stderr)
-        print("FAILED (no fast read ran: ned-box could not be reached)")
+        print("FAILED (no cold-read-fast-read ran: ned-box could not be reached)")
         return 1
     sys.stderr.write(text_with_ned_box_paths_rewritten_as_mac_mount_paths(completed.stderr))
     stdout = text_with_ned_box_paths_rewritten_as_mac_mount_paths(completed.stdout)
@@ -783,14 +805,14 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
               f"your task without the result. When the second run fails in any other "
               f"way, follow the message it prints.", file=sys.stderr)
     elif stdout.strip() and not stdout.lstrip().startswith("FAILED"):
-        print(f"{PROGRAM}: the fast read on ned-box wrote its report, whose path is "
+        print(f"{PROGRAM}: the cold-read-fast-read on ned-box wrote its report, whose path is "
               f"the result line on stdout, and exited {completed.returncode}; its "
               f"`record:` line, above, says why its record did not reach the log-store.",
               file=sys.stderr)
     else:
-        failure = (f"the fast read on ned-box exited {completed.returncode} "
+        failure = (f"the cold-read-fast-read on ned-box exited {completed.returncode} "
                    f"and printed no result line")
-        print(f"{PROGRAM}: the fast read on ned-box failed (exit {completed.returncode}); "
+        print(f"{PROGRAM}: the cold-read-fast-read on ned-box failed (exit {completed.returncode}); "
               f"its own lines, above, say why.", file=sys.stderr)
     sys.stdout.write(stdout if stdout.strip() else f"FAILED ({failure})\n")
     return max(completed.returncode, 1)
@@ -826,7 +848,7 @@ def checkout_root_holding(target: pathlib.Path) -> pathlib.Path:
         if ned_box_target is not None:
             raise NedBoxWorktreeUnreadableThroughMacMount(message, ned_box_target)
         raise CheckoutRootUnreadable(
-            f"{message}. Run the fast read on the machine that made the worktree.")
+            f"{message}. Run the cold-read-fast-read on the machine that made the worktree.")
     if (git_output.git_stderr_says_outside_a_repository(completed.stderr)
             or GIT_DIRECTORY_MISSING_MESSAGE in completed.stderr):
         return REPO_ROOT
@@ -837,7 +859,7 @@ def checkout_root_holding(target: pathlib.Path) -> pathlib.Path:
 
 def full_run_class_of_target(target: pathlib.Path):
     """The name of the class that sends this target to the cold-read-full-run,
-    or None when the fast read is the whole review.
+    or None when the cold-read-fast-read is the whole review.
 
     `target` is absolute and resolved. It is placed relative to the top of
     the git worktree that holds it, not only this checkout: seats work in
@@ -865,16 +887,15 @@ def full_run_class_of_target(target: pathlib.Path):
     return None
 
 
-def full_run_required_line(class_name: str) -> str:
+def full_run_required_line(class_name: str, target: pathlib.Path) -> str:
     """The one sentence said on stderr and written into the report."""
     # The program sees only the path, not the change, so it cannot tell
     # whether step 2 exempts this change; the sentence leaves that to the reader.
-    return (f"unless step 2 of the /cold-read skill exempts this change (one "
-            f"that leaves unchanged what the document tells a program or an "
-            f"agent to do, and what it decides or plans), the "
+    return (f"unless step 2 of the /cold-read skill exempts this change, the "
             f"cold-read-full-run is required before this document lands "
-            f"({class_name}); this fast read is its first step, not the whole "
-            f"review. Run nn-systems/cold-read/cold-read-grid.py --target on it.")
+            f"({class_name}); this cold-read-fast-read is its first step, not the whole "
+            f"review. Run `nn-systems/cold-read/cold-read-grid.py --target "
+            f"{shlex.quote(str(target))}`.")
 
 
 def fast_read_report_path_for_target(
@@ -886,10 +907,10 @@ def fast_read_report_path_for_target(
     `target` is absolute and resolved; `now` is the one clock reading the
     record's name is taken from, and the walk route does not use it. A walk
     draft is recognised by where it sits and how it is named --
-    `docs/walk/<name>-draft.md` under the git worktree that holds it, which
+    `docs/walk/<name>__draft.md` under the git worktree that holds it, which
     need not be the checkout this program runs from -- and its suggestions
     file goes beside it. A draft of that name in any other directory, or a
-    walk file not named `-draft.md`, takes the records route like everything
+    walk file not named `__draft.md`, takes the records route like everything
     else.
     """
     suggestions = walk_draft_suggestions_file_path_for_target_in_worktree_or_none(
@@ -933,9 +954,9 @@ def walk_draft_suggestions_file_path_for_target_in_worktree_or_none(
 # same stem in different directories read on one day come out as -2 of each
 # other (target/ shows which was which), and the -N count says nothing about
 # which draft each read was; both are accepted.
-# The code implementing it is not restated: nn-systems/cold-read/cold-read-record-names-common.py
+# The code implementing it is not restated: nn-systems/cold-read/cold_read_record_names__common.py
 # holds it, and this program and nn-systems/cold-read/cold-read-grid.py both import it, so
-# the two cannot drift apart. nn-systems/cold-read/tests/cold-read-record-names-common-test.py fails a
+# the two cannot drift apart. nn-systems/cold-read/tests/cold_read_record_names__common__test.py fails a
 # program that writes its own copy back. The report inside the record is
 # `cold-read-fast-read.md`: the directory says which read, the file says what it is.
 RECORD_CLOCK_OVERRIDE_VARIABLE = "COLD_READ_RECORD_CLOCK_OVERRIDE"
@@ -1294,7 +1315,7 @@ def attach_sentences_and_coverage(report_text: str, sentences: dict,
     if full_run_class_name is not None:
         # The record ships to the log-store, so whoever reads it later sees
         # the same sentence the author saw on stderr.
-        sentence = full_run_required_line(full_run_class_name)
+        sentence = full_run_required_line(full_run_class_name, document)
         coverage.append(f"- {sentence[0].upper()}{sentence[1:]}")
     return ("\n".join(lines).rstrip("\n") + "\n" + section_before_coverage
             + "\n".join(coverage) + "\n")
@@ -1384,7 +1405,7 @@ def with_line_after_provenance(report_text: str, line: str) -> str:
 
 class ColdReadCellReportHasNoProvenanceStamp(Exception):
     """The cell's report does not open with a provenance stamp, which
-    `stamp_provenance` in nn-systems/cold-read/cold-read-cell-common.py writes
+    `stamp_provenance` in nn-systems/cold-read/cold_read_cell__common.py writes
     on every report a cell finishes, so the launcher is broken."""
 
 
@@ -1537,15 +1558,22 @@ def run_one_fast_clarify_cell(
         "--target", str(target), "--report", str(report),
         "--prompt-file", str(prompt_file),
     ]
-    completed = subprocess.run(
+    process = subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, check=False,
+        stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True,
     )
-    if completed.stderr:
-        print(completed.stderr, file=sys.stderr, end="")
-    if completed.stdout:
-        print(completed.stdout, file=sys.stderr, end="")
-    return completed.returncode, completed.stderr + completed.stdout
+    try:
+        stdout, stderr = process.communicate()
+    except BaseException:
+        # SIGTERM first, as subprocess.run's SIGKILL would leave the launcher no
+        # chance to stop its reviewer, which runs in a session of its own.
+        cell_common.stop_process_tree(process)
+        raise
+    if stderr:
+        print(stderr, file=sys.stderr, end="")
+    if stdout:
+        print(stdout, file=sys.stderr, end="")
+    return process.returncode, stderr + stdout
 
 
 def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> bool:
@@ -1553,17 +1581,8 @@ def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> 
     `AGY_ERROR:`, with the cap's words in it. False for any launcher other
     than the agy launcher, whatever its output holds."""
     return launcher == AGY_CELL_LAUNCHER and any(
-        line.startswith(AGY_ERROR_LINE_PREFIX) and GEMINI_MONTHLY_SPENDING_CAP_TEXT in line
+        line.startswith(agy_cell.common.AGY_ERROR_LINE_PREFIX) and GEMINI_MONTHLY_SPENDING_CAP_TEXT in line
         for line in output.splitlines())
-
-
-def gemini_ultra_quota_error_line(launcher: pathlib.Path, output: str) -> str:
-    """agy's own error line, opening `AGY_ERROR:`, when it names the Ultra
-    sign-in's quota, else "". Always "" for a launcher other than agy's."""
-    if launcher != AGY_CELL_LAUNCHER:
-        return ""
-    return next((line for line in output.splitlines()
-                 if line.startswith(AGY_ERROR_LINE_PREFIX) and GEMINI_ULTRA_QUOTA_TEXT in line), "")
 
 
 def gemini_ultra_quota_reset_time(error_line: str) -> str:
@@ -1582,7 +1601,7 @@ def gemini_quota_refusal(error_line: str) -> str:
     """Gemini's quota refusal in its own words, with the reset time it gave, so
     the reader needs no term of ours for the sign-in whose quota ran out."""
     reset = gemini_ultra_quota_reset_time(error_line)
-    return (f'Gemini refused with "{GEMINI_ULTRA_QUOTA_TEXT}"; '
+    return (f'Gemini refused with "{agy_cell.common.GEMINI_ULTRA_QUOTA_TEXT}"; '
             + (f"the quota resets in {reset}" if reset else "Gemini gave no reset time"))
 
 
@@ -1611,7 +1630,8 @@ def cold_read_cell_reviewer_launcher_failure_cause_line(
     if gemini_monthly_spending_cap_reached(launcher, output):
         return (f"exit {exit_code}: Gemini's monthly spending cap is reached; the "
                 f"user can raise it at {GEMINI_SPENDING_CAP_PAGE}")
-    quota_line = gemini_ultra_quota_error_line(launcher, output)
+    quota_line = (agy_cell.common.gemini_ultra_quota_error_line(output.splitlines())
+                  if launcher == AGY_CELL_LAUNCHER else "")
     if quota_line:
         return f"exit {exit_code}: {gemini_quota_refusal(quota_line)}"
     cause_prefix = f"{launcher.stem}: {agy_cell.common.CAUSE_PHRASE} "
@@ -1704,9 +1724,9 @@ def what_should_be_code_cell_abandon(cell: WhatShouldBeCodeQuestionCell) -> None
         how_it_ended = "its cell was stopped at its time limit."
     else:
         how_it_ended = "its cell had already exited."
-    print(f"{PROGRAM}: Question 4 was abandoned: this fast read ended without writing its "
+    print(f"{PROGRAM}: Question 4 was abandoned: this cold-read-fast-read ended without writing its "
           f"report, so no report holds Question 4's answer; {how_it_ended}\n"
-          f"The lines above say why the fast read ended; fix that, then run the fast read again.",
+          f"The lines above say why the cold-read-fast-read ended; fix that, then run the cold-read-fast-read again.",
           file=sys.stderr)
 
 
@@ -1898,9 +1918,10 @@ def finding_outcomes_record(record_dir: pathlib.Path, values: list) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument(
-        "--target",
-        help="document path, relative to the current directory or absolute")
+    many_inputs.repeatable_command_line_option_add(
+        parser, "--target",
+        help="document path, relative to the current directory or absolute; give it once for each of "
+             "several documents to read them at the same time")
     parser.add_argument(
         WITHOUT_QUESTION_4_OPTION, action="store_true",
         help="ask Questions 1 to 3 only; start no Question 4 cell")
@@ -1909,7 +1930,7 @@ def main() -> int:
         help="the reader the text is written for; human-and-agent-readable when not given.")
     parser.add_argument(
         finding_outcomes.FINDING_OUTCOMES_RECORD_OPTION, metavar="COLD_READ_RECORD", type=pathlib.Path,
-        help="instead of reading a document, record the outcome of every finding of the fast read report "
+        help="instead of reading a document, record the outcome of every finding of the cold-read-fast-read report "
              "this cold-read-record directory holds, as the command a read prints says")
     parser.add_argument(
         finding_outcomes.FINDING_OUTCOME_OPTION, action="append", default=[], metavar="'QN.M=OUTCOME'",
@@ -1917,7 +1938,7 @@ def main() -> int:
              f"'Q2.1={finding_outcomes.APPLIED}' or 'Q4.1={finding_outcomes.DECLINED}: <reason>'")
     args = parser.parse_args()
     outcomes_record = getattr(args, finding_outcomes.FINDING_OUTCOMES_RECORD_OPTION[2:].replace("-", "_"))
-    if (args.target is None) == (outcomes_record is None):
+    if (not args.target) == (outcomes_record is None):
         parser.error(f"give --target, or {finding_outcomes.FINDING_OUTCOMES_RECORD_OPTION}, but not both")
     if outcomes_record is not None:
         return finding_outcomes_record(outcomes_record.resolve(), args.finding_outcome)
@@ -1928,8 +1949,31 @@ def main() -> int:
     # and the temporary directory's cleanup; the default action runs neither.
     signal.signal(signal.SIGTERM, cell_common.exit_on_sigterm)
     signal.signal(signal.SIGHUP, cell_common.exit_on_sigterm)
+    shared_options = cold_read_fast_read_options_every_target_is_read_with(args)
+    return many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
+        "--target", args.target, lambda target_argument: cold_read_fast_read_of_one_target(target_argument, args),
+        lambda target_argument: [sys.executable, str(pathlib.Path(__file__).resolve()),
+                                 f"--target={target_argument}", *shared_options],
+        COLD_READ_FAST_READS_AT_ONCE_AT_MOST,
+        child_cleanup_seconds_after_sigterm=cold_read_fast_read_longest_stop_after_sigterm_seconds_get())
 
-    target = pathlib.Path(args.target).resolve()
+
+def cold_read_fast_read_longest_stop_after_sigterm_seconds_get() -> float:
+    """How long one read can take to stop after SIGTERM: it stops the fast-clarify launcher, then the
+    Question 4 cell, each with stop_process_tree() and its full grace, plus one grace more to spare."""
+    return 3 * cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS
+
+
+def cold_read_fast_read_options_every_target_is_read_with(args) -> tuple:
+    """The options given, other than --target, as the command line of one read takes them."""
+    return (((WITHOUT_QUESTION_4_OPTION,) if args.without_question_4 else ())
+            + ((TEXT_INTENDED_READER_CATEGORY_OPTION, args.text_intended_reader_category)
+               if args.text_intended_reader_category else ()))
+
+
+def cold_read_fast_read_of_one_target(target_argument: str, args) -> int:
+    """The read of one --target, as the module docstring says; its exit code."""
+    target = pathlib.Path(target_argument).resolve()
     if not target.is_file():
         print(f"{PROGRAM}: target not found: {target}", file=sys.stderr)
         print(f"FAILED (target not found: {target})")
@@ -1942,7 +1986,7 @@ def main() -> int:
         base_text = cold_read_target_text_at_merge_base_with_origin_main_or_none(target)
         report = fast_read_report_path_for_target(target, record_clock_reading())
     except MergeBaseWithOriginMainTextNotFound as error:
-        print(f"{PROGRAM}: no fast read ran and no report was written: the read tells "
+        print(f"{PROGRAM}: no cold-read-fast-read ran and no report was written: the read tells "
               f"the reviewer what the edit changed by comparing the cold-read-target "
               f"with its text at `git merge-base HEAD origin/main`, but {error}\n"
               + (f"Git could not find origin/main in {error.checkout_root}.\n"
@@ -1954,24 +1998,21 @@ def main() -> int:
                  if error.origin_main_unresolved else "Give this whole message ")
               + "to the user, or, if you are a subagent, "
               "to the agent that dispatched you.", file=sys.stderr)
-        print(f"FAILED (no fast read ran: a git command failed while finding what the "
+        print(f"FAILED (no cold-read-fast-read ran: a git command failed while finding what the "
               f"edit changed: {error})")
         return 1
     except NedBoxWorktreeUnreadableThroughMacMount as error:
         return cold_read_fast_read_run_on_ned_box_over_ssh(
-            error.ned_box_target,
-            ((WITHOUT_QUESTION_4_OPTION,) if args.without_question_4 else ())
-            + ((TEXT_INTENDED_READER_CATEGORY_OPTION, args.text_intended_reader_category)
-               if args.text_intended_reader_category else ()))
+            error.ned_box_target, cold_read_fast_read_options_every_target_is_read_with(args))
     except CheckoutRootUnreadable as error:
-        print(f"{PROGRAM}: no fast read ran and no report was written: could "
+        print(f"{PROGRAM}: no cold-read-fast-read ran and no report was written: could "
               f"not tell which checkout holds the target, so could not tell "
               f"where its report goes: {error}", file=sys.stderr)
-        print(f"FAILED (no fast read ran and no report was written: could not "
+        print(f"FAILED (no cold-read-fast-read ran and no report was written: could not "
               f"tell which checkout holds {target})")
         return 1
     if full_run_class_name is not None:
-        print(f"{PROGRAM}: {full_run_required_line(full_run_class_name)}",
+        print(f"{PROGRAM}: {full_run_required_line(full_run_class_name, target)}",
               file=sys.stderr)
 
     # A walk draft's report lands in docs/walk/ and is not a cold-read-record;
@@ -2049,7 +2090,7 @@ def main() -> int:
                           "retried, because a retry cannot pass a monthly cap.",
                           file=sys.stderr)
                     break
-                quota_error_line = gemini_ultra_quota_error_line(AGY_CELL_LAUNCHER, output)
+                quota_error_line = agy_cell.common.gemini_ultra_quota_error_line(output.splitlines())
                 if quota_error_line:
                     print(f"{PROGRAM}: {gemini_quota_not_retried_message(quota_error_line)}",
                           file=sys.stderr)

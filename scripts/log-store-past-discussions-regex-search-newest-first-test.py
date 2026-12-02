@@ -23,7 +23,7 @@ from pathlib import Path
 PROGRAM = Path(__file__).with_name("log-store-past-discussions-regex-search-newest-first.py")
 PREFIX = "LOG_STORE_PAST_DISCUSSIONS_SEARCH_"
 _refresh_common_specification = importlib.util.spec_from_file_location(
-    "log_store_session_dialogs_refresh_common", Path(__file__).with_name("log-store-session-dialogs-refresh-common.py"))
+    "log_store_session_dialogs_refresh__common", Path(__file__).with_name("log_store_session_dialogs_refresh__common.py"))
 refresh_common = importlib.util.module_from_spec(_refresh_common_specification)
 _refresh_common_specification.loader.exec_module(refresh_common)
 EXTRACTOR_SHA256 = refresh_common.load_extractor()[1]
@@ -260,6 +260,12 @@ with tempfile.TemporaryDirectory() as scratch:
     finding = run(root, "one egret seat", "--kind", "session-dialogs", "--until", "2026-09-15")
     check("--until keeps a dialog hit whose turn is inside the window",
           finding.returncode == 0 and "2026-09-10T08:00:00Z" in finding.stdout, finding.stdout)
+    with turns_transcript.open("a") as stream:
+        stream.write("{broken}\n" + "x" * (4 * 1024 * 1024 + 1) + "\n")
+    partial = run(root, "one egret seat", "--kind", "session-dialogs", "--until", "2026-09-15")
+    check("a partially readable transcript still dates the confirmed dialog hit and reports the skipped record",
+          partial.returncode == 2 and "2026-09-10T08:00:00Z" in partial.stdout
+          and "1 malformed, 1 oversized" in partial.stderr, partial.stdout + partial.stderr)
     turns_dialog.unlink()
     turns_transcript.unlink()
 
@@ -808,10 +814,17 @@ print(x.render_companion(*x.complete_dialog_turns_and_report(pathlib.Path({str(e
           + transcript_records(dict(typed("egret typed by the user", "2026-10-03T00:04:00Z"),
                                     origin={"kind": "human"})))
     finding = run(root, "egret", "--kind", "user-messages")
+    write(injected, transcript_records(typed("egret typed by the user", "2026-10-03T00:04:00Z"))
+          + '{"type":')
+    unfinished = run(root, "egret", "--kind", "user-messages")
+    check("a final unfinished record leaves the typed-message search complete",
+          unfinished.returncode == 0 and "[user] egret typed by the user" in unfinished.stdout,
+          unfinished.stdout + unfinished.stderr)
     injected.unlink()
     check("user-messages marks the user's typed message [user], after a record that is not JSON, and leaves out "
           "user records a hook, a peer, a program or a subagent's task wrote",
-          finding.returncode == 0 and "[user] egret typed by the user" in finding.stdout
+          finding.returncode == 2 and "1 malformed" in finding.stderr
+          and "[user] egret typed by the user" in finding.stdout
           and finding.stdout.count("egret") == 1, finding.stdout + finding.stderr)
 
     pasted = root / "agent-session-files-by-machine" / "ned-box" / "projects" / "-home-nedlern-agents-y" / "s14.jsonl"
