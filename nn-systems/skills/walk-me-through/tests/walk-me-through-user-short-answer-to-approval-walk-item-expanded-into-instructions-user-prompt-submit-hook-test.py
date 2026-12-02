@@ -2619,7 +2619,9 @@ def test_bump_of_a_title_opening_with_a_dash_prints_a_check_command_that_runs_an
           f"context {context!r}")
     if printed is None:
         return
-    retry = subprocess.run(printed[1], shell=True, capture_output=True, text=True, cwd=case.checkout)
+    retry = subprocess.run(f"{printed[1]} --walk-document-copies-directory "
+                           f"{shlex.quote(str(case.checkout.parent / 'walk-document-copies'))}",
+                           shell=True, capture_output=True, text=True, cwd=case.checkout)
     minutes = (case.walk / f"{WALK_NAME}-minutes.md").read_text()
     check("the printed check --bump command for a dash-opening title runs, exits 0 and makes that item the "
           "waiting item",
