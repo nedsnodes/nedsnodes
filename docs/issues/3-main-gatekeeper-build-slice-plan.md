@@ -807,7 +807,8 @@ specification states it in § The credential and enforcement, the bullet on
 the gate's pull request; this section is its record.
 
 **Shape 1**, stated in the specification's bullet on the gate's pull
-request. The gate is the program that opens those pull requests: attribution
+request. The gate is the program that opens the pull request carrying each check-in to
+main: attribution
 computed (it already writes the `Gatekeeper-origin` trailer from
 `CLAUDE_CODE_SESSION_ID` — the request's `origin` field in
 `nn-systems/main-gatekeeper/main-gatekeeper.py`, pinned by the suite's case "the origin trailer
@@ -856,9 +857,9 @@ that requirement's substance lives here now, and the body keeps a summary
 and a pointer to it.
 
 **Shape A, ruled**, and stated in the specification at the places above.
-The detail is merge-lane's: the commit is the one the gate composes today —
-on top of current main, the declared files, the caller's message, the
-gate's trailers — opened from the gate's candidate branch; the merge lane's
+The detail is merge-lane's: the pull request carries the one commit the gate
+composes today — on top of current main, the declared files, the caller's
+message, the gate's trailers — and is opened from the gate's candidate branch; the merge lane's
 review is an independent reviewer plus the merge seat's own approving
 review, and the merge commit is pinned to the approved commit. The caller's working commits stay on its topic branch and
 do not reach main.
