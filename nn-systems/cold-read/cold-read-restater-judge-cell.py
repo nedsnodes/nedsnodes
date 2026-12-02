@@ -326,6 +326,7 @@ def main() -> int:
         prompt_file_argument=args.prompt_file,
         model_to_effort=model_to_effort,
         child_environment=claude_cell.claude_cell_environment_copy_without_claude_code_task_list_id(os.environ),
+        agent_binary_stdout_to_response_text=claude_cell.claude_stream_json_stdout_result_event_text_or_stdout,
     )
 
 
