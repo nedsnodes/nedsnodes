@@ -1084,7 +1084,7 @@ def missing_fast_read_commands_message(missing, json_rerun_command=None):
 
 @functools.lru_cache(maxsize=None)
 def directory_file_names_at_revision(repository, revision, directory):
-    # Each changed program asks for the same directories once per test name ending.
+    # Several changed files in one directory share one listing.
     listed = required_git_output(repository, "ls-tree", "-z", "--name-only", revision, "--",
                                  directory + "/" if directory else ".")
     return tuple(path for path in listed.split("\0") if path)
