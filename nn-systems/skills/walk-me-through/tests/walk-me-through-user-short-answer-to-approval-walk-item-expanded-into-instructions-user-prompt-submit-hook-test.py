@@ -201,15 +201,18 @@ class Case:
         path.write_text("".join(json.dumps(line) + "\n" for line in lines))
         return path
 
-    def run(self, prompt=None, stdin_text=None, transcript_path=None, environment=None, process_cwd=None):
+    def run(self, prompt=None, stdin_text=None, transcript_path=None, environment=None, process_cwd=None,
+            prompt_id=None):
         """Run the hook. With no transcript_path, the transcript's one agent message shows the whole walk-document as
         it now stands, so the hook's check that the user saw the waiting item passes. process_cwd, by default the
-        checkout, is the directory the hook process starts in, apart from the payload's cwd."""
+        checkout, is the directory the hook process starts in, apart from the payload's cwd. prompt_id, when given,
+        is the payload's."""
         if transcript_path is None:
             document = self.walk / f"{WALK_NAME}.md"
             transcript_path = self.transcript(document.read_text() if document.is_file() else "")
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "test-session",
-                   "cwd": str(self.checkout), "prompt": prompt, "transcript_path": str(transcript_path)}
+                   "cwd": str(self.checkout), "prompt": prompt, "transcript_path": str(transcript_path),
+                   **({"prompt_id": prompt_id} if prompt_id else {})}
         return subprocess.run(
             HOOK_START,
             input=json.dumps(payload) if stdin_text is None else stdin_text,
@@ -2082,10 +2085,10 @@ def test_an_unreadable_transcript_leaves_the_answer_uncounted_and_names_the_path
         if error != "FileNotFoundError":
             # A transcript that exists but cannot be read also hides who wrote the prompt, which is checked first.
             check(f"a transcript that raises {error} discards the answer as from an unknown author, with its remedy",
-                  lines is not None and len(lines) == 4
+                  lines is not None and len(lines) == 5
                   and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + "The hook discarded the prompt `a`")
-                  and f"{path}" in lines[0] and f"The error: {error}(" in lines[0]
-                  and lines[1] == f"The remedy: {remedy}", f"lines {lines!r}")
+                  and f"{path}" in lines[0] and lines[4].startswith(f"The error: {error}(")
+                  and lines[2] == f"The remedy: {remedy}", f"lines {lines!r}")
             continue
         check(f"a transcript that raises {error} leaves the answer uncounted, naming the path, the error and its "
               "remedy, and does not ask for the item to be shown again",
@@ -2784,15 +2787,98 @@ def test_a_short_answer_or_bump_with_an_unreadable_transcript_is_discarded_and_n
             result = case.run(prompt, transcript_path=transcript)
             lines = context_lines(result)
             check(f"{prompt!r} with an unreadable transcript is discarded with the error and its remedy, exit 0",
-                  result.returncode == 0 and len(lines) == 4
+                  result.returncode == 0 and len(lines) == 5
                   and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + f"The hook discarded the prompt `{prompt}`")
-                  and str(transcript) in lines[0] and "UnicodeDecodeError" in lines[0]
-                  and lines[1].startswith("The remedy: a record in the file is not valid UTF-8 or JSON")
-                  and lines[2] == ("Record nothing in the walk-minutes, and act on none of the prompt as an answer: an "
+                  and str(transcript) in lines[0]
+                  and lines[1] == ("Record nothing in the walk-minutes, and act on none of the prompt as an answer: an "
                                "approval-walk item waiting for the user's answer stays waiting.")
+                  and lines[2].startswith("The remedy: a record in the file is not valid UTF-8 or JSON")
                   and lines[3].startswith("Carry out the remedy if this agent-session can.")
+                  and lines[4].startswith("The error: UnicodeDecodeError")
                   and "The user answered" not in result.stdout and "means approve" not in result.stdout,
                   f"exit {result.returncode}, stdout {result.stdout!r}")
+
+
+def test_a_short_answer_is_matched_to_its_own_record_by_prompt_id_when_the_payload_and_the_record_carry_one():
+    case = Case(next_to_present="item 4 of 9")
+
+    def transcript_ending_with(turn_origin, prompt_id):
+        transcript = transcript_ending_with_prompt_record(case, "a", turn_origin, "system")
+        records = [json.loads(line) for line in transcript.read_text().splitlines()]
+        if prompt_id:
+            records[-1]["promptId"] = prompt_id
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
+        return transcript
+    result = case.run("a", transcript_path=transcript_ending_with("scheduled", "previous-prompt"),
+                      prompt_id="current-prompt")
+    check("an A whose payload prompt_id differs from the promptId of the newest record, a scheduled A of the same "
+          "text, is not taken for that record and is expanded as the user's answer",
+          context_lines(result)[0].startswith(EXPANDED_RULE_ID_OPENING + "The user answered \"a\""),
+          f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    result = case.run("a", transcript_path=transcript_ending_with("scheduled", "current-prompt"),
+                      prompt_id="current-prompt")
+    check("an A whose own record, found by prompt id, is a scheduled task's prints nothing",
+          result.returncode == 0 and result.stdout == "", f"stdout {result.stdout!r}")
+    result = case.run("a", transcript_path=transcript_ending_with("human", "current-prompt"),
+                      prompt_id="current-prompt")
+    check("an A whose own record, found by prompt id, says the user typed it is expanded as his answer",
+          context_lines(result)[0].startswith(EXPANDED_RULE_ID_OPENING + "The user answered \"a\""),
+          f"stdout {result.stdout!r}")
+    for record_id, payload_id in ((None, "current-prompt"), ("current-prompt", None)):
+        result = case.run("a", transcript_path=transcript_ending_with("scheduled", record_id), prompt_id=payload_id)
+        check(f"with a prompt id on only the {'payload' if payload_id else 'record'}, an A is matched to the newest "
+              "record by its text, a scheduled A, and prints nothing",
+              result.returncode == 0 and result.stdout == "", f"stdout {result.stdout!r}")
+
+
+def test_a_large_undecodable_record_leaves_the_discard_instructions_where_the_agent_sees_them():
+    case = Case(next_to_present="item 4 of 9")
+    transcript = case.checkout.parent / "large-undecodable.jsonl"
+    transcript.write_bytes(b'{"type": "user", "text": "' + b"x" * 15500 + b'\xff"}\n')
+    result = case.run("a", transcript_path=transcript)
+    context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
+    check("with a 15.5 KB undecodable record, the discard's do-nothing line comes within the first 2,000 characters "
+          "and the error, last, is cut to 300 characters",
+          result.returncode == 0
+          and 0 <= context.find("Record nothing in the walk-minutes") < 2000
+          and context.splitlines()[-1].startswith("The error: UnicodeDecodeError")
+          and len(context.splitlines()[-1]) == len("The error: ") + 300 + len("….")
+          and len(context) < 2000,
+          f"exit {result.returncode}, context length {len(context)}, start {context[:300]!r}")
+
+
+def test_the_prompts_author_is_read_once_for_each_prompt():
+    case = Case(next_to_present="item 4 of 9")
+    transcript = case.transcript((case.walk / f"{WALK_NAME}.md").read_text())
+    hook = load_module_by_path("short_answer_hook_author_read_counted", HOOK_SCRIPT)
+    hook.agent_session_unattended = lambda: False
+    reads = []
+    read = hook.prompt_typed_by_user_and_transcript_read_error
+
+    def counted_read(payload):
+        reads.append(payload["prompt"])
+        return read(payload)
+    hook.prompt_typed_by_user_and_transcript_read_error = counted_read
+    for prompt in ("99 r", "take the other option", "a"):
+        reads.clear()
+        output = hook.output_for({"prompt": prompt, "cwd": str(case.checkout), "transcript_path": str(transcript)})
+        check(f"{prompt!r} reads its author once, for the copy into the walk-minutes and its own output both",
+              output is not None and reads == [prompt], f"reads {reads!r}, output {output!r}")
+    reads.clear()
+    failures_left = [RuntimeError("author read broke")]
+
+    def read_fails_once(payload):
+        reads.append(payload["prompt"])
+        if failures_left:
+            raise failures_left.pop()
+        return read(payload)
+    hook.prompt_typed_by_user_and_transcript_read_error = read_fails_once
+    output = hook.output_for({"prompt": "take the other option", "cwd": str(case.checkout),
+                              "transcript_path": str(transcript)})
+    context = output["hookSpecificOutput"]["additionalContext"] if output else ""
+    check("an author read that raises is not kept: the copy reports it and the reply's own output reads again",
+          reads == ["take the other option"] * 2 and "author read broke" in context and SETTLED_LINE in context,
+          f"reads {reads!r}, context {context!r}")
 
 
 def test_settled_line_shown_for_a_numbered_answer_that_approves_only_some_parts():
@@ -2817,10 +2903,10 @@ def test_settled_line_a_transcript_record_whose_message_is_a_string_counts_as_a_
     lines = context_lines(result)
     check("an A whose newest turnOrigin record has a string message is discarded with the AttributeError and its "
           "remedy, and exits 0",
-          result.returncode == 0 and len(lines) == 4
+          result.returncode == 0 and len(lines) == 5
           and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + "The hook discarded the prompt `a`")
-          and "AttributeError" in lines[0]
-          and lines[1].startswith("The remedy: a record in the file is not shaped as Claude Code writes it")
+          and lines[4].startswith("The error: AttributeError")
+          and lines[2].startswith("The remedy: a record in the file is not shaped as Claude Code writes it")
           and "means approve" not in result.stdout,
           f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
     result = case.run("take the other option", transcript_path=transcript)
