@@ -3289,6 +3289,29 @@ check("with warm sudo, a hit is FOUND with the path inside the snapshot and a cp
 check("... and its printed mount may ask for the password, since a warm credential can expire before it runs",
       report.copy_command_may_ask_password, str(report.copy_command_may_ask_password))
 
+# Git's date for another path than the one Time Machine searches only ranks the snapshots: a copy held only in
+# a snapshot newer than that date is still found, while a date for the same path still excludes that snapshot.
+TM_NEWER_DATA_ROOT = TM_MOUNT + "/2026-08-15-152236.backup/Data"
+tm_hit_only_after_git_date = FakeRunner(WARM + [
+    ("sudo -n mount_apfs", (0, "", "")),
+    ("test -e " + TM_NEWER_DATA_ROOT + "/Users/el/elsewhere/x.md", (0, "", "")),
+    ("test -e", (1, "", "")),
+])
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-14",
+                                    runner=tm_hit_only_after_git_date, date_ranks_only=True)
+check("with git's date for another path, a copy held only in a snapshot newer than that date is FOUND, the "
+      "newest snapshot before the date searched first and the rest nearest the date first",
+      report.status == FOUND and any("2026-08-15-152236.backup holds" in l for l in report.lines)
+      and [c.split()[-3] for c in tm_hit_only_after_git_date.calls if "mount_apfs" in c]
+      == ["com.apple.TimeMachine.2026-08-13-183101.backup", "com.apple.TimeMachine.2026-08-15-152236.backup",
+          "com.apple.TimeMachine.2026-08-12-202035.backup"],
+      "%s %s %s" % (report.status, report.lines, tm_hit_only_after_git_date.calls))
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-14",
+                                    runner=tm_hit_only_after_git_date)
+check("... and with git's date for the path searched, that newer snapshot is left out and the search is NOT FOUND",
+      report.status == NOT_FOUND and not any("2026-08-15" in l for l in report.lines),
+      "%s %s" % (report.status, report.lines))
+
 tm_find_fails = FakeRunner(WARM + [
     ("sudo -n mount_apfs", (0, "", "")),
     (TM_FIND, (1, "", "find: " + TM_DATA_ROOT + "/Users: No such file or directory\n")),
@@ -5246,16 +5269,22 @@ for raised in ("RuntimeError('a case raised')", "KeyboardInterrupt()"):
               completed.returncode != 0 and left == [] and raised.split("(")[0] in completed.stderr,
               "exit %s, left %s\n%s" % (completed.returncode, left, completed.stderr[-2000:]))
 
-def main_through_symlink_with_other_surfaces_recorded(repo, argv, searched_by=None):
+def main_through_symlink_with_other_surfaces_recorded(repo, argv, searched_by=None, time_machine_dates=None):
     """Run main() from repo, as on ned-box, with every surface but git and the git reflog replaced by a NOT FOUND
-    recorder, which puts what that surface was asked for in searched_by under its name."""
+    recorder, which puts what that surface was asked for in searched_by under its name. time_machine_dates, when
+    given, gets each newest_date_held the Time Machine search is given, with its date_ranks_only."""
     searched_by = {} if searched_by is None else searched_by
     replaced = {"running_on_ned_box": finder.running_on_ned_box}
     finder.running_on_ned_box = lambda hostname=None: True
 
     def recorder(name):
-        return lambda wanted, *args, **kwargs: searched_by.update({name: wanted}) or finder.SurfaceReport(
-            name, finder.NOT_FOUND, ["(recorded by the test)"])
+        def record(wanted, *args, **kwargs):
+            searched_by[name] = wanted
+            if name == "search_time_machine" and time_machine_dates is not None:
+                time_machine_dates.append((args[0] if args else kwargs.get("newest_date_held"),
+                                           kwargs.get("date_ranks_only")))
+            return finder.SurfaceReport(name, finder.NOT_FOUND, ["(recorded by the test)"])
+        return record
 
     for name in ("search_local_snapshots", "search_log_store", "search_transcripts", "search_timeshift",
                  "search_time_machine"):
@@ -5451,6 +5480,150 @@ with tempfile.TemporaryDirectory() as tmp:
           and "very surface searches" not in text
           and finder._local_snapshot_probe_path("file-link/sub/old.md", repo, finder.run_command)[0]
           == os.path.join(repo, "real-a", "plain.md", "sub", "old.md"), "%s\n%s" % (given, text))
+
+# A path spelled inside --repo whose symlink leads outside it: git can hold it only under the spelling as
+# written, so git and the git reflog search that spelling, once, and every other surface searches what it did.
+def repo_whose_out_leads_outside(tmp, out_in_history):
+    """<tmp>/home/repo, whose history holds other/y.md, and out/x.md too when out_in_history, and whose out is now
+    a symlink to <tmp>/elsewhere. Returns (repo, elsewhere), both as realpath gives them."""
+    tmp = os.path.realpath(tmp)
+    repo = Path(tmp, "home", "repo")
+    Path(repo, "other").mkdir(parents=True)
+    Path(repo, "sub").mkdir()
+
+    def git(*args, date="2026-08-09T10:00:00"):
+        env = {k: v for k, v in os.environ.items() if k != "GIT_DIR"}
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date
+        subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "user.name=fixture",
+                        "-c", "user.email=fixture@example.com"] + list(args),
+                       check=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    git("init", "-q", "-b", "main")
+    Path(repo, "other", "y.md").write_text("y\n")
+    git("add", "other/y.md")
+    git("commit", "-q", "-m", "add other/y.md")
+    if out_in_history:
+        Path(repo, "out").mkdir()
+        Path(repo, "out", "x.md").write_text("x\n")
+        git("add", "out/x.md")
+        git("commit", "-q", "-m", "add out/x.md", date="2026-08-10T10:00:00")
+        git("rm", "-q", "-r", "out")
+        git("commit", "-q", "-m", "delete out", date="2026-08-11T10:00:00")
+    elsewhere = Path(tmp, "elsewhere")
+    elsewhere.mkdir()
+    Path(repo, "out").symlink_to(elsewhere)
+    return str(repo), str(elsewhere)
+
+
+GIT_SURFACE_LINE = re.compile(r"^(git|git reflog) +(FOUND|NOT FOUND|UNAVAILABLE)$")
+ONLY_GIT_AND_REFLOG = ["--skip", "localsnapshots", "--skip", "logstore", "--skip", "transcripts", "--skip", "box",
+                       "--skip", "timemachine"]
+
+
+def git_surfaces_reported(text):
+    return [GIT_SURFACE_LINE.match(l).group(1) for l in text.splitlines() if GIT_SURFACE_LINE.match(l)]
+
+
+for held in (True, False):
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, elsewhere = repo_whose_out_leads_outside(tmp, held)
+        for given in (os.path.join(repo, "out", "x.md"), "./out/x.md"):
+            code, text = main_through_symlink_with_other_surfaces_recorded(repo, [given, "--repo", "."]
+                                                                           + ONLY_GIT_AND_REFLOG)
+            statuses = [GIT_SURFACE_LINE.match(l).group(2) for l in text.splitlines() if GIT_SURFACE_LINE.match(l)]
+            check("search for %s, whose symlink leads outside --repo, %s out/x.md in git: git and the git reflog "
+                  "are each reported once, as searched, no \"Could NOT search\" line is printed, and it exits %d"
+                  % (given, "holding" if held else "not holding", 0 if held else 1),
+                  git_surfaces_reported(text) == ["git", "git reflog"]
+                  and statuses == ["FOUND" if held else "NOT FOUND", "NOT FOUND"]
+                  and "Could NOT search" not in text and "UNAVAILABLE" not in text
+                  and text.count("Searching every history the Mac and ned-box keep for: ") == 1
+                  and code == (0 if held else 1), "exit=%s\n%s" % (code, text))
+
+with tempfile.TemporaryDirectory() as tmp:
+    repo, elsewhere = repo_whose_out_leads_outside(tmp, True)
+    typed, led = os.path.join(repo, "out", "x.md"), os.path.join(elsewhere, "x.md")
+    home = os.path.dirname(repo)
+
+    def leaves_repo_line(given, searchers, wanted, where, repo_named="."):
+        return ("%s runs through a symlink that leads outside --repo %s, so %s %s out/x.md, the spelling as "
+                "written, under which a commit made before the symlink holds the file, and every other surface "
+                "searches %s, %s. A copy saved before the symlink was made is searched only by %s."
+                % (given, repo_named, searchers, "search" if " and " in searchers else "searches", wanted, where,
+                   searchers))
+
+    for given, wanted, where in ((typed, typed, "as typed"), ("./out/x.md", led, "where the symlink leads now")):
+        code, text = main_through_symlink_with_other_surfaces_recorded(repo, [given, "--repo", "."]
+                                                                       + ONLY_GIT_AND_REFLOG)
+        check("search for %s, whose symlink leads outside --repo, says git and the git reflog search out/x.md, and "
+              "the other surfaces %s, %s" % (given, wanted, where),
+              leaves_repo_line(given, "git and the git reflog", wanted, where) in text
+              and (given == "./out/x.md" or "where the symlink leads now" not in text), text)
+        for skipped, searched in (("git", "git reflog"), ("reflog", "git")):
+            searchers = {"git": "git", "git reflog": "the git reflog"}[searched]
+            code, text = main_through_symlink_with_other_surfaces_recorded(
+                repo, [given, "--repo", ".", "--skip", skipped] + ONLY_GIT_AND_REFLOG)
+            check("... and with --skip %s, the line for %s names only %s" % (skipped, given, searchers),
+                  leaves_repo_line(given, searchers, wanted, where) in text
+                  and git_surfaces_reported(text) == [searched], text)
+        code, text = main_through_symlink_with_other_surfaces_recorded(
+            repo, [given, "--repo", ".", "--skip", "git", "--skip", "reflog"] + ONLY_GIT_AND_REFLOG)
+        check("... and with both skipped, the line for %s says it searches %s, %s, and that out/x.md is not searched"
+              % (given, wanted, where),
+              "%s runs through a symlink, so this run searches %s, %s. A copy saved before the symlink was made, "
+              "under out/x.md, is not searched: git and the git reflog search the spelling as written, and this run "
+              "skips both." % (given, wanted, where) in text and git_surfaces_reported(text) == [], text)
+
+    # A ~/ path is searched as typed; a ../ path and the scp form naming this machine are placed where the
+    # symlink leads now.
+    real_home = os.environ.get("HOME")
+    known_homes_before = dict(finder.locator.KNOWN_HOST_HOMES)
+    real_gethostname = finder.socket.gethostname
+    os.environ["HOME"] = home
+    finder.locator.KNOWN_HOST_HOMES["ned-box"] = home
+    finder.socket.gethostname = lambda: "ned-box"
+    try:
+        for given, run_from, wanted, where in (
+                ("~/repo/out/x.md", repo, typed, "as typed"),
+                ("../out/x.md", os.path.join(repo, "sub"), led, "where the symlink leads now"),
+                ("nedlern@ned-box:~/repo/out/x.md", repo, led, "where the symlink leads now")):
+            code, text = main_through_symlink_with_other_surfaces_recorded(
+                run_from, [given, "--repo", repo] + ONLY_GIT_AND_REFLOG)
+            check("search for %s, whose symlink leads outside --repo, says the other surfaces search %s, %s, and "
+                  "git and the git reflog out/x.md, once" % (given, wanted, where),
+                  leaves_repo_line(given, "git and the git reflog", wanted, where, repo) in text
+                  and git_surfaces_reported(text) == ["git", "git reflog"] and code == 0,
+                  "exit=%s\n%s" % (code, text))
+    finally:
+        if real_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = real_home
+        finder.locator.KNOWN_HOST_HOMES.clear()
+        finder.locator.KNOWN_HOST_HOMES.update(known_homes_before)
+        finder.socket.gethostname = real_gethostname
+
+    # The other surfaces are given what they were given before, and Time Machine the date of the commit that
+    # holds out/x.md, which only the git search under the spelling as written finds. Timeshift, given the path as
+    # typed, reads it inside each snapshot, so it too searches a copy saved before the symlink was made.
+    by_timeshift = ("A copy saved before the symlink was made is searched only by git and the git reflog, and by "
+                    "Timeshift, which reads the path as typed inside each snapshot.")
+    for given, wanted, timeshift_named in ((typed, typed, True), ("./out/x.md", led, False)):
+        searched_by, dates = {}, []
+        code, text = main_through_symlink_with_other_surfaces_recorded(repo, [given, "--repo", "."], searched_by,
+                                                                       dates)
+        check("search for %s, whose symlink leads outside --repo, gives every other surface %s, Timeshift that path "
+              "alone, and Time Machine the date of the commit that holds out/x.md; the line %s Timeshift among the "
+              "surfaces that search a copy saved before the symlink; that date only ranks Time Machine's snapshots"
+              % (given, wanted,
+                                                                       "names" if timeshift_named else "leaves out"),
+              searched_by == {"search_local_snapshots": wanted, "search_log_store": wanted,
+                              "search_transcripts": wanted, "search_timeshift": [wanted],
+                              "search_time_machine": wanted}
+              and dates == [("2026-08-10", True)] and (by_timeshift in text) == timeshift_named
+              and ("searched only by git and the git reflog." in text) != timeshift_named
+              and "Timeshift tests" not in text and code == 0,
+              "%s %s exit=%s\n%s" % (searched_by, dates, code, text))
 
 # Removed here, before the exit status is decided, so a failed removal fails the suite; an atexit
 # callback that raises leaves the exit status 0.
