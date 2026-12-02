@@ -4452,9 +4452,10 @@ def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, sav
     """Under the suite's lock, just after saved was put in place: remove each other recording
     in directory that matches checkout, since saved records the newer outcome on those inputs,
     then the oldest until RECORDINGS_KEPT_PER_SUITE remain, never saved; return a line for each
-    listing, comparison or removal that failed. When they cannot be compared with checkout,
-    every other recording of a run that passed is removed, since only such a recording can
-    leave the suite out of a later selective run; the others stay for eviction."""
+    listing, comparison or removal that failed. A recording of a run that passed whose match
+    cannot be decided, because the comparison failed or a file it read could not be hashed,
+    is removed too, since only such a recording can leave the suite out of a later selective
+    run; the others stay for eviction."""
     failed = []
     try:
         names = sorted(os.listdir(directory))
@@ -4475,32 +4476,35 @@ def remove_other_recordings_matching_the_checkout_then_the_oldest(directory, sav
             others.append((recording, path))
     try:
         hashed = checkout.compared_by_hashes_of([[recording for recording, _ in others]])
+        comparison_error = None
     except OSError as error:
-        # Unknown which of them match, so no passing one may stay to let a later run skip the
-        # suite.
-        passing = [path for recording, path in others
-                   if recorded_run_passed_and_skipped_only_cases_this_machine_cannot_run(recording)]
-        removed = 0
-        for path in passing:
-            try:
-                path.unlink(missing_ok=True)
-                removed += 1
-            except OSError as removal_error:
-                failed.append(f"{path}, which could not be compared with the checkout, could "
-                              f"not be removed: {removal_error}")
-        return failed + [f"its other recordings could not be compared with the checkout, so "
-                         f"{removed} of the {len(passing)} of runs that passed are removed: "
-                         f"{error}"]
+        hashed, comparison_error = None, error
     kept = []
+    removed_undecided = undecided_passing = 0
     for recording, path in others:
-        if recording_does_not_match_the_checkout_reason_or_none(recording, hashed) is None:
-            try:
-                path.unlink(missing_ok=True)
-                continue
-            except OSError as error:
-                failed.append(f"{path}, which matches the same checkout, could not be "
-                              f"removed: {error}")
+        undecided = False
+        if hashed is not None \
+                and recording_does_not_match_the_checkout_reason_or_none(recording, hashed) is None:
+            why = "which matches the same checkout"
+        elif recorded_run_did_not_pass_reason_or_none(recording) is None \
+                and (hashed is None or reads_the_test_runner_could_not_hash(recording, hashed)):
+            # Unknown whether it matches, and a passing one could let a later run skip the suite.
+            why, undecided = "which could not be compared with the checkout", True
+            undecided_passing += 1
+        else:
+            kept.append((recording, path))
+            continue
+        try:
+            path.unlink(missing_ok=True)
+            removed_undecided += undecided
+            continue
+        except OSError as error:
+            failed.append(f"{path}, {why}, could not be removed: {error}")
         kept.append((recording, path))
+    if comparison_error is not None:
+        failed.append(f"its other recordings could not be compared with the checkout, so "
+                      f"{removed_undecided} of the {undecided_passing} of runs that passed are "
+                      f"removed: {comparison_error}")
     kept.sort(key=lambda entry: recording_newness(entry[0], entry[1].name))
     for recording, path in kept[:max(0, len(kept) + 1 - RECORDINGS_KEPT_PER_SUITE)]:
         try:
@@ -4947,9 +4951,7 @@ def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
     recorded, each directory it listed holds the recorded entries, and the files its git calls
     on the checkout list are the same. checkout is a CheckoutMatchedAgainstRecordings."""
     tied, through_pathspecs = recorded_git_commands_tied_and_ls_files_calls(recording)
-    # Two hashes git could not give are equal strings, and say nothing of whether the file changed.
-    unhashed = sorted(path for path, blob in recording["reads"].items()
-                      if UNHASHED_BLOB in (blob, checkout.hashes_now.get(path)))
+    unhashed = reads_the_test_runner_could_not_hash(recording, checkout)
     if unhashed:
         return (f"the test runner could not hash {unhashed[0]}{and_how_many_more(unhashed)}, "
                 f"when it was recorded or now, so whether the checkout holds another copy is unknown")
@@ -4981,6 +4983,14 @@ def recording_does_not_match_the_checkout_reason_or_none(recording, checkout):
             return (f"it runs {named} on the checkout, and was made where its pathspecs listed "
                     f"other files")
     return None
+
+
+def reads_the_test_runner_could_not_hash(recording, checkout):
+    """The files the recording read that the test runner could not hash, when it was recorded
+    or now, sorted."""
+    # Two unhashed values are equal strings, and say nothing of whether the file changed.
+    return sorted(path for path, blob in recording["reads"].items()
+                  if UNHASHED_BLOB in (blob, checkout.hashes_now.get(path)))
 
 
 def recorded_run_did_not_pass_reason_or_none(recording):

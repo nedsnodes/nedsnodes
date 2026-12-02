@@ -2599,6 +2599,34 @@ with tempfile.TemporaryDirectory() as scratch:
           and (directory / (module.recording_inputs_key(lock_release) + ".json")).exists(),
           (raised, not_removed))
 
+    # A file the comparison cannot read: no OSError reaches the cleanup, only an unhashed read.
+    for path in directory.glob("*.json"):
+        path.unlink()
+    old_pass = stored({"data.txt": data_blob}, "2026-11-07T00:00:00Z")
+    old_failure = stored({"data.txt": data_blob, "other.txt": "1" * 40},
+                         "2026-11-07T00:00:01Z", exit_code=1)
+    for planted in (old_pass, old_failure):
+        module.save_recording(store, planted, nowhere)
+    new_failure = stored({"data.txt": "2" * 40}, "2026-11-07T00:00:02Z", exit_code=1)
+    real_read_bytes = pathlib.Path.read_bytes
+
+    def read_bytes_failing_for_data(path):
+        if path.name == "data.txt":
+            raise PermissionError(13, "injected", str(path))
+        return real_read_bytes(path)
+
+    pathlib.Path.read_bytes = read_bytes_failing_for_data
+    try:
+        not_removed = module.save_recording(store, new_failure, this_checkout)
+    finally:
+        pathlib.Path.read_bytes = real_read_bytes
+    check("a save whose cleanup cannot read a file an older passing recording read removes "
+          "that recording, which could let a later run skip the suite once reads recover, and "
+          "keeps an older failing one for eviction",
+          not_removed == [] and saved_names() == sorted(
+              module.recording_inputs_key(kept) + ".json" for kept in (old_failure, new_failure)),
+          (not_removed, saved_names()))
+
     @contextlib.contextmanager
     def lock_failing_on_acquire(recordings_dir, suite):
         raise OSError(5, "injected lock acquisition error")
