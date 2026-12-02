@@ -145,7 +145,9 @@ elif mode == "not-json":
     sys.exit(0)
 elif mode == "hang":
     (state / "claude.pid").write_text(str(os.getpid()))
-    child = subprocess.Popen(["sh", "-c", 'sleep 60; touch "$0"', str(state / "child-slept-out")])
+    child = subprocess.Popen([sys.executable, "-c",
+                              "import sys, time; time.sleep(60); open(sys.argv[1], 'w').write('1')",
+                              str(state / "child-slept-out")])
     (state / "child.pid").write_text(str(child.pid))
     time.sleep(60)
     (state / "claude-slept-out").write_text("1")
@@ -200,6 +202,9 @@ atexit.register(stall)
 # kill it before it starts the child whose killing the time-limit case checks.
 communicate = subprocess.Popen.communicate
 def communicate_reaching_the_time_limit_only_once_the_child_runs(self, *arguments, **keywords):
+    if keywords.get("timeout") is not None and os.environ.get("FAKE_CLAUDE_STATE"):
+        with open(Path(os.environ["FAKE_CLAUDE_STATE"]) / "communicate-timeouts", "a") as record:
+            record.write(f"{float(keywords['timeout']):g}\n")
     try:
         return communicate(self, *arguments, **keywords)
     except subprocess.TimeoutExpired:
@@ -636,7 +641,8 @@ def main():
               and not (case.state / "claude-slept-out").exists()
               and not (case.state / "child-slept-out").exists()
               and not running(int((case.state / "child.pid").read_text()))
-              and "ran past its 2-second limit and was killed" in case.stdout, case.detail)
+              and "ran past its 2-second limit and was killed" in case.stdout
+              and (case.state / "communicate-timeouts").read_text() == "2\n", case.detail)
 
         for signal_number in (signal.SIGTERM, signal.SIGINT):
             case = Case(scratch).interrupt(signal_number)
