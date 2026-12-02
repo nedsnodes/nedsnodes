@@ -106,19 +106,60 @@ def kill_if_running(pid):
         os.kill(pid, signal.SIGKILL)
 
 
-def wait_until_environment_readable(pid):
+class ControlledClock:
+    """Stands in for the module's `time`: sleep() moves monotonic() on by exactly what it was given,
+    so a case's polls fall where it expects however loaded the machine is."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def ended_process_read(pid):
+    raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+
+
+def wait_until_environment_readable(pid, seconds=30):
     """Until exec, /proc shows the environment of this test; during exec, comm already names the
-    new program while /proc/<pid>/environ still reads empty, so a sweep then finds nothing."""
-    while not (pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "sleep"
-               and pathlib.Path(f"/proc/{pid}/environ").read_bytes()):
+    new program while /proc/<pid>/environ still reads empty, so a sweep then finds nothing.
+    Return "" once readable, or why it never became so: the process ended, or `seconds` passed."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            if (pathlib.Path(f"/proc/{pid}/comm").read_text().strip() == "sleep"
+                    and pathlib.Path(f"/proc/{pid}/environ").read_bytes()):
+                return ""
+        except (FileNotFoundError, ProcessLookupError):
+            return f"process {pid} ended before its environment could be read"
+        if not running(pid):
+            return f"process {pid} ended before its environment could be read"
+        if time.monotonic() >= deadline:
+            return f"process {pid}'s environment was not readable as sleep's after {seconds} s"
         time.sleep(0.01)
+
+
+def readiness_wait_result_within(seconds, *arguments):
+    """wait_until_environment_readable's result, or "" when it has not returned after `seconds`. A
+    daemon thread runs it, so a wait that never ends fails the case instead of hanging the suite."""
+    result = []
+    waiter = threading.Thread(
+        target=lambda: result.append(wait_until_environment_readable(*arguments)), daemon=True)
+    waiter.start()
+    waiter.join(seconds)
+    return result[0] if result else ""
 
 
 @contextlib.contextmanager
 def sleeping_process(environment):
     process = subprocess.Popen(["sleep", "600"], env=environment, start_new_session=True)
-    wait_until_environment_readable(process.pid)
     try:
+        if not_ready := wait_until_environment_readable(process.pid):
+            raise RuntimeError(not_ready)
         yield process
     finally:
         process.kill()
@@ -153,6 +194,24 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
         pid = int(left_pid_file.read_text())
         left_pid_file.unlink()
         return pid
+
+    # The suite's readiness wait, which the watcher cases rely on, ends with a reason, never spins.
+    # Left unreaped until the check, so its /proc entry stays, as a zombie's.
+    gone = subprocess.Popen(["true"])
+    zombie_deadline = time.monotonic() + 30
+    while running(gone.pid) and time.monotonic() < zombie_deadline:
+        time.sleep(0.01)
+    not_sleep = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
+    try:
+        check("the readiness wait ends with a reason when the process has ended and is not yet reaped",
+              os.path.exists(f"/proc/{gone.pid}")
+              and "ended before its environment could be read" in readiness_wait_result_within(10, gone.pid))
+        check("the readiness wait ends with a reason when its deadline passes",
+              "was not readable as sleep's after 0.2 s" in readiness_wait_result_within(10, not_sleep.pid, 0.2))
+    finally:
+        gone.wait()
+        not_sleep.kill()
+        not_sleep.wait()
 
     # --- The module ---
     stderr = io.StringIO()
@@ -278,6 +337,90 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
     check("a process first found after the deadline is sent SIGKILL before it is reported as a survivor",
           102 in signalled and "process 102, which Codex left running" in stderr.getvalue(), (signalled, stderr.getvalue()))
 
+    # A pid the listing that ends the second wait finds first is sent SIGKILL, and then only the pids
+    # found are read again, with no new listing: 104, which only that read could have found, is neither
+    # signalled nor reported, and 103, still holding the marker after its SIGKILL, is reported as having
+    # survived it. Each state is the processes holding the marker after that many listings.
+    for last_look, reported in (({104: "d"}, ""), ({103: "c", 104: "d"}, "process 103")):
+        states, listing_count, signalled = [{101: "a"}, {102: "b"}, {103: "c"}, last_look], [0], []
+
+        def next_listing(marker):
+            listing_count[0] += 1
+            return states[min(listing_count[0], len(states)) - 1]
+        stderr = io.StringIO()
+        before = len(module.killed_processes_still_running)
+        with contextlib.redirect_stderr(stderr), \
+                patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0), \
+                patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
+                             next_listing), \
+                patch.object(module, "environment_of_process",
+                             lambda pid: b"M=1" if pid in states[min(listing_count[0], len(states) - 1)] else b"OTHER=1"), \
+                patch.object(module, "kill_process_whose_environment_holds_codex_run_marker",
+                             lambda pid, marker: signalled.append(pid) or True):
+            module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
+        survivors = [pid for _, pid in module.killed_processes_still_running[before:]]
+        del module.killed_processes_still_running[before:]
+        check(f"a pid first found as the second wait ends is sent SIGKILL before the last look ({last_look})",
+              signalled == [101, 102, 103] and "SIGKILL could not be sent" not in stderr.getvalue()
+              and survivors == ([103] if reported else [])
+              and (not reported or f"{reported}, which Codex left running" in stderr.getvalue()),
+              (signalled, survivors, stderr.getvalue()))
+
+    # A found pid's environment cannot be read for a reason other than its end, as EMFILE, and the
+    # listing, which passes over unreadable processes, no longer lists it: it is reported as not known
+    # to have ended, not taken as gone. When a later read shows it ended, it is not reported.
+    def emfile(pid):
+        raise OSError(errno.EMFILE, "Too many open files")
+    def stat_emfile(pid):
+        raise OSError(errno.EMFILE, "Too many open files")
+    def stat_raising(error_class, number):
+        def stat(pid):
+            raise error_class(number, os.strerror(number))
+        return stat
+    for reads, stat, case_name, expected_survivors in (
+            ([emfile], lambda pid: ("S", 1),
+             "a found pid whose environment can no longer be read is reported, not taken as ended", [101]),
+            ([emfile], stat_emfile,
+             "a found pid whose environment and stat can no longer be read is reported, not taken as ended", [101]),
+            ([emfile], lambda pid: ("Z", 1),
+             "a found pid whose environment is refused once it is a zombie is taken as ended", []),
+            ([emfile, ended_process_read], lambda pid: ("S", 1),
+             "a found pid whose unreadable environment then shows its end is not reported", []),
+            ([emfile], stat_raising(FileNotFoundError, errno.ENOENT),
+             "a found pid that ends between its environment read and its stat read is taken as ended", []),
+            ([emfile], stat_raising(ProcessLookupError, errno.ESRCH),
+             "a found pid whose stat read gives ESRCH after its environment read failed is taken as ended", []),
+            ([lambda pid: b""], lambda pid: ("R", 1),
+             "a found pid whose environment reads empty, as during exec, to the end is reported, not taken as gone",
+             [101]),
+            ([lambda pid: b""], lambda pid: ("Z", 1),
+             "a found pid whose environment reads empty because it is a zombie is taken as ended", []),
+            ([lambda pid: b"", ended_process_read], lambda pid: ("R", 1),
+             "a found pid whose environment reads empty and then shows its end is not reported", [])):
+        listings, read_count = iter([{101: "a"}]), [0]
+
+        def read_environment(pid):
+            read_count[0] += 1
+            return reads[min(read_count[0], len(reads)) - 1](pid)
+        stderr = io.StringIO()
+        before = len(module.killed_processes_still_running)
+        with contextlib.redirect_stderr(stderr), \
+                patch.object(module, "time", ControlledClock()), \
+                patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0.2), \
+                patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
+                             lambda marker: next(listings, {})), \
+                patch.object(module, "environment_of_process", read_environment), \
+                patch.object(module, "state_and_parent_pid", stat), \
+                patch.object(module, "kill_process_whose_environment_holds_codex_run_marker", lambda pid, marker: True):
+            module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
+        survivors = [pid for _, pid in module.killed_processes_still_running[before:]]
+        del module.killed_processes_still_running[before:]
+        check(case_name, survivors == expected_survivors and (
+                  not expected_survivors
+                  or "could not be read to see whether it has ended" in stderr.getvalue()
+                  or module.ENVIRONMENT_READ_EMPTY in stderr.getvalue()),
+              (survivors, stderr.getvalue()))
+
     # Every listing after the deadline finds a pid not seen before: the loop must still end.
     listing_count = [0]
 
@@ -292,6 +435,7 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
                 patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0), \
                 patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
                              fresh_pid_each_listing), \
+                patch.object(module, "environment_of_process", ended_process_read), \
                 patch.object(module, "kill_process_whose_environment_holds_codex_run_marker", lambda pid, marker: True):
             module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
         loop_ended = True
@@ -300,12 +444,12 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
     check("pids first found after the deadline get one more wait, and the last kill ends",
           loop_ended and listing_count[0] <= 4, listing_count[0])
 
-    # SIGKILL cannot be sent to a pid first found after the deadline: it is tried again once, and,
-    # when it still cannot be sent, reported as not signalled rather than as having survived SIGKILL.
-    for kill_results, case_name, expected in (
-            ([False, True], "a pid whose kill could not be sent is tried again before it is reported",
+    # SIGKILL cannot be sent to a pid first found after the deadline: it is tried again at each kill
+    # until it is sent, and, when it never is, reported as not signalled rather than as having survived SIGKILL.
+    for kill_results, tries, case_name, expected in (
+            ([False, True], 2, "a pid whose kill could not be sent is tried again before it is reported",
              "it still runs after"),
-            ([False, False], "a pid whose kill could never be sent is reported as such, not as having survived SIGKILL",
+            ([False, False], 3, "a pid whose kill could never be sent is reported as such, not as having survived SIGKILL",
              "SIGKILL could not be sent to it")):
         attempts = []
         stderr = io.StringIO()
@@ -313,10 +457,58 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
                 patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0), \
                 patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
                              lambda marker: {103: "late"}), \
+                patch.object(module, "environment_of_process", lambda pid: b"M=1"), \
                 patch.object(module, "kill_process_whose_environment_holds_codex_run_marker",
                              lambda pid, marker: attempts.append(pid) or kill_results[min(len(attempts), 2) - 1]):
             module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
-        check(case_name, len(attempts) == 2 and expected in stderr.getvalue(), (attempts, stderr.getvalue()))
+        check(case_name, len(attempts) == tries and expected in stderr.getvalue(), (attempts, stderr.getvalue()))
+    # A pid whose command line changed between listings, as a wrapper's that exec'd its worker, and
+    # that survives: the report names the command line it was last listed with.
+    listings = iter([{101: "wrapper"}])
+    stderr = io.StringIO()
+    before = len(module.killed_processes_still_running)
+    with contextlib.redirect_stderr(stderr), \
+            patch.object(module, "time", ControlledClock()), \
+            patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0.2), \
+            patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
+                         lambda marker: next(listings, {101: "worker"})), \
+            patch.object(module, "environment_of_process", lambda pid: b"M=1"), \
+            patch.object(module, "kill_process_whose_environment_holds_codex_run_marker", lambda pid, marker: False):
+        module.kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors("a-program", b"M=1")
+    del module.killed_processes_still_running[before:]
+    check("a survivor is reported with the command line of its latest listing",
+          "The process's command line: worker\n" in stderr.getvalue() and "wrapper" not in stderr.getvalue(),
+          stderr.getvalue())
+
+    # The watcher finds a process its kill fails on, and the process's environment is then refused, so
+    # no listing at the block's end finds it: the last kill looks at it again, and reports it.
+    watcher_looked = threading.Event()
+
+    def listing_seen_by_watcher_only(marker, children_left_alone=False):
+        if not children_left_alone:
+            return {}
+        watcher_looked.set()
+        return {101: "found by the watcher"}
+    stderr = io.StringIO()
+    before = len(module.killed_processes_still_running)
+    with contextlib.redirect_stderr(stderr), \
+            patch.object(module, "time", ControlledClock()), \
+            patch.object(module, "KILLED_PROCESS_END_WAIT_SECONDS", 0.2), \
+            patch.object(module, "running_child_of_this_process_that_may_be_codex", lambda marker: None), \
+            patch.object(module, "command_lines_of_processes_whose_environment_holds_codex_run_marker",
+                         listing_seen_by_watcher_only), \
+            patch.object(module, "environment_of_process",
+                         lambda pid: (_ for _ in ()).throw(PermissionError(errno.EACCES, "Permission denied"))), \
+            patch.object(module, "state_and_parent_pid", lambda pid: ("S", 1)), \
+            patch.object(module, "kill_process_whose_environment_holds_codex_run_marker", lambda pid, marker: False):
+        with run_environment("a-program"):
+            watcher_seen = watcher_looked.wait(timeout=30)
+    survivors = [pid for _, pid in module.killed_processes_still_running[before:]]
+    del module.killed_processes_still_running[before:]
+    check("a process the watcher found but could not kill, unreadable by the block's end, is looked at again and reported",
+          watcher_seen and survivors == [101] and "found by the watcher" in stderr.getvalue(),
+          (watcher_seen, survivors, stderr.getvalue()))
+
     # The first entry is the real survivor, which the exit code checks below rely on.
     del module.killed_processes_still_running[1:]
     exit_code = module.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status
@@ -506,8 +698,8 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             subprocess.run(fast_exiting_codex, env=environment, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30)
             pid = left_pid_after_run()
-            wait_until_environment_readable(pid)
-            left_alone_while_unreadable_child_ran = (
+            not_ready = wait_until_environment_readable(pid)
+            left_alone_while_unreadable_child_ran = not not_ready and (
                 watcher_raised_again(unreadable_raised_in_watcher, len(unreadable_raised_in_watcher))
                 and running(pid))
             unreadable_codex.kill()
@@ -515,7 +707,7 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             killed_once_it_ended = ended(pid)
     check("while a child whose environment cannot be read runs, what holds the marker is left alone, and killed once it ends",
           left_alone_while_unreadable_child_ran and killed_once_it_ended,
-          (left_alone_while_unreadable_child_ran, killed_once_it_ended))
+          (not_ready, left_alone_while_unreadable_child_ran, killed_once_it_ended))
     kill_if_running(pid)
 
     # A live child's stat read fails with too many open files, while the marker listing succeeds.
@@ -535,13 +727,13 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             subprocess.run(fast_exiting_codex, env=environment, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=30)
             pid = left_pid_after_run()
-            wait_until_environment_readable(pid)
-            left_alone_while_stat_unreadable = (
+            not_ready = wait_until_environment_readable(pid)
+            left_alone_while_stat_unreadable = not not_ready and (
                 watcher_raised_again(stat_raised_in_watcher, len(stat_raised_in_watcher)) and running(pid))
             stat_unreadable_codex.kill()
             stat_unreadable_codex.wait()
     check("a child whose stat cannot be read, but that has not ended, may be Codex, so what holds the marker is left alone",
-          left_alone_while_stat_unreadable and ended(pid), left_alone_while_stat_unreadable)
+          left_alone_while_stat_unreadable and ended(pid), (not_ready, left_alone_while_stat_unreadable))
     kill_if_running(pid)
 
     # /proc cannot be listed at any look: the watcher stops after its limit, and the last kill still runs.
@@ -554,7 +746,10 @@ with tempfile.TemporaryDirectory(prefix="codex-left-running-test-") as scratch_t
             patch.object(module, "CODEX_LEFTOVER_PROCESS_KILL_WATCHER_THREAD_CONSECUTIVE_FAILED_PROC_FILESYSTEM_READS_BEFORE_IT_STOPS", 3):
         with run_environment("a-program", environment_with_fake_codex) as environment:
             left_in_block = subprocess.Popen(["sleep", "600"], env=environment, start_new_session=True)
-            wait_until_environment_readable(left_in_block.pid)
+            if not_ready := wait_until_environment_readable(left_in_block.pid):
+                left_in_block.kill()
+                left_in_block.wait()
+                raise RuntimeError(not_ready)
             deadline = time.monotonic() + 30
             while "times in a row" not in stderr.getvalue() and time.monotonic() < deadline:
                 time.sleep(0.01)
