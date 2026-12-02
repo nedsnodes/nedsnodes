@@ -432,9 +432,9 @@ HOOK_COMPONENT = re.compile(
     r"`(?P<path>[^`\s]+)`(?:, the [^,`]+)?, an? `(?P<event>[A-Za-z]+)` hook\b")
 
 
-def settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(repo_root: Path, unchecked):
+def settings_registered_hook_paths_by_hook_event_read(repo_root: Path, unchecked):
     """Map each hook event in .claude/settings.json to the repository-relative paths its hooks run, as the shared
-    rule-ID module reads them: each command's file under the project directory, and, beside the Bash guard hooks
+    rule-ID module reads them: the file each command runs from under the project directory, and, beside the Bash guard hooks
     dispatcher's, each guard its guard list names."""
     settings = repo_root / ".claude" / "settings.json"
     if not settings.is_file():
@@ -462,7 +462,7 @@ def check_overview_hooks(line: str, repo_root: Path, unchecked):
         path, event = match.group("path"), match.group("event")
         if PLACEHOLDER_SPAN.search(path):
             continue
-        paths = settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(repo_root, unchecked)
+        paths = settings_registered_hook_paths_by_hook_event_read(repo_root, unchecked)
         if paths is not None and path.lstrip("/") not in paths.get(event, set()):
             yield f"hook {path} is not registered under {event} in .claude/settings.json"
 
