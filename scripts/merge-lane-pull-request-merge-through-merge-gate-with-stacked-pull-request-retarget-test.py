@@ -2120,7 +2120,7 @@ def failed_suites_kept_in_view_cases(scratch):
               f"exit {exit_code}\n{output}\n{record}")
 
         def task_write_reports_a_linked_task_then_fails(*_):
-            raise program.task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(
+            raise program.task_write.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError(
                 7, OSError("disk full"))
 
         program.task_write.agent_seat_task_list_new_pending_task_write = (

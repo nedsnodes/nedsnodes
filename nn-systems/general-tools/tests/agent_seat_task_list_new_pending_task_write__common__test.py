@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a task file that cannot be linked into place raises, not as a task that stands on the "
           "list, and leaves no partial file and no high-water mark",
           raised is not None and not isinstance(
-              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+              raised, task_list.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError)
           and list(refused.iterdir()) == [], sorted(path.name for path in refused.iterdir()))
 
     # A second writer runs whole between the first writer's partial write and its rename.
@@ -179,7 +179,7 @@ with tempfile.TemporaryDirectory() as scratch:
         raised = error
     check("a writer that fails after linking the task raises the linked-then-failed error, an "
           "OSError carrying the task's id, with the task file in place and no partial file left",
-          isinstance(raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+          isinstance(raised, task_list.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError)
           and raised.task_id == 1 and "task #1 stands on the list" in str(raised)
           and json.loads((linked_then_failed / "1.json").read_text())["subject"] == "subject"
           and not list(linked_then_failed.glob("*.partial")),
@@ -202,7 +202,7 @@ with tempfile.TemporaryDirectory() as scratch:
         Path.unlink = real_unlink
     check("a writer that links the task, then cannot remove its partial file, raises the "
           "linked-then-failed error, carrying the id of the task on the list",
-          isinstance(raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+          isinstance(raised, task_list.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError)
           and getattr(raised, "task_id", None) == 1 and "task #1 stands on the list" in str(raised)
           and json.loads((unlink_failed / "1.json").read_text())["subject"] == "subject",
           (raised, sorted(path.name for path in unlink_failed.iterdir())))
@@ -256,7 +256,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a writer whose list is replaced after the link, then fails, raises a plain OSError, "
           "not the error that says the task stands on the list",
           raised is not None and not isinstance(
-              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed)
+              raised, task_list.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError)
           and list(replaced.iterdir()) == [], (raised, sorted(path.name for path in replaced.iterdir())))
 
     # The replacement list already holds an unrelated task with the id just linked.
@@ -282,7 +282,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a writer whose list is replaced after the link by one already holding that id, then "
           "fails, raises a plain OSError, not the error that says the task stands on the list",
           raised is not None and not isinstance(
-              raised, task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed),
+              raised, task_list.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError),
           (raised, sorted(path.name for path in replaced_holding_id.iterdir())))
 
     # --- A task written unless an open task has the subject ---
