@@ -180,8 +180,8 @@ _gh_read_command_spec = importlib.util.spec_from_file_location(
 gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
 _gh_read_command_spec.loader.exec_module(gh_read_command)
 _merge_queue_file_spec = importlib.util.spec_from_file_location(
-    "merge_lane_merge_queue_file_line_kinds_lock_and_pull_request_last_line_read__common",
-    SCRIPTS / "merge_lane_merge_queue_file_line_kinds_lock_and_pull_request_last_line_read__common.py")
+    "merge_lane_merge_queue_file_lock_take_line_kinds_and_pr_last_line_read__common",
+    SCRIPTS / "merge_lane_merge_queue_file_lock_take_line_kinds_and_pr_last_line_read__common.py")
 merge_queue_file = importlib.util.module_from_spec(_merge_queue_file_spec)
 _merge_queue_file_spec.loader.exec_module(merge_queue_file)
 
@@ -323,27 +323,29 @@ class MergeQueuePullRequestMergeBatchRunner:
     # The merge queue file
 
     def queue_lines(self):
-        with open(self.arguments.merge_queue_file) as queue, self.queue_locked():
+        with open(self.arguments.merge_queue_file) as queue, \
+                merge_queue_file.merge_queue_file_exclusive_lock_take(
+                    self.arguments.merge_queue_file):
             return queue.read().splitlines()
 
-    def queue_locked(self):
-        return merge_queue_file.merge_queue_file_locked(self.arguments.merge_queue_file)
-
     def append(self, line):
-        with self.queue_locked(), open(self.arguments.merge_queue_file, "a") as queue:
+        with merge_queue_file.merge_queue_file_exclusive_lock_take(
+                self.arguments.merge_queue_file), \
+                open(self.arguments.merge_queue_file, "a") as queue:
             queue.write(line + "\n")
         self.log(f"appended to the merge queue file: {line}")
 
     def append_while_still_last(self, number, checked_line, line):
-        """Append line only while checked_line, a merge_queue_file.pull_request_last_line()
+        """Append line only while checked_line, a merge_queue_file.last_line()
         answer, is still pull request number's last line.
 
         Read and appended under one hold of the queue file's lock, so a line a lane appends
         meanwhile is never put behind the outcome of a check of the line before it.
         """
-        with self.queue_locked():
+        with merge_queue_file.merge_queue_file_exclusive_lock_take(
+                self.arguments.merge_queue_file):
             lines = Path(self.arguments.merge_queue_file).read_text().splitlines()
-            if merge_queue_file.pull_request_last_line(lines, number) != checked_line:
+            if merge_queue_file.last_line(lines, number) != checked_line:
                 self.log(f"pull request {number} got a new line while it was checked, so "
                          f"{line!r} is not appended and the new line is read at once")
                 return False
@@ -358,7 +360,7 @@ class MergeQueuePullRequestMergeBatchRunner:
 
     def waiting_with_places(self, lines):
         """Return (approved line, place) for each waiting pull request, in the order of their
-        last lines; the place is the one merge_queue_file.pull_request_last_line() gives."""
+        last lines; the place is the one merge_queue_file.last_line() gives."""
         last = {}
         for place, line in enumerate(lines):
             approved = merge_queue_file.APPROVED_LINE.match(line)
@@ -669,7 +671,7 @@ class MergeQueuePullRequestMergeBatchRunner:
             self.merged_cleanly = None
             self.outcome = None
             appended_now = self.one_pull_request(
-                line, merge_queue_file.pull_request_last_line(lines, number),
+                line, merge_queue_file.last_line(lines, number),
                 in_background=number != merge_only)
             appended |= appended_now
             if self.outcome == READ_AGAIN_OUTCOME:
@@ -847,7 +849,7 @@ class MergeQueuePullRequestMergeBatchRunner:
 
     def one_pull_request(self, line, checked_line, in_background):
         """Check and merge one waiting pull request, setting self.outcome; return whether a
-        line was appended. checked_line is merge_queue_file.pull_request_last_line()'s answer
+        line was appended. checked_line is merge_queue_file.last_line()'s answer
         for line."""
         number, head, author = int(line["pr"]), line["head"], line["author"]
         state = self.pull_request(number)
@@ -889,7 +891,7 @@ class MergeQueuePullRequestMergeBatchRunner:
         return True
 
     def merged(self, number, head, author, checked_line, in_background):
-        if merge_queue_file.pull_request_last_line_read_under_lock(
+        if merge_queue_file.merge_queue_file_pull_request_last_line_and_its_place_read_under_lock(
                 self.arguments.merge_queue_file, number) != checked_line:
             self.log(f"pull request {number} got a new line while it was chosen and checked, "
                      f"so it does not merge now and its new line is read at once")
@@ -925,7 +927,8 @@ class MergeQueuePullRequestMergeBatchRunner:
         if on_github:
             self.append(f"MERGED {number} {merge_commit}")
             self.outcome = f"MERGED {number} {merge_commit}"
-        if exit_code == merge_program.EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED and not on_github:
+        if (exit_code == merge_program.EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED_OR_UNREADABLE
+                and not on_github):
             self.in_progress_file_names_the_runs_not_yet_handled()
             self.log(f"pull request {number} got a new line while the merge program ran, so it "
                      f"did not merge and its new line is read at once")

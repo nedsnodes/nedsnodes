@@ -1696,7 +1696,7 @@ def waiting_with_places_cases(scratch):
           "waiting's order, leaving out a held one",
           [line.string for line, _ in found] == [line.string for line in runner.waiting(lines)]
           and [place for _, place in found]
-          == [program.merge_queue_file.pull_request_last_line(lines, int(line["pr"]))[0] for line, _ in found]
+          == [program.merge_queue_file.last_line(lines, int(line["pr"]))[0] for line, _ in found]
           and [int(line["pr"]) for line, _ in found] == [3, 1],
           repr([(line.string, place) for line, place in found]))
 

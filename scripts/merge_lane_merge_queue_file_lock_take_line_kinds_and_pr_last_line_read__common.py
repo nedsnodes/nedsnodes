@@ -17,7 +17,7 @@ HELD_LINE = re.compile(r"^HELD (?P<pr>[0-9]+)\b")
 SKIPPED_LINE = re.compile(r"^(NOTE\b|#|\s*$)")
 
 
-def merge_queue_file_locked(merge_queue_file):
+def merge_queue_file_exclusive_lock_take(merge_queue_file):
     """Return the merge queue file's lock file, open and locked; closing it releases the lock.
 
     The lanes append under this lock, so a line read while it is held is not half written.
@@ -27,7 +27,7 @@ def merge_queue_file_locked(merge_queue_file):
     return lock
 
 
-def pull_request_last_line(lines, number):
+def last_line(lines, number):
     """Return the place and text of pull request number's last line, or None.
 
     The place tells a new approval from an earlier equal one; the text tells an edit made in
@@ -41,7 +41,7 @@ def pull_request_last_line(lines, number):
     return last
 
 
-def pull_request_last_line_read_under_lock(merge_queue_file, number):
-    """Return pull_request_last_line() for the merge queue file as it is under its lock."""
-    with merge_queue_file_locked(merge_queue_file):
-        return pull_request_last_line(Path(merge_queue_file).read_text().splitlines(), number)
+def merge_queue_file_pull_request_last_line_and_its_place_read_under_lock(merge_queue_file, number):
+    """Return last_line() for the merge queue file as it is under its lock."""
+    with merge_queue_file_exclusive_lock_take(merge_queue_file):
+        return last_line(Path(merge_queue_file).read_text().splitlines(), number)

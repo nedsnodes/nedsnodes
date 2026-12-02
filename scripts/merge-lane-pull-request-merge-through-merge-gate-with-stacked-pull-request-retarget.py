@@ -272,9 +272,9 @@ _task_write_spec = importlib.util.spec_from_file_location(
 task_write = importlib.util.module_from_spec(_task_write_spec)
 _task_write_spec.loader.exec_module(task_write)
 _merge_queue_file_spec = importlib.util.spec_from_file_location(
-    "merge_lane_merge_queue_file_line_kinds_lock_and_pull_request_last_line_read__common",
+    "merge_lane_merge_queue_file_lock_take_line_kinds_and_pr_last_line_read__common",
     Path(__file__).resolve().with_name(
-        "merge_lane_merge_queue_file_line_kinds_lock_and_pull_request_last_line_read__common.py"))
+        "merge_lane_merge_queue_file_lock_take_line_kinds_and_pr_last_line_read__common.py"))
 merge_queue_file = importlib.util.module_from_spec(_merge_queue_file_spec)
 _merge_queue_file_spec.loader.exec_module(merge_queue_file)
 
@@ -307,7 +307,7 @@ EXIT_COULD_NOT_RUN = 2
 EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE = 3
 EXIT_MERGE_OUTCOME_UNKNOWN = 4
 EXIT_MERGED_AND_AFTER_MERGE_TEST_RUN_GOES_ON_IN_BACKGROUND = 5
-EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED = 6
+EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED_OR_UNREADABLE = 6
 # Outcomes after which main may be failing or untested, so the merge queue must not go on.
 EXITS_THAT_STOP_THE_MERGE_QUEUE = (EXIT_MERGED_BUT_A_STEP_AFTER_THE_MERGE_NOT_DONE,
                                    EXIT_MERGE_OUTCOME_UNKNOWN)
@@ -489,8 +489,9 @@ def merge_queue_line_changed(arguments):
     if arguments.merge_queue_file is None:
         return None
     try:
-        last = merge_queue_file.pull_request_last_line_read_under_lock(
-            arguments.merge_queue_file, int(arguments.pull_request))
+        last = (merge_queue_file
+                .merge_queue_file_pull_request_last_line_and_its_place_read_under_lock(
+                    arguments.merge_queue_file, int(arguments.pull_request)))
     except OSError as error:
         return (f"{arguments.merge_queue_file} could not be read, so whether a lane held the pull "
                 f"request after the merge queue program chose it is unknown: {error}")
@@ -514,7 +515,7 @@ def merge_queue_line_changed_stop(pull_request, changed, retargeted, branch, env
         return EXIT_COULD_NOT_RUN
     print("Nothing needs doing: the merge queue program reads the merge queue file again and "
           "chooses again.")
-    return EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED
+    return EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED_OR_UNREADABLE
 
 
 def retargeted_pull_requests_set_back(pull_request, retargeted, branch, environment):

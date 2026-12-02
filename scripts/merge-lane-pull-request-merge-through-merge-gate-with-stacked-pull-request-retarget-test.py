@@ -2854,7 +2854,7 @@ def merge_queue_line_cases(scratch):
     queue_file = scratch / "merge-queue-hold-appended-during-the-gate" / "merge-queue.txt"
     check("a HOLD- line appended while the gate is run again stops the program before the "
           "retarget: nothing is retargeted or merged, exit 6",
-          exit_code == program.EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED == 6
+          exit_code == program.EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED_OR_UNREADABLE == 6
           and len(gate_calls) == 2 and ["pr", "edit"] not in calls and ["pr", "merge"] not in calls
           and f"STOP: not merged: pull request 10's last line in {queue_file} is now line 3, "
               f"{HOLD_LINE_APPENDED!r}, not line 2, {QUEUED_LINE!r}, so a lane changed its "
