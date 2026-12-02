@@ -167,7 +167,7 @@ The stub agent-binary the tests use (`STUB_MODEL_RUNTIME` in `nn-systems/cold-re
 - **The agy cold-read-cell's attempt prints Gemini's quota refusal, and another cold-read-cell fails both attempts.** Expect the some-landed variant counting 5 of 7, the marker naming only the other cold-read-cell as 1 of 7 absent, the skipped sentence, and exit 1.
 - **A Codex cold-read-cell fails both attempts with Gemini's quota refusal on a line of its output.** Expect `RETRYING:`, then `FAILED` for the Codex cold-read-cell, the some-landed variant, the marker in every `.md` file, no skipped sentence, and exit 1: the quota refusal skips only the Gemini cold-read-cell.
 
-The classifier gets its own cases in `nn-systems/cold-read/tests/cold_read_cell__common__test.py`. The `logged-out` input is the capture of section 4. `agent-binary-missing`, `agent-binary-argument-list-too-long`, `invalid-answer`, `no-report` and `exit-N` come from the program's own branches and need no captured text.
+The classifier gets its own cases in `nn-systems/cold-read/tests/cold_read_cell__common__test.py`. The `logged-out` input is the capture of section 4. `agent-binary-missing`, `agent-binary-argument-list-too-long`, `invalid-answer`, `no-report` and `exit-N` come from the program's own branches and need no captured text. `invalid-answer` has its own nine cases in the same file, whose names begin "a claude run whose answer is refused" or "a codex run whose answer is refused": each refused answer, such as a result with no answer, a last message that is not JSON, or an answer whose only flag breaks a rule, ends with no report and the cause `invalid-answer`.
 
 ## 9. The skill text that changes with it
 
