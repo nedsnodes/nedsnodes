@@ -145,41 +145,46 @@ def run_transcript_lookup_and_quoting_cases(root):
     hook_module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(hook_module)
     unreachable = root / "unreachable dir" / "transcript.jsonl"
-    saved = hook_module.Path.is_file
+    saved_stat = hook_module.os.stat
 
-    def is_file_raises(self):
-        if self == unreachable:
-            raise PermissionError(13, "Permission denied", str(self))
-        return saved(self)
-    hook_module.Path.is_file = is_file_raises
+    def stat_raises(path, *arguments, **keywords):
+        if Path(path) == unreachable:
+            raise PermissionError(13, "Permission denied", str(path))
+        return saved_stat(path, *arguments, **keywords)
+    # Injected at os.stat, below Path.is_file(), which on Python 3.14 swallows this error and returns False.
+    hook_module.os.stat = stat_raises
     try:
         typed, error = hook_module.prompt_typed_by_user_and_transcript_read_error(
             {"prompt": "hello", "transcript_path": str(unreachable)})
     finally:
-        hook_module.Path.is_file = saved
-    check("a transcript whose lookup raises PermissionError, as is_file() does on Python 3.13 for a directory it "
-          "cannot enter, is a failed read: the prompt is judged by its opening and the error is returned",
+        hook_module.os.stat = saved_stat
+    check("a transcript whose lookup raises PermissionError, as os.stat does for a file in a directory the hook may "
+          "not enter, is a failed read: the prompt is judged by its opening and the error is returned",
           typed is True and isinstance(error, PermissionError), repr((typed, error)))
     typed, error = hook_module.prompt_typed_by_user_and_transcript_read_error(
         {"prompt": "hello", "transcript_path": str(root / "absent" / "transcript.jsonl")})
     check("a transcript that is absent is no failed read", typed is True and error is None, repr((typed, error)))
-    output = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
-    saved_read, saved_claim = (hook_module.prompt_typed_by_user_and_transcript_read_error,
-                               hook_module.user_alerts_claim_then_hook_output_or_none)
-    hook_module.prompt_typed_by_user_and_transcript_read_error = lambda payload: (
-        True, PermissionError(13, "Permission denied"))
-    hook_module.user_alerts_claim_then_hook_output_or_none = lambda payload, environment, user_alerts: None
+    if os.geteuid() == 0:
+        return  # root enters a directory whatever its mode, so the lookup failure cannot be caused here
+    case = Case(root, "transcript-in-unsearchable-directory")
+    directory = root / "transcript-in-unsearchable-directory" / "unsearchable dir"
+    directory.mkdir()
+    case.transcript = directory / "transcript.jsonl"
+    case.turn_record("human", "hello")
+    directory.chmod(0)
     try:
-        output = hook_module.output_for({"prompt": "hello", "transcript_path": str(unreachable)}, {})
+        result, context = case.run("hello")
     finally:
-        hook_module.prompt_typed_by_user_and_transcript_read_error = saved_read
-        hook_module.user_alerts_claim_then_hook_output_or_none = saved_claim
-    context = (output or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
-    command = next((line for line in context.split("`") if line.startswith("chmod")), "")
-    check("a transcript path with a space is shell-quoted in the repair commands, so chmod gets one path, and a "
-          "PermissionError gets only its own remedy",
-          shlex.split(command) == ["chmod", "u+r", str(unreachable)] and "UTF-8" not in context
-          and "turnOrigin" not in context, context)
+        directory.chmod(0o700)
+    commands = {line.split()[0] + " " + line.split()[1]: shlex.split(line) for line in context.split("`")
+                if line.startswith(("ls -ld ", "chmod "))}
+    check("a transcript in a directory the hook may not enter is a failed lookup, reported with a remedy whose "
+          "commands reach the directory and the file, each path shell-quoted as one word, and no other remedy",
+          result.returncode == 0 and "PermissionError" in context
+          and commands.get("ls -ld") == ["ls", "-ld", str(directory), str(case.transcript)]
+          and commands.get("chmod u+x") == ["chmod", "u+x", str(directory)]
+          and commands.get("chmod u+r") == ["chmod", "u+r", str(case.transcript)]
+          and "UTF-8" not in context and "turnOrigin" not in context, result.stderr + context)
 
 
 def run_typed_prompt_cases(root):
@@ -399,7 +404,8 @@ def run_not_typed_cases(root):
         check("a transcript the hook may not open is a failed read: with no alert pending the hook exits 0 and "
               "tells the agent the PermissionError and the command that shows the file's permissions",
               result.returncode == 0 and "PermissionError" in context.splitlines()[0]
-              and f"ls -l {case.transcript}" in context, result.stderr + result.stdout)
+              and f"ls -ld {shlex.quote(str(case.transcript.parent))} {shlex.quote(str(case.transcript))}" in context,
+              result.stderr + result.stdout)
 
 
 def run_headless_cases(root):

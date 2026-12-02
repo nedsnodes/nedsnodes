@@ -688,7 +688,9 @@ NO_TRANSCRIPT_PATH = "which the hook's payload does not name, having no transcri
 NEW_SESSION_REMEDY = "only a new agent-session, which a session-handoff starts, has a transcript the hook can read."
 TRANSCRIPT_REMEDIES = (  # first match wins, so OSError, the widest, comes last
     (FileNotFoundError, "no file is at that path; check with `ls -l {path}`, and if it is gone, " + NEW_SESSION_REMEDY),
-    (PermissionError, "make the file readable with `chmod u+r {path}`, then ask the user to type his answer again."),
+    (PermissionError, "run `ls -ld {directory} {path}`, then give the one that lacks the permission it, with "
+                      "`chmod u+x {directory}` to enter the directory or `chmod u+r {path}` to read the file, then "
+                      "ask the user to type his answer again."),
     (ValueError, "a record in the file is not valid UTF-8 or JSON, which this agent-session cannot repair; "
                  + NEW_SESSION_REMEDY),
     (AttributeError, "record_text in " + str(PENDING_USER_ALERTS_HOOK_FILE) + " cannot read a record in the file, "
@@ -1273,7 +1275,8 @@ def unseen_item_lines(answer, walk, transcript_path):
         except (OSError, ValueError) as error:
             remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(error, kind))
             return [line.format(path=transcript_path, item=item, error=repr(error),
-                                remedy=remedy.format(path=shlex.quote(str(transcript_path))))
+                                remedy=remedy.format(path=shlex.quote(str(transcript_path)),
+                                                     directory=shlex.quote(str(Path(transcript_path).parent))))
                     for line in TRANSCRIPT_UNREADABLE_LINES]
         if not shown:
             lines += [line.format(item=item, reason=NEVER_SHOWN_REASON.format(item=item), text=text)
@@ -1462,7 +1465,7 @@ def prompt_author_unknown_output(payload, transcript_error):
     path = payload.get("transcript_path")
     remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(transcript_error, kind))
     prompt = " ".join(payload["prompt"].split())
-    remedy = remedy.format(path=shlex.quote(str(path)))
+    remedy = remedy.format(path=shlex.quote(str(path)), directory=shlex.quote(str(Path(path).parent)))
     context = "\n".join(line.format(prompt=prompt, path=path, error=repr(transcript_error), remedy=remedy)
                         for line in WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
