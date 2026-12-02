@@ -46,7 +46,10 @@ read_supervisor_heartbeat = supervisor.read_supervisor_heartbeat
 newest_real_transcript = worth_resuming.newest_real_transcript
 
 LIVE_SET_WINDOW_SECONDS = supervisor.LIVE_SET_WINDOW_SECONDS
-RUN_LOG_FILE_NAME = "restart-live-seats-at-login-log.txt"
+RUN_LOG_FILE_NAME = "restart-live-seats-at-login__log.txt"
+# The run log's name before the naming page's double-underscore suffixes; a run in the same boot
+# may have written there, so it is read before the current one.
+RUN_LOG_FILE_NAME_OLDER_HYPHEN_FORM = "restart-live-seats-at-login-log.txt"
 # Boot instants are recomputed from clocks NTP can correct; match within a few seconds.
 BOOT_MATCH_TOLERANCE_SECONDS = 5
 
@@ -63,11 +66,12 @@ def read_earlier_run_for_this_boot(handoff_directory: Path, boot_at: datetime):
     """Return (recorded stop, whether an earlier run exists for this boot)."""
     # The first readable line wins: restarted seats overwrite the original heartbeats.
     # A recorded null stop differs from no earlier run; unreadable logs must not block restart.
-    try:
-        lines = (handoff_directory / RUN_LOG_FILE_NAME).read_text(
-            encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return None, False
+    lines = []
+    for file_name in (RUN_LOG_FILE_NAME_OLDER_HYPHEN_FORM, RUN_LOG_FILE_NAME):
+        try:
+            lines += (handoff_directory / file_name).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
     for line in lines:
         try:
             entry = json.loads(line)

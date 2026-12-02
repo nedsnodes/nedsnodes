@@ -844,8 +844,8 @@ def run_mac_window_cases(root: Path):
                "run it himself.\n")
         exit_code, output = recover_through_main(workspace)
         recovery.subprocess.run = real_subprocess_run
-        log_text = (workspace.handoffs / "recover-crashed-seats-log.txt").read_text(
-            encoding="utf-8") if (workspace.handoffs / "recover-crashed-seats-log.txt").exists() else ""
+        log_text = (workspace.handoffs / "recover-crashed-seats__log.txt").read_text(
+            encoding="utf-8") if (workspace.handoffs / "recover-crashed-seats__log.txt").exists() else ""
         check("MAC WINDOW: an opener failure leaves the restart counted, names WINDOW NOT "
               "OPENED, the opener's cause line and the Mac command, and exits 3",
               exit_code == recovery.ALL_AGENT_SEATS_RECOVERED_BUT_MAC_WINDOW_OPEN_FAILED_EXIT_STATUS == 3
@@ -3220,7 +3220,7 @@ with tempfile.TemporaryDirectory() as temporary:
               == "recover-crashed-seats: off macOS, re-run without --agents-root.\n"
               and refusal_output.getvalue() == ""
               and not seat_directories_launched
-              and not (workspace.handoffs / "recover-crashed-seats-log.txt").exists(),
+              and not (workspace.handoffs / "recover-crashed-seats__log.txt").exists(),
               (exit_code, refusal_errors.getvalue(), refusal_output.getvalue(),
                seat_directories_launched))
         patch("launcher_path", lambda: Path("/fake/scripts/launch-claude-mac"))
@@ -3388,7 +3388,7 @@ with tempfile.TemporaryDirectory() as temporary:
                                "--agents-root", str(workspace.agents_root),
                                "--handoff-dir", str(workspace.handoffs),
                                "--projects-root", str(workspace.projects)])
-    log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+    log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
     log_text = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
     check("LOG: a recovery run appends its verdict, timestamped",
           exit_code == 0 and "relaunched resuming logged-resume" in log_text
@@ -3595,7 +3595,7 @@ with tempfile.TemporaryDirectory() as temporary:
     # as good as someone remembering to add to it, and nobody did.
     def a_real_failure_path_does_not_exit_zero(case_name, workspace):
         exit_code = main_on(workspace)
-        log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+        log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
         logged = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
         check(f"EXIT: {case_name} does not exit zero, and says so in a declared class",
               exit_code != 0
@@ -3732,7 +3732,7 @@ with tempfile.TemporaryDirectory() as temporary:
         finally:
             ps_answers_for_real()
             recovery.supervisor.supervisor_liveness = real_supervisor_liveness
-        log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+        log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
         logged = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
         case_name = running.__name__.replace("_", " ")
         check(f"RUNNING: {case_name} is the seat-already-running verdict",
@@ -3814,7 +3814,7 @@ with tempfile.TemporaryDirectory() as temporary:
         finally:
             ps_answers_for_real()
             recovery.supervisor.supervisor_liveness = real_supervisor_liveness
-        log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+        log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
         logged = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
         case_name = unconfirmed.__name__.replace("_", " ")
         check(f"UNCONFIRMED: {case_name} is the refuse verdict, not seat-already-running",
@@ -3903,7 +3903,7 @@ with tempfile.TemporaryDirectory() as temporary:
                                            "--projects-root", str(workspace.projects)])
         finally:
             ps_answers_for_real()
-        log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+        log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
         logged = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
         return exit_code, printed.getvalue(), logged, workspace.launches
 
@@ -4233,7 +4233,7 @@ with tempfile.TemporaryDirectory() as temporary:
         exit_code = recovery.main(["--all", "--agents-root", str(workspace.agents_root),
                                    "--handoff-dir", str(workspace.handoffs),
                                    "--projects-root", str(workspace.projects)])
-    log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+    log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
     logged = log_path.read_text(encoding="utf-8") if log_path.is_file() else ""
     logged_lines = logged.splitlines()
     check("EXIT RECORD: --all resumes the crashed seat and launches nothing for the exited one",
@@ -4515,7 +4515,7 @@ with tempfile.TemporaryDirectory() as temporary:
     first_line = "recover-crashed-seats: two-seats-first: NOT RELAUNCHED AFTER A RECORDED EXIT — "
     second_line = ("recover-crashed-seats: two-seats-second: relaunched resuming "
                    "resume-two-seats-second")
-    log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+    log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
     logged_lines = (log_path.read_text(encoding="utf-8").splitlines()
                     if log_path.is_file() else [])
     check("NO LEFTOVER SESSION: two recorded-exit seats in one run are each asked, and a no "
@@ -5226,7 +5226,7 @@ with tempfile.TemporaryDirectory() as temporary:
         finally:
             del recovery.input
             no_operator_terminal()
-        log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+        log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
         logged = log_path.read_text(encoding="utf-8").splitlines() if log_path.is_file() else []
         return exit_code, printed.getvalue().splitlines(), logged
 
@@ -5362,7 +5362,7 @@ with tempfile.TemporaryDirectory() as temporary:
             patch("run_tmux", real_run_tmux)
             recovery.resupervise.run_tmux = real_resupervise_run_tmux
             recovery.resupervise.retire_seat_tmux_session = real_retire_seat_tmux_session
-        log_path = workspace.handoffs / "recover-crashed-seats-log.txt"
+        log_path = workspace.handoffs / "recover-crashed-seats__log.txt"
         logged = log_path.read_text(encoding="utf-8").splitlines() if log_path.is_file() else []
         return exit_code, printed.getvalue().splitlines(), logged
 
@@ -5491,7 +5491,7 @@ with tempfile.TemporaryDirectory() as temporary:
         check(f"PRACTICE RUN (ruled 2026-09-18): a --dry-run whose only seat is {case_slug} "
               "behind a leftover shell exits 1, asking, closing and launching nothing",
               exit_code == 1 and prompts == [] and retired == [] and workspace.launches == []
-              and not (workspace.handoffs / "recover-crashed-seats-log.txt").exists(),
+              and not (workspace.handoffs / "recover-crashed-seats__log.txt").exists(),
               (exit_code, prompts, retired, workspace.launches))
 
     # --- what proves "nothing but an idle shell" ----------------------------

@@ -4,7 +4,8 @@
     python3 <this file> [--dry-run] [--captures-directory DIR ...]
 
 The terminal captures are the files agent_seat_terminal_captures__common.py, beside this file,
-says handoff-supervisor.py writes: <captures directory>/<agent-seat>/<UTC start>-<agent-seat>-terminal-capture.log.
+says handoff-supervisor.py writes: <captures directory>/<agent-seat>/<UTC start>-<agent-seat>-terminal__capture.log, or
+-terminal-capture.log for a capture written before that name.
 Which captures directories a run deletes from, unless --captures-directory replaces the list:
 - on ned-box, every machine's copy in the log-store,
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/*/agent-seat-terminal-captures,

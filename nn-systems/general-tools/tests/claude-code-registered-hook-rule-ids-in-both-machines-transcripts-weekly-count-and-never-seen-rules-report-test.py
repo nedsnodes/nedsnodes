@@ -432,7 +432,7 @@ with tempfile.TemporaryDirectory() as scratch:
     output, errors = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
         status = program.main(["--transcript-directory", str(transcripts), "--report-directory", str(reports)], now=now)
-    report = reports / f"{program.JOB_NAME}-2026-11-16-report.md"
+    report = reports / f"{program.JOB_NAME}-2026-11-16__report.md"
     check("a clean run exits 0, writes the dated report and prints its path",
           status == 0 and report.is_file() and output.getvalue().strip() == str(report), (status, errors.getvalue()))
 

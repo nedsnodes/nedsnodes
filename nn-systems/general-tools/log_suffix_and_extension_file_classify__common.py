@@ -4,7 +4,9 @@
 docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md, section
 "Filename suffixes", names five log suffixes and two extension lists: a file
 whose name ends with a log suffix just before its extension is a log when the
-extension is on the first list, and not a log when it is on the second. A
+extension is on the first list, and not a log when it is on the second. The
+page also names the older hyphen forms that log-store files written before the
+double underscore keep; such a suffix counts as its double-underscore form. A
 suffixed file whose extension neither list names is unlisted. A file without a
 log suffix is not a log. The page's two exceptions, which say where a log may
 still be kept in git, are not decided here.
@@ -20,7 +22,8 @@ Load it by path, under the snake_case form of its file name:
 
 from pathlib import PurePosixPath
 
-FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG = ("-log", "-report", "-capture", "__draft", "-analysis")
+FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG = ("__log", "__report", "__capture", "__draft", "__analysis")
+FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG_OLDER_HYPHEN_FORMS = ("-log", "-report", "-capture", "-analysis")
 LOG_SUFFIX_LOG_EXTENSIONS = (".md", ".txt", ".log", ".out", ".err", ".json", ".jsonl", ".patch")
 LOG_SUFFIX_IGNORED_CODE_SETTINGS_AND_PICTURE_EXTENSIONS = (
     ".py", ".sh", ".js", ".mjs", ".cjs", ".ts", ".cts", ".yml", ".yaml", ".toml", ".png", ".svg")
@@ -41,7 +44,8 @@ def log_suffix_and_extension_file_classify_as_log_not_a_log_or_unlisted(path):
     name = PurePosixPath(path).name
     extension = PurePosixPath(name).suffix
     stem = name[:len(name) - len(extension)]
-    if not stem.endswith(FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG):
+    if not stem.endswith(FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG
+                         + FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG_OLDER_HYPHEN_FORMS):
         return NOT_A_LOG
     if extension in LOG_SUFFIX_LOG_EXTENSIONS:
         return LOG
