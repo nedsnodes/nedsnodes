@@ -923,6 +923,37 @@ def case_merge_account_draft_review_open_in_both_reads_passes(gate):
     return passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"]), run.summary()
 
 
+REVIEW_CHANNEL_FILTER = '[.[][] | select(.state != "PENDING")]'
+REVIEWS_UNCHANGED_FILTER = "map([.[] | [.id, .state, .submitted_at, .body]] | sort) | .[0] == .[1]"
+REVIEW_CHANNEL_UNPARSABLE = "GATE COULD NOT RUN: could not parse the review channel\n"
+
+
+def case_review_channel_page_jq_cannot_filter_followed_by_one_it_can_could_not_run(gate):
+    """The reviews response's first page holds a row jq cannot filter and a later page is whole: the read fails as a
+    whole, so the gate never counts activity without that page's reviews."""
+    routes = base_routes()
+    paginated = Path(routes["reviews:paginated"]["stdout_file"])
+    routes["reviews:paginated"]["stdout_file"] = str(scratch_file("-channel.json", "[false]\n" + paginated.read_text()))
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return could_not_run_after_gh(run, BASE_PR, REVIEW_CHANNEL_UNPARSABLE, JQ_ERROR_ABOVE,
+                                  f"\n{RERUN_ONCE_JQ}\n"), run.summary()
+
+
+def case_review_channel_filter_failing_could_not_run(gate):
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], base_routes(), jq_failing_filter=REVIEW_CHANNEL_FILTER)
+    return could_not_run_after_gh(run, BASE_PR, REVIEW_CHANNEL_UNPARSABLE, JQ_ERROR_ABOVE,
+                                  f"\n{RERUN_ONCE_JQ}\n"), run.summary()
+
+
+def case_review_reads_comparison_failing_could_not_run(gate):
+    """A jq that dies while comparing the two review reads is reported as a failed parse, never as a review posted
+    or edited between the reads."""
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], base_routes(),
+                   jq_failing_filter=REVIEWS_UNCHANGED_FILTER)
+    return (could_not_run_after_gh(run, BASE_PR, REVIEW_CHANNEL_UNPARSABLE, JQ_ERROR_ABOVE, f"\n{RERUN_ONCE_JQ}\n")
+            and BETWEEN_READS_REFUSAL not in run.stderr), run.summary()
+
+
 def case_live_chain_second_approval_by_merge_account(gate):
     """PR 667 as the chain gates it: mac-claude approved, then ned-review-merge,
     and reviewed-since is ned-review-merge's approval."""
@@ -2214,6 +2245,11 @@ CASES = [
      case_merge_account_draft_review_started_between_the_reads_passes),
     ("E5 the merge account's draft review open in both of the gate's reads does not refuse a ready pull request",
      case_merge_account_draft_review_open_in_both_reads_passes),
+    ("E8 a review page jq cannot filter, followed by one it can, could not run",
+     case_review_channel_page_jq_cannot_filter_followed_by_one_it_can_could_not_run),
+    ("E8 the review channel's filter failing could not run", case_review_channel_filter_failing_could_not_run),
+    ("E8 the comparison of the two review reads failing could not run, and claims no review changed",
+     case_review_reads_comparison_failing_could_not_run),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
     ("E6 mergeStateStatus BLOCKED refuses", case_e6_blocked),
     ("E6 mergeStateStatus UNKNOWN, as a merged pull request reads, refuses", case_e6_unknown_as_captured),
@@ -2425,8 +2461,8 @@ MUTATIONS = [
        "'[$approved] + [.[][] | select(true)")],
      [case_b1_reviews_beyond_first_page]),
     ("the merge account's draft review kept in the review channel",
-     [("""reviews_raw=$(jq -c '[.[] | select(.state != "PENDING")]'""",
-       """reviews_raw=$(jq -c '[.[] | select(true)]'""")],
+     [("""reviews_raw=$(jq -s -c '[.[][] | select(.state != "PENDING")]'""",
+       """reviews_raw=$(jq -s -c '[.[][] | select(true)]'""")],
      [case_merge_account_draft_review_open_in_both_reads_passes,
       case_merge_account_draft_review_started_between_the_reads_passes]),
     ("the review count's boundary moved to at-or-after, so the pin counts as new activity",
@@ -2541,6 +2577,18 @@ MUTATIONS = [
      [('[ $? -eq 0 ] || cannot "could not read pull request $PR\'s description',
        ': || cannot "could not read pull request $PR\'s description')],
      [case_description_read_fails]),
+    ("the review channel read page by page, so a bad page is skipped",
+     [("""reviews_raw=$(jq -s -c '[.[][] | select(.state != "PENDING")]'""",
+       """reviews_raw=$(jq -c '[.[] | select(.state != "PENDING")]'""")],
+     [case_review_channel_page_jq_cannot_filter_followed_by_one_it_can_could_not_run]),
+    ("without the review channel filter's check",
+     [("""select(.state != "PENDING")]' <<<"$reviews_raw")\n[ $? -eq 0 ] || cannot""",
+       """select(.state != "PENDING")]' <<<"$reviews_raw")\n: || cannot""")],
+     [case_review_channel_filter_failing_could_not_run]),
+    ("without the review reads comparison's check",
+     [("""<<<"$reviews_raw_read_before_state"$'\\n'"$reviews_raw")\n[ $? -eq 0 ] || cannot""",
+       """<<<"$reviews_raw_read_before_state"$'\\n'"$reviews_raw")\n: || cannot""")],
+     [case_review_reads_comparison_failing_could_not_run]),
     ("without the approving review's parse checks",
      [('|| cannot "$APPROVAL_UNPARSABLE"', '|| : "$APPROVAL_UNPARSABLE"')],
      [case_approval_field_read_fails]),

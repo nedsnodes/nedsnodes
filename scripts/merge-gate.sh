@@ -235,7 +235,8 @@ read_review_channel() {
 reviews_raw=$(gh_read api "repos/$REPO/pulls/$PR/reviews" --paginate)
 [ $? -eq 0 ] || cannot "could not read the reviews of pull request $PR; any error gh printed is just above this line." "$RERUN_ONCE_GH"
 # A PENDING row is the merge account's own draft, which GitHub shows only to it; it has no submitted_at and is no review yet.
-reviews_raw=$(jq -c '[.[] | select(.state != "PENDING")]' <<<"$reviews_raw")
+# Slurped, so a page jq cannot filter fails the run: unslurped, jq goes on to the next page and exits with that page's status.
+reviews_raw=$(jq -s -c '[.[][] | select(.state != "PENDING")]' <<<"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
 }
 
@@ -448,12 +449,11 @@ esac
 # Reviewed-since stays the one the first read gave, so a review seen only now never moves it.
 reviews_raw_read_before_state=$reviews_raw
 read_review_channel
-REVIEW_CHANNEL_FINGERPRINT='[.[][] | [.id, .state, .submitted_at, .body]] | sort'
-# read_latest_approval has already parsed this same input with jq -s, so this parse cannot fail.
-reviews_before_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw_read_before_state")
-reviews_after_state=$(jq -s -c "$REVIEW_CHANNEL_FINGERPRINT" <<<"$reviews_raw")
+# One run compares both reads, so a jq that dies is reported as one, never as a review that changed.
+reviews_unchanged=$(jq -s -r 'map([.[] | [.id, .state, .submitted_at, .body]] | sort) | .[0] == .[1]' \
+  <<<"$reviews_raw_read_before_state"$'\n'"$reviews_raw")
 [ $? -eq 0 ] || cannot "could not parse the review channel" "$JQ_ERROR_ABOVE" "$RERUN_ONCE_JQ"
-[ "$reviews_before_state" = "$reviews_after_state" ] || fail "a review was posted or edited on pull request $PR while the gate was reading it, between its first read of the reviews and its read of the pull request's state." \
+[ "$reviews_unchanged" = true ] || fail "a review was posted or edited on pull request $PR while the gate was reading it, between its first read of the reviews and its read of the pull request's state." \
   "Read the pull request's reviews on GitHub. If one raises a finding, do not merge until the finding is fixed, or answered with a reason that shows it does not hold." \
   "Otherwise run the gate again: it then counts that review with the rest of what was posted since reviewed-since."
 reviews_raw=$reviews_raw_read_before_state
