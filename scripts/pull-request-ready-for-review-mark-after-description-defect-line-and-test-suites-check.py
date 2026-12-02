@@ -344,17 +344,19 @@ def run_passing_on_each_output_line(command, cwd, line_received, stop_opening, r
         while not process_ended_within(process, STOP_SIGNAL_LONGEST_WAIT_SECONDS):
             pass
     except BaseException:
-        # A line read before the stop, such as the runner's first, naming its log directory, is
-        # still passed on.
         try:
+            # A line read before the stop, such as the runner's first, naming its log directory,
+            # is still passed on.
             while True:
-                line = lines.get_nowait()
+                try:
+                    line = lines.get_nowait()
+                except queue.Empty:
+                    break
                 if isinstance(line, str):
                     line_received(line)
-        except Exception:
-            pass
-        sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process, reader),
-                                                 process.pid, cwd, stop_opening, rerun_line))
+        finally:
+            sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process, reader),
+                                                     process.pid, cwd, stop_opening, rerun_line))
         raise
     process.stdout.close()
     return process.returncode
