@@ -187,23 +187,20 @@ after M, which runs no check.
 
 AN ANSWER TO AN ITEM NO MESSAGE SHOWED. When an answer gives A, AO, Aa or D
 to a waiting item, in any form above, parts included, the hook counts it only
-when a message showed the item: one text block of an assistant record of the
-transcript the payload's transcript_path names, outside any subagent's, has a
-line that opens with the item's heading, as the walk finder's
-approval_walk_item_text_as_shown_to_user gives it; a closing line, which holds
-the skill's answer letters, never counts as that line. Both are read as the
-Markdown parser renders them, link targets and other markup left out,
-reference links resolved by the definitions of their own text, whitespace
-squeezed, each running count's `of M` and each deferred note dropped. The hook
-reads nothing of the item below its heading: the agent writing the walk judges
-whether a revision changed what the item would do. Not handled: when items
-share one heading, as `## Items 5 and 6 of 9`, a message that showed only
-item 5 counts as showing item 6 too, because the heading matches. When no
-message showed the item, the text hands the agent the item's text to show before the user answers
-again. When the transcript or the item's text cannot be read, the answer is
-not counted either, and the text says why; it does not ask the agent to show
-the item again for an unreadable transcript, because that cannot make it
-readable. A refused answer gets none of the answer's lines and no
+when the item was shown, judged by the item's number, never by its words: the
+walk-minutes hold an `#item_page` line for the item with a page link, not a
+failed publish, from any agent-session; or one text block of an assistant
+record of the transcript the payload's transcript_path names, outside any
+subagent's, ends, blank lines aside, with closing lines one of which names the
+item, whatever its `of M`, as WALK_FINDER_FILE's approval_walk_closing_line_read
+reads a closing line. So `Item 22 of` names item 22 and not item 22.1. The hook
+reads nothing of the item's text: the walk-me-through skill says which
+revisions of a shown item the user must see again. When the item was not
+shown, the text hands the agent the item's text to show before the user
+answers again. When the transcript or the item's text cannot be read, the
+answer is not counted either, and the text says why; it does not ask the agent
+to show the item again for an unreadable transcript, because that cannot make
+it readable. A refused answer gets none of the answer's lines and no
 --user-reply-as-typed line.
 
 WHEN READING THE WALK STATE FAILS, such as a minutes file that is not UTF-8,
@@ -664,10 +661,9 @@ ITEM_NOT_SHOWN_LINES = (
     "END",
 )
 NEVER_SHOWN_REASON = (
-    "No message of yours in this agent-session's transcript has a line that, once all its Markdown markup, such as "
-    "`#` marks, a list bullet, `>` or `**`, is taken out, opens with the words of {item}'s heading. The hook does "
-    "not read an earlier "
-    "agent-session's transcript, so an item shown only before the last session-handoff must be shown again in this "
+    "No message of yours in this agent-session's transcript ends with {item}'s closing line, and no `#item_page` line "
+    "for {item} in the walk-minutes holds a page link. The hook does not read an earlier agent-session's transcript, "
+    "so an item whose page did not publish, shown only before the last session-handoff, must be shown again in this "
     "agent-session.")
 # The lead-in an agent puts where it shows a line without its mark.
 LEAD_INS_BEFORE_A_LINE_SHOWN_WITHOUT_ITS_MARK = {"`#new` line": "If you approve, the new text:",
@@ -765,7 +761,7 @@ class WalkState:
 
     def __init__(self, name, item, numbers, total, recommendations, problem, recommendation_problems=None,
                  parts=None, pages=None, points=None, minutes=None, shown_texts=None, shown_text_problem=None,
-                 document=None, references=None, no_decision_numbers=None):
+                 document=None, no_decision_numbers=None, linked=None):
         self.name, self.item, self.numbers, self.total = name, item, numbers, total
         # the waiting sub-steps that ask for no decision, whose closing line offers only N or next
         self.no_decision_numbers = no_decision_numbers or set()
@@ -774,8 +770,8 @@ class WalkState:
         self.shown_text_problem = shown_text_problem  # why shown_texts lacks a waiting item, or None
         self.minutes = minutes  # the walk-minutes' path
         self.document = document  # the walk-document's path
-        # the markdown-it env of the whole walk-document, whose references a reference link in one item may need
-        self.references = references or {}
+        # the item numbers with at least one `#item_page` line that holds a page link, not a failed publish
+        self.linked = linked or set()
         # item number -> link of its newest `#item_page` line, or the walk finder's ITEM_PAGE_PUBLISH_FAILED
         self.pages = pages or {}
         self.points = points or {}  # item number -> the point its walk-document heading states
@@ -799,7 +795,10 @@ def read_walk(cwd):
     minutes, value, _ = walk
     name = minutes.name[:-len(walk_finder.MINUTES_SUFFIX)]
     # The newest line for an item wins, since a re-planned walk records its pages again.
-    pages = walk_finder.newest_item_page_link_per_item_from_walk_minutes(minutes.read_text(encoding="utf-8"), parser)
+    page_lines = walk_finder.approval_walk_item_page_link_lines_oldest_first_from_walk_minutes(
+        minutes.read_text(encoding="utf-8"), parser)
+    pages = {number: link for number, link, _ in page_lines}
+    linked = {number for number, link, _ in page_lines if link != walk_finder.ITEM_PAGE_PUBLISH_FAILED}
     count = walk_finder.VALUE_COUNT.match(value)
     if not count:
         return WalkState(name, f"the item its minutes' `#next_to_present` line names, `{value}`,",
@@ -811,12 +810,9 @@ def read_walk(cwd):
     document = minutes.with_name(name + ".md")
     if not document.is_file():
         return WalkState(name, count[0], numbers, total, {}, f"the walk-document {document} does not exist",
-                         pages=pages, minutes=minutes, document=document)
+                         pages=pages, minutes=minutes, document=document, linked=linked)
     text = document.read_text(encoding="utf-8")
     tokens = parser.parse(text)
-    # Parsed as unseen_item_lines parses the item and the transcript, so a file: definition is kept here too.
-    references = {}
-    shown_text_parser(walk_finder).parse(text, references)
     spans = walk_finder.item_unit_spans(text, parser)
     units, shown_texts, shown_text_problem, no_decision_numbers = [], {}, None, set()
     try:
@@ -837,7 +833,7 @@ def read_walk(cwd):
     return WalkState(name, count[0], numbers, total, recommendations, None, problems, parts, pages,
                      heading_points(text.split("\n"), [(own, *unit[1:]) for own, unit in zip(stated, spans)], parser),
                      minutes, shown_texts, shown_text_problem,
-                     document, references, no_decision_numbers)
+                     document, no_decision_numbers, linked)
 
 
 def item_numbers_each_unit_states(spans, waiting_units, waiting_numbers):
@@ -1158,32 +1154,6 @@ def checked_item_numbers(answer, walk):
     return [number for number in walk.numbers if set(letters[number]) & set(CHANGE_MAKING_ANSWERS)]
 
 
-RENDERED_CHILD_TYPES = ("text", "code_inline", "html_inline", "image")
-def text_as_shown_squeezed(text):
-    """text with its whitespace squeezed, each running count without its `of M`, and no deferred note, which
-    approval_walk_item_text_as_shown_to_user leaves out of the item's heading."""
-    walk_finder = load_walk_finder()
-    words = walk_finder.approval_walk_text_with_running_count_totals_removed(" ".join(text.split()))
-    return re.sub(r"\s*" + re.escape(walk_finder.APPROVAL_WALK_DEFERRED_ITEM_HEADING_NOTE_AFTER_RUNNING_COUNT), "", words)
-
-
-def shown_words(markdown, parser, env=None):
-    """The words of markdown as the user reads it rendered, as one string: no `#approval_walk_item_` line, no link
-    target or other markup, as text_as_shown_squeezed gives it. env holds the reference definitions of the whole text
-    markdown was cut from, so a reference link in one line renders as it does in the whole. The parse gets a copy,
-    since a line that is ordinary text in the whole, as in a nested list, can read as a definition when cut out."""
-    pieces = []
-    text = load_walk_finder().approval_walk_text_with_approval_walk_item_hashtag_lines_removed(markdown)
-    for token in parser.parse(text, {"references": dict((env or {}).get("references", {}))}):
-        if token.type == "inline":
-            pieces += [" " if child.type in ("softbreak", "hardbreak") else child.content for child in token.children
-                       if child.type in (*RENDERED_CHILD_TYPES, "softbreak", "hardbreak")]
-        elif token.type in ("fence", "code_block", "html_block"):
-            pieces.append(token.content)
-        pieces.append(" ")
-    return text_as_shown_squeezed("".join(pieces))
-
-
 def new_text_as_shown(line):
     """A `#new` or `#new_if_d` source line, as the walk check program reads its mark, as an agent shows it to the
     user: a part's opening `Part N.` kept, its mark replaced by the lead-in LEAD_INS_BEFORE_A_LINE_SHOWN_WITHOUT_ITS_MARK
@@ -1206,38 +1176,27 @@ def shown_text_parser(walk_finder):
     return parser
 
 
-def with_walk_document_references(env, references):
-    """env, given each reference definition of the walk-document's env references that env does not define."""
-    for label, target in references.get("references", {}).items():
-        env.setdefault("references", {}).setdefault(label, target)
-    return env
-
-
-def item_shown_in_transcript(transcript_path, heading, parser, references):
-    """Whether an assistant text block outside a subagent has a line opening with heading. Raise OSError or ValueError
-    when the transcript cannot be read."""
-    reader = load_walk_finder().load_module("claude_code_session_transcript_records_read_backward__common",
-                                            TRANSCRIPT_READER_FILE)
-    # A cheap test before the parser runs, since a transcript holds thousands of text blocks. It looks for the
-    # heading's first number, not the item's, since a range heading, `Items 10 to 12`, holds no 11.
-    first_number = re.search(r"\d+(?:\.\d+)*", heading)
-    mentions_number = re.compile(rf"(?<![\d.]){re.escape(first_number[0])}(?!\d|\.\d)" if first_number
-                                 else re.escape(heading))
+def item_shown_in_transcript(transcript_path, number, parser):
+    """Whether an assistant text block outside a subagent ends with closing lines, blank lines aside, one of which
+    names item number, whatever its `of M`. Raise OSError or ValueError when the transcript cannot be read."""
+    walk_finder = load_walk_finder()
+    reader = walk_finder.load_module("claude_code_session_transcript_records_read_backward__common",
+                                     TRANSCRIPT_READER_FILE)
     for record in reader.records_newest_first(transcript_path):
         content = (record.get("message") or {}).get("content") if record.get("type") == "assistant" else None
         if record.get("isSidechain") or not isinstance(content, list):
             continue
-        for block in reversed(content):
+        for block in content:
             text = block.get("text") if isinstance(block, dict) and block.get("type") == "text" else None
-            if not isinstance(text, str) or not mentions_number.search(text):
+            if not isinstance(text, str) or ANSWER_LETTERS_TEXT not in text:
                 continue
-            env = {}
-            parser.parse(text, env)
-            with_walk_document_references(env, references)
-            for line in text.split("\n"):
-                # A closing line opens with the heading's words when the heading has no point, as `## Item 4 of 9`.
-                if (mentions_number.search(line) and ANSWER_LETTERS_TEXT not in line
-                        and f"{shown_words(line, parser, env)} ".startswith(f"{heading} ")):
+            for line in reversed(text.rstrip().split("\n")):
+                if not line.strip():
+                    continue
+                closing = walk_finder.approval_walk_closing_line_read(line, parser, ANSWER_LETTERS_TEXT)
+                if closing is None:
+                    break
+                if number in closing[0]:
                     return True
     return False
 
@@ -1262,16 +1221,13 @@ def unseen_item_lines(answer, walk, transcript_path):
             return [line.format(item=item, problem=problem, where=where,
                                 closing_line=f"this closing line: {closing}" if closing else CLOSING_LINE_NAMED)
                     for line in ITEM_TEXT_UNREADABLE_LINES]
-        heading_line = text.partition("\n")[0]
-        env = {}
-        parser.parse(text, env)
-        with_walk_document_references(env, walk.references)
-        heading = shown_words(heading_line, parser, env)
+        if number in walk.linked:
+            continue
         if not transcript_path:
             return [line.format(path=NO_TRANSCRIPT_PATH, item=item, error="no transcript_path",
                                 remedy=NO_TRANSCRIPT_PATH_REMEDY) for line in TRANSCRIPT_UNREADABLE_LINES]
         try:
-            shown = item_shown_in_transcript(transcript_path, heading, parser, walk.references)
+            shown = item_shown_in_transcript(transcript_path, number, parser)
         except (OSError, ValueError) as error:
             remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(error, kind))
             return [line.format(path=transcript_path, item=item, error=repr(error),
