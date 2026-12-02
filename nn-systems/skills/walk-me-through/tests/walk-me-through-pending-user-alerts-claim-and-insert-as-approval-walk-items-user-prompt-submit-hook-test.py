@@ -8,6 +8,7 @@ sys.platform, and the suite passes on the Mac too. Prints one line per case and 
 import importlib.util
 import json
 import os
+import shlex
 import site
 import subprocess
 import sys
@@ -137,6 +138,48 @@ def run_timeout_case():
           len(timeouts) == 1 and isinstance(timeouts[0], (int, float))
           and hook_module.INSERT_TIMEOUT_SECONDS * 2 <= timeouts[0],
           f"settings timeouts {timeouts}, INSERT_TIMEOUT_SECONDS {hook_module.INSERT_TIMEOUT_SECONDS}")
+
+
+def run_transcript_lookup_and_quoting_cases(root):
+    specification = importlib.util.spec_from_file_location("user_alerts_hook_lookup", HOOK)
+    hook_module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(hook_module)
+    unreachable = root / "unreachable dir" / "transcript.jsonl"
+    saved = hook_module.Path.is_file
+
+    def is_file_raises(self):
+        if self == unreachable:
+            raise PermissionError(13, "Permission denied", str(self))
+        return saved(self)
+    hook_module.Path.is_file = is_file_raises
+    try:
+        typed, error = hook_module.prompt_typed_by_user_and_transcript_read_error(
+            {"prompt": "hello", "transcript_path": str(unreachable)})
+    finally:
+        hook_module.Path.is_file = saved
+    check("a transcript whose lookup raises PermissionError, as is_file() does on Python 3.13 for a directory it "
+          "cannot enter, is a failed read: the prompt is judged by its opening and the error is returned",
+          typed is True and isinstance(error, PermissionError), repr((typed, error)))
+    typed, error = hook_module.prompt_typed_by_user_and_transcript_read_error(
+        {"prompt": "hello", "transcript_path": str(root / "absent" / "transcript.jsonl")})
+    check("a transcript that is absent is no failed read", typed is True and error is None, repr((typed, error)))
+    output = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
+    saved_read, saved_claim = (hook_module.prompt_typed_by_user_and_transcript_read_error,
+                               hook_module.user_alerts_claim_then_hook_output_or_none)
+    hook_module.prompt_typed_by_user_and_transcript_read_error = lambda payload: (
+        True, PermissionError(13, "Permission denied"))
+    hook_module.user_alerts_claim_then_hook_output_or_none = lambda payload, environment, user_alerts: None
+    try:
+        output = hook_module.output_for({"prompt": "hello", "transcript_path": str(unreachable)}, {})
+    finally:
+        hook_module.prompt_typed_by_user_and_transcript_read_error = saved_read
+        hook_module.user_alerts_claim_then_hook_output_or_none = saved_claim
+    context = (output or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+    command = next((line for line in context.split("`") if line.startswith("chmod")), "")
+    check("a transcript path with a space is shell-quoted in the repair commands, so chmod gets one path, and a "
+          "PermissionError gets only its own remedy",
+          shlex.split(command) == ["chmod", "u+r", str(unreachable)] and "UTF-8" not in context
+          and "turnOrigin" not in context, context)
 
 
 def run_typed_prompt_cases(root):
@@ -303,9 +346,14 @@ def run_not_typed_cases(root):
               f"approval-walk open the hook exits 0, {'claims the alert' if pending else 'claims nothing'}, and "
               f"its first line tells the agent the read error, which no other hook reports then",
               result.returncode == 0 and case.names("claimed") == (["alert-a"] if pending else [])
-              and context.startswith(read_error_opening) and "not an object" in context.splitlines()[0]
+              and read_error_opening in context and "not an object" in context
+              and context.startswith(read_error_opening) != pending
+              and (not pending or context.index("#user_alert alert-a") < context.index(read_error_opening))
               and str(case.transcript) in context and "counted it as his" in context
-              and "If the error is an AttributeError:" in context and "systemMessage" not in case.output
+              and ("claimed the alerts the lines above name" if pending
+                   else "claimed no alert, since none was pending for this agent-seat") in context
+              and "read the newest record in that transcript that carries `turnOrigin`" in context
+              and "chmod" not in context and "UTF-8" not in context and "systemMessage" not in case.output
               and ("#user_alert alert-a" in context) == pending,
               result.stderr + result.stdout + repr(case.names("claimed")))
 
@@ -325,10 +373,11 @@ def run_not_typed_cases(root):
     with case.transcript.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({"type": "user", "turnOrigin": "human", "message": "hello"}) + "\n")
     result, context = case.run("hello")
-    check("a failed transcript read and a failed claim on one prompt: the read error comes first in the context, "
-          "the claim failure follows it, and the user's systemMessage is the claim failure's",
-          result.returncode == 0 and context.startswith(read_error_opening)
-          and context.index("not an object") < context.index("failed while claiming alerts")
+    check("a failed transcript read and a failed claim on one prompt: the claim failure comes first in the context, "
+          "the read error follows it and points back to it, and the user's systemMessage is the claim failure's",
+          result.returncode == 0 and read_error_opening in context
+          and context.index("failed while claiming alerts") < context.index(read_error_opening)
+          and "failed while claiming alerts, as the lines above say" in context
           and "may be waiting unseen" in case.output.get("systemMessage", ""), result.stderr + result.stdout)
 
     case = Case(root, "transcript-not-utf-8")
@@ -338,7 +387,8 @@ def run_not_typed_cases(root):
     check("a transcript line that is not UTF-8 is a failed read: the hook exits 0, claims the alert on a prompt "
           "that opens as no program's message, and tells the agent the UnicodeDecodeError",
           result.returncode == 0 and case.names("claimed") == ["alert-a"]
-          and "UnicodeDecodeError" in context.splitlines()[0] and "#user_alert alert-a" in context,
+          and "UnicodeDecodeError" in context and "#user_alert alert-a" in context
+          and "the transcript is damaged" in context and "chmod" not in context,
           result.stderr + result.stdout)
 
     if os.geteuid() != 0:
@@ -445,6 +495,7 @@ def run_failure_cases(root):
 
 with tempfile.TemporaryDirectory() as temporary_directory:
     scratch = Path(temporary_directory)
+    run_transcript_lookup_and_quoting_cases(scratch)
     run_typed_prompt_cases(scratch)
     run_agent_seat_cases(scratch)
     run_not_typed_cases(scratch)

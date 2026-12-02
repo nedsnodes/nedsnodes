@@ -691,8 +691,11 @@ TRANSCRIPT_REMEDIES = (  # first match wins, so OSError, the widest, comes last
     (PermissionError, "make the file readable with `chmod u+r {path}`, then ask the user to type his answer again."),
     (ValueError, "a record in the file is not valid UTF-8 or JSON, which this agent-session cannot repair; "
                  + NEW_SESSION_REMEDY),
-    (AttributeError, "a record in the file is not shaped as Claude Code writes it, such as a message that is not an "
-                     "object, which this agent-session cannot repair; " + NEW_SESSION_REMEDY),
+    (AttributeError, "record_text in " + str(PENDING_USER_ALERTS_HOOK_FILE) + " cannot read a record in the file, "
+                     "such as a message that is not an object. Read the newest record that carries `turnOrigin`: "
+                     "if other records in the file have the same shape, Claude Code writes it, so change record_text "
+                     "to read it, on an nn-topic-branch with a test; otherwise the record is damaged, which this "
+                     "agent-session cannot repair, so " + NEW_SESSION_REMEDY),
     (OSError, "check the file and its disk with `ls -l {path}`; if the file cannot be read, " + NEW_SESSION_REMEDY),
 )
 NO_TRANSCRIPT_PATH_REMEDY = "Claude Code named no transcript, which this agent-session cannot change; " + NEW_SESSION_REMEDY
@@ -1270,7 +1273,8 @@ def unseen_item_lines(answer, walk, transcript_path):
         except (OSError, ValueError) as error:
             remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(error, kind))
             return [line.format(path=transcript_path, item=item, error=repr(error),
-                                remedy=remedy.format(path=transcript_path)) for line in TRANSCRIPT_UNREADABLE_LINES]
+                                remedy=remedy.format(path=shlex.quote(str(transcript_path))))
+                    for line in TRANSCRIPT_UNREADABLE_LINES]
         if not shown:
             lines += [line.format(item=item, reason=NEVER_SHOWN_REASON.format(item=item), text=text)
                       for line in ITEM_NOT_SHOWN_LINES]
@@ -1458,7 +1462,8 @@ def prompt_author_unknown_output(payload, transcript_error):
     path = payload.get("transcript_path")
     remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(transcript_error, kind))
     prompt = " ".join(payload["prompt"].split())
-    context = "\n".join(line.format(prompt=prompt, path=path, error=repr(transcript_error), remedy=remedy.format(path=path))
+    remedy = remedy.format(path=shlex.quote(str(path)))
+    context = "\n".join(line.format(prompt=prompt, path=path, error=repr(transcript_error), remedy=remedy)
                         for line in WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 

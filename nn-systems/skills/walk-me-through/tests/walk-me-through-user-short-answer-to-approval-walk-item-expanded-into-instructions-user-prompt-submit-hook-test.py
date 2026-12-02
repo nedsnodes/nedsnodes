@@ -2823,7 +2823,7 @@ def test_settled_line_a_transcript_record_whose_message_is_a_string_counts_as_a_
           result.returncode == 0 and len(lines) == 4
           and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + "The hook discarded the prompt `a`")
           and "AttributeError" in lines[0]
-          and lines[1].startswith("The remedy: a record in the file is not shaped as Claude Code writes it")
+          and lines[1].startswith("The remedy: record_text in ") and "cannot read a record in the file" in lines[1]
           and "means approve" not in result.stdout,
           f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
     result = case.run("take the other option", transcript_path=transcript)

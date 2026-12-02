@@ -118,24 +118,28 @@ WALK_UNKNOWN_LINE = ("The hook could not tell whether an approval-walk is open i
                      "nor `closed` marks the approval-walk open.")
 IF_WALK_OPEN = "If an approval-walk is open:"
 IF_NO_WALK = "If no approval-walk is open:"
-AGENT_CONTEXT_LINES_WHEN_ALERTS_CLAIM_FAILED = (
+USER_ALERTS_CLAIM_FAILED_TOOL_MESSAGE_TO_AGENT_LINES = (
     "The user-alerts hook failed while claiming alerts, so an alert a program on ned-box wrote for the user may "
     "be waiting in {directory} where nobody sees it: {error}.",
     "The hook has shown the user this sentence, so do not repeat it: \"{user_sentence}\"",
 )
-AGENT_CONTEXT_LINES_WHEN_TRANSCRIPT_READ_FAILED = (
+USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES = (
     "The user-alerts hook could not read this agent-session's transcript {path}: {error}. So it judged by how the "
     "prompt opens whether the user typed it, counted it as {whose}, and {claim}. No other hook reports this "
-    "error on every prompt.",
-    "After you act on the user's prompt:",
-    "If the error is an OSError, such as a PermissionError: run `ls -l {path}`, and if the file is yours but not "
-    "readable, run `chmod u+r {path}`; if it is not yours, or the disk is at fault, tell the user: "
-    "\"{user_sentence}\"",
-    "If the error is a ValueError, a line that is not UTF-8 or not JSON: the transcript is damaged, so tell the "
-    "user: \"{user_sentence}\"",
-    "If the error is an AttributeError: read the newest record in that transcript that carries `turnOrigin`. If it "
-    "is a shape Claude Code writes in normal use, change record_text in {hook} to read it, on an nn-topic-branch "
-    "with a test; if the record is damaged, tell the user: \"{user_sentence}\"",
+    "error, so the hook repeats this message on every prompt until the cause is fixed.",
+    "After you act on the user's prompt, {remedy}",
+)
+TRANSCRIPT_READ_FAILED_REMEDIES = (  # first match wins, so OSError, the widest, comes last
+    (PermissionError, "run `ls -l {quoted_path}`: if the file is yours, run `chmod u+r {quoted_path}`; if it is "
+                      "not, tell the user: \"{user_sentence}\""),
+    (ValueError, "tell the user, because a record that is not valid UTF-8 or JSON means the transcript is damaged: "
+                 "\"{user_sentence}\""),
+    (AttributeError, "read the newest record in that transcript that carries `turnOrigin`. If other records in the "
+                     "transcript have the same shape, Claude Code writes it, so change record_text in {hook} to "
+                     "read it, on an nn-topic-branch with a test; otherwise the record is damaged, so tell the "
+                     "user: \"{user_sentence}\""),
+    (OSError, "run `ls -l {quoted_path}`; if the error's errno, such as EIO, names a disk fault, or the file is not "
+              "yours, tell the user: \"{user_sentence}\""),
 )
 TRANSCRIPT_READ_FAILED_USER_SENTENCE = ("On ned-box, the hook that brings program alerts into your approval-walk could "
                                         "not read this agent-session's transcript ({error}), so it judged from how "
@@ -179,17 +183,21 @@ def prompt_typed_by_user_and_transcript_read_error(payload):
         return False, None
     by_opening = not prompt.lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
     transcript = payload.get("transcript_path")
-    if transcript and Path(transcript).expanduser().is_file():
-        reader = load_module("claude_code_session_transcript_records_read_backward__common", TRANSCRIPT_READER_FILE)
-        try:
-            for record in reader.records_newest_first(Path(transcript).expanduser()):
-                if "turnOrigin" in record:
-                    if record_text(record) == prompt:
-                        return record["turnOrigin"] == USER_TURN_ORIGIN, None
-                    break
-        # AttributeError: a record record_text cannot read, such as a message that is not an object.
-        except (OSError, ValueError, AttributeError) as error:
-            return by_opening, error
+    if not transcript:
+        return by_opening, None
+    reader = load_module("claude_code_session_transcript_records_read_backward__common", TRANSCRIPT_READER_FILE)
+    try:
+        # Inside the try: on Python 3.13, is_file() raises PermissionError for a directory it cannot enter.
+        if not Path(transcript).expanduser().is_file():
+            return by_opening, None
+        for record in reader.records_newest_first(Path(transcript).expanduser()):
+            if "turnOrigin" in record:
+                if record_text(record) == prompt:
+                    return record["turnOrigin"] == USER_TURN_ORIGIN, None
+                break
+    # AttributeError: a record record_text cannot read, such as a message that is not an object.
+    except (OSError, ValueError, AttributeError) as error:
+        return by_opening, error
     return by_opening, None
 
 
@@ -263,14 +271,18 @@ def output_for(payload, environment, user_alerts=None):
     if transcript_error is None:
         return output
     path = payload.get("transcript_path")
-    claim = ("the lines below say what it claimed" if output else "claimed no alert, since none was pending" if typed
-             else "claimed no alert")
+    claim = ("failed while claiming alerts, as the lines above say" if output and "systemMessage" in output
+             else "claimed the alerts the lines above name" if output
+             else "claimed no alert, since none was pending for this agent-seat" if typed else "claimed no alert")
+    user_sentence = TRANSCRIPT_READ_FAILED_USER_SENTENCE.format(error=repr(transcript_error))
+    remedy = next(text for kind, text in TRANSCRIPT_READ_FAILED_REMEDIES if isinstance(transcript_error, kind))
+    remedy = remedy.format(quoted_path=shlex.quote(str(path)), user_sentence=user_sentence, hook=Path(__file__).resolve())
     lines = [line.format(path=path, error=repr(transcript_error), whose="his" if typed else "not his", claim=claim,
-                         user_sentence=TRANSCRIPT_READ_FAILED_USER_SENTENCE.format(error=repr(transcript_error)),
-                         hook=Path(__file__).resolve()) for line in AGENT_CONTEXT_LINES_WHEN_TRANSCRIPT_READ_FAILED]
+                         remedy=remedy) for line in USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES]
     output = output or {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
     specific = output["hookSpecificOutput"]
-    specific["additionalContext"] = "\n".join(lines + [specific["additionalContext"]]).rstrip("\n")
+    # The claim's lines come first, so Claude Code's preview of a long context still shows them.
+    specific["additionalContext"] = "\n".join([specific["additionalContext"]] + lines).strip("\n")
     return output
 
 
@@ -286,7 +298,7 @@ def user_alerts_claim_then_hook_output_or_none(payload, environment, user_alerts
     except Exception as error:  # noqa: BLE001 - a failed claim must reach the user
         user_sentence = CLAIM_FAILED_USER_SENTENCE.format(directory=directory, error=repr(error))
         context = "\n".join(line.format(directory=directory, error=repr(error), user_sentence=user_sentence)
-                            for line in AGENT_CONTEXT_LINES_WHEN_ALERTS_CLAIM_FAILED)
+                            for line in USER_ALERTS_CLAIM_FAILED_TOOL_MESSAGE_TO_AGENT_LINES)
         return {"systemMessage": user_sentence,
                 "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
     else:
