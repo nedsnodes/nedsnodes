@@ -1570,6 +1570,62 @@ with tempfile.TemporaryDirectory() as scratch_name:
                   and runner.NO_SANDBOX_SUITE_LEFT_OUT_OF_SELECTIVE_TEST_RUN_LINE_PREFIX not in printed
                   and not recorded(label),
                   (code, suites_started, printed[-1500:]))
+        # --- A change to a file that runs every suite runs every no-sandbox suite ---
+        def commit_in_left_out_repository(message, *paths):
+            subprocess.run(["git", "add", *paths], cwd=left_out_repository, check=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                            "-m", message], cwd=left_out_repository, check=True)
+
+        # The no-sandbox suite's own file as committed, so only the settings change selects it.
+        subprocess.run(["git", "checkout", "-q", "--", "outside-test.py"],
+                       cwd=left_out_repository, check=True)
+        settings = left_out_repository / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text("{}\n")
+        commit_in_left_out_repository("add the settings", ".claude/settings.json")
+        settings.write_text('{"changed": true}\n')
+        code, printed = left_out_run("every-suite-settings", *selective)
+        check("a selective run in nn-test-sandboxes whose change to .claude/settings.json runs "
+              "every suite runs the no-sandbox suite too, though the change edits no file it reads",
+              code == runner.EXIT_ALL_PASSED
+              and sorted(suites_started) == ["a-test.py", "outside-test.py"]
+              and re.search(r"^SELECTED outside-test\.py: .*\.claude/settings\.json differs",
+                            printed, re.MULTILINE)
+              and runner.NO_SANDBOX_SUITE_LEFT_OUT_OF_SELECTIVE_TEST_RUN_LINE_PREFIX not in printed,
+              (code, suites_started, printed[-1500:]))
+        code, printed = left_out_run("every-suite-settings-real-claude-left-out", *selective,
+                                     "--leave-out-suites-that-run-the-real-claude-cli")
+        check("with --leave-out-suites-that-run-the-real-claude-cli, a run whose change runs every "
+              "suite still leaves out the no-sandbox suite that runs the real claude",
+              code == runner.EXIT_ALL_PASSED and suites_started == ["a-test.py"]
+              and any(line.startswith(
+                  f"{runner.SUITE_THAT_RUNS_THE_REAL_CLAUDE_CLI_LEFT_OUT_OF_TEST_RUN_LINE_PREFIX}outside-test.py: ")
+                      for line in printed.splitlines()),
+              (code, suites_started, printed[-1500:]))
+
+        # The settings change committed: it differs since HEAD~1 but not since HEAD.
+        commit_in_left_out_repository("change the settings", ".claude/settings.json")
+        judged_option = "--every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since"
+        code, printed = left_out_run("every-suite-judged-since-before", "--only-suites-whose-"
+                                     "recorded-inputs-changed-since", "HEAD~1", judged_option,
+                                     "HEAD~1")
+        check(f"given {judged_option} a commit the settings changed since, the no-sandbox suite runs",
+              code == runner.EXIT_ALL_PASSED
+              and sorted(suites_started) == ["a-test.py", "outside-test.py"]
+              and runner.NO_SANDBOX_SUITE_LEFT_OUT_OF_SELECTIVE_TEST_RUN_LINE_PREFIX not in printed,
+              (code, suites_started, printed[-1500:]))
+        code, printed = left_out_run("every-suite-judged-since-after", "--only-suites-whose-"
+                                     "recorded-inputs-changed-since", "HEAD~1", judged_option,
+                                     "HEAD")
+        check(f"given {judged_option} a commit the settings did not change since, the settings "
+              "change differing since the compared commit does not keep the no-sandbox suite, "
+              "which edits no file it reads",
+              code == runner.EXIT_ALL_PASSED and suites_started == ["a-test.py"]
+              and any(line.startswith(
+                  f"{runner.NO_SANDBOX_SUITE_LEFT_OUT_OF_SELECTIVE_TEST_RUN_LINE_PREFIX}outside-test.py: ")
+                      for line in printed.splitlines()),
+              (code, suites_started, printed[-1500:]))
+
         check("this runner lists the trial against the installed Claude Code among the suites that "
               "run the real claude",
               "nn-systems/general-tools/tests/agent-seat-worktree-create-with-owner-file-claude-code-"
