@@ -42,7 +42,7 @@ him, and that an agent on ned-box should fix the cause; additionalContext tells 
 that the user has been told. A transcript the hook cannot read, or a record in it record_text cannot read: the
 prompt's opening decides, as above, and additionalContext, ahead of any other, says so and what to do, on every
 prompt whose transcript it reads, typed or not and alerts claimed or not, since no other hook reports the error on
-every one. typed_by_user_and_transcript_read_error gives the short-answer hook the same decision and error.
+every one. prompt_typed_by_user_and_transcript_read_error gives the short-answer hook the same decision and error.
 
 Tool-messages-to-agent follow
 docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
@@ -118,12 +118,12 @@ WALK_UNKNOWN_LINE = ("The hook could not tell whether an approval-walk is open i
                      "nor `closed` marks the approval-walk open.")
 IF_WALK_OPEN = "If an approval-walk is open:"
 IF_NO_WALK = "If no approval-walk is open:"
-CLAIM_FAILED_LINES = (
+AGENT_CONTEXT_LINES_WHEN_ALERTS_CLAIM_FAILED = (
     "The user-alerts hook failed while claiming alerts, so an alert a program on ned-box wrote for the user may "
     "be waiting in {directory} where nobody sees it: {error}.",
     "The hook has shown the user this sentence, so do not repeat it: \"{user_sentence}\"",
 )
-TRANSCRIPT_READ_FAILED_LINES = (
+AGENT_CONTEXT_LINES_WHEN_TRANSCRIPT_READ_FAILED = (
     "The user-alerts hook could not read this agent-session's transcript {path}: {error}. So it judged by how the "
     "prompt opens whether the user typed it, counted it as {whose}, and {claim}. No other hook reports this "
     "error on every prompt.",
@@ -171,7 +171,7 @@ def record_text(record):
     return None
 
 
-def typed_by_user_and_transcript_read_error(payload):
+def prompt_typed_by_user_and_transcript_read_error(payload):
     """(whether the user typed the prompt, the error reading the transcript or None)."""
     prompt = payload.get("prompt") or ""
     speaker_test = load_module("search_user_messages_in_transcripts", SPEAKER_TEST_FILE)
@@ -258,8 +258,8 @@ def output_for(payload, environment, user_alerts=None):
     """Return the hook's output for the payload as a dict, or None."""
     if sys.platform != "linux" or headless(environment):
         return None
-    typed, transcript_error = typed_by_user_and_transcript_read_error(payload)
-    output = claim_output(payload, environment, user_alerts) if typed else None
+    typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
+    output = user_alerts_claim_then_hook_output_or_none(payload, environment, user_alerts) if typed else None
     if transcript_error is None:
         return output
     path = payload.get("transcript_path")
@@ -267,14 +267,14 @@ def output_for(payload, environment, user_alerts=None):
              else "claimed no alert")
     lines = [line.format(path=path, error=repr(transcript_error), whose="his" if typed else "not his", claim=claim,
                          user_sentence=TRANSCRIPT_READ_FAILED_USER_SENTENCE.format(error=repr(transcript_error)),
-                         hook=Path(__file__).resolve()) for line in TRANSCRIPT_READ_FAILED_LINES]
+                         hook=Path(__file__).resolve()) for line in AGENT_CONTEXT_LINES_WHEN_TRANSCRIPT_READ_FAILED]
     output = output or {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
     specific = output["hookSpecificOutput"]
     specific["additionalContext"] = "\n".join(lines + [specific["additionalContext"]]).rstrip("\n")
     return output
 
 
-def claim_output(payload, environment, user_alerts):
+def user_alerts_claim_then_hook_output_or_none(payload, environment, user_alerts):
     """The output for a prompt the user typed: the claimed alerts' context, a failed claim's, or None."""
     user_alerts = user_alerts or load_module(
         "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common", ALERTS_MODULE_FILE)
@@ -286,7 +286,7 @@ def claim_output(payload, environment, user_alerts):
     except Exception as error:  # noqa: BLE001 - a failed claim must reach the user
         user_sentence = CLAIM_FAILED_USER_SENTENCE.format(directory=directory, error=repr(error))
         context = "\n".join(line.format(directory=directory, error=repr(error), user_sentence=user_sentence)
-                            for line in CLAIM_FAILED_LINES)
+                            for line in AGENT_CONTEXT_LINES_WHEN_ALERTS_CLAIM_FAILED)
         return {"systemMessage": user_sentence,
                 "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
     else:
