@@ -306,7 +306,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
           "report the change to the agent that dispatched you instead."
           in result.stderr.splitlines(), result.stderr)
     check("the block is one instruction per line, the obvious-fix and route-around lines included",
-          len(result.stderr.strip().splitlines()) == 15, result.stderr)
+          len(result.stderr.strip().splitlines()) == 16, result.stderr)
     draft_places = [
         ("a draft in docs/agents/queue/", workspace / "docs" / "agents" / "queue" / "x.md"),
         ("a draft in docs/nedsnodes-wiki/queue/", workspace / "docs" / "nedsnodes-wiki" / "queue" / "x.md"),

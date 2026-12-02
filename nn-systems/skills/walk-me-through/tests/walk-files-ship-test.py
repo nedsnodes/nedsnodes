@@ -1564,6 +1564,92 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-left-behind-") as 
               left.walk_name_and_directory(rerun_argument) == ("topic", elsewhere),
               rerun)
 
+# --- The send to ruling-guide once the minutes are in the store ---------------
+FAKE_RULING_GUIDE_ASK = """import pathlib, sys
+pathlib.Path(sys.argv[0]).with_suffix(".arguments").write_text(" ".join(sys.argv[1:]))
+print("delivered: task #7 on agent-instructions-editor's task list, CLAUDE.md (origin/main) line 3, for entry-1")
+if pathlib.Path(sys.argv[0]).with_suffix(".fail").exists():
+    print("FAILED: ruling-guide-ask: injected failure", file=sys.stderr)
+    sys.exit(1)
+print("ruling-guide: approval-walk done")
+"""
+
+with tempfile.TemporaryDirectory(prefix="walk-files-ship-ruling-guide-test-") as scratch_name:
+    scratch = pathlib.Path(scratch_name)
+    fake = scratch / "fake-ruling-guide-ask.py"
+    fake.write_text(FAKE_RULING_GUIDE_ASK, encoding="utf-8")
+    task_lists = scratch / "tasks"
+    seat_walks = scratch / "agents" / "demo-seat" / "docs" / "walk"
+    send_env = {"WALK_FILES_SHIP_RULING_GUIDE_ASK_PROGRAM_OVERRIDE": str(fake),
+                "WALK_FILES_SHIP_TASK_LISTS_DIRECTORY_OVERRIDE": str(task_lists)}
+
+    result = ship(str(scratch / "store-sent" / "cold-read-records"),
+                  str(write_walk(seat_walks, WALK, FILES)), extra_env=send_env)
+    check("once the minutes ship, the walk's name is sent with --walk-closed, the run exits 0 with one "
+          "shipped: line, and ruling-guide's lines, each task it wrote among them, are on stderr",
+          result.returncode == 0 and one_line(result.stdout) and result.stdout.startswith("shipped:")
+          and text_or_none(fake.with_suffix(".arguments")) == f"--walk-closed {WALK}"
+          and "delivered: task #7" in result.stderr, result.stdout + result.stderr)
+
+    fake.with_suffix(".fail").write_text("")
+    result = ship(str(scratch / "store-send-failed" / "cold-read-records"),
+                  str(write_walk(seat_walks, WALK, FILES)), extra_env=send_env)
+    retry_tasks = sorted((task_lists / "nedsnodes-demo-seat-tasks").glob("*.json"))
+    retry_task = json.loads(retry_tasks[0].read_text()) if retry_tasks else {}
+    check("a send that fails makes the one line FAILED, exit 1, naming what failed and the retry task, "
+          "keeping the shipment's summary and the minutes' citation",
+          result.returncode == 1 and one_line(result.stdout) and result.stdout.startswith(f"FAILED: {WALK} — ruling-guide")
+          and "injected failure" in result.stdout and "Task #1 on demo-seat's task list" in result.stdout
+          and "minutes at " in result.stdout and "file(s) added" in result.stdout, result.stdout + result.stderr)
+    check("the retry task, on the closing agent-seat's task list, says to run walk-files-ship.py again",
+          retry_task.get("status") == "pending" and "walk-files-ship.py" in retry_task.get("description", "")
+          and "injected failure" in retry_task.get("description", ""), retry_task)
+
+    blocked_lists = scratch / "tasks-blocked"
+    blocked_lists.write_text("a file where the task lists' directory should be")
+    result = ship(str(scratch / "store-retry-unwritable" / "cold-read-records"),
+                  str(write_walk(seat_walks, WALK, FILES)),
+                  extra_env={**send_env, "WALK_FILES_SHIP_TASK_LISTS_DIRECTORY_OVERRIDE": str(blocked_lists)})
+    check("a retry task that cannot be written tells the agent to keep the task itself",
+          result.returncode == 1 and one_line(result.stdout)
+          and "could not be written" in result.stdout and "keep a task yourself" in result.stdout,
+          result.stdout + result.stderr)
+
+    result = ship(str(scratch / "store-no-seat" / "cold-read-records"),
+                  str(write_walk(scratch / "walks-outside-seat", WALK, FILES)), extra_env=send_env)
+    check("a failed send of a walk in no agent-seat's checkout writes no task and says to keep one",
+          result.returncode == 1 and "in no agent-seat's checkout" in result.stdout
+          and "keep a task yourself" in result.stdout, result.stdout + result.stderr)
+    fake.with_suffix(".fail").unlink()
+
+    sending = importlib.util.module_from_spec(importlib.util.spec_from_file_location("walk_files_ship_sending", SHIP))
+    sending.__spec__.loader.exec_module(sending)
+
+    def run_that_times_out(*arguments, **keywords):
+        raise subprocess.TimeoutExpired(arguments[0], keywords.get("timeout"))
+
+    def run_that_cannot_start(*arguments, **keywords):
+        raise OSError("injected: no such interpreter")
+    real_run = sending.subprocess.run
+    try:
+        sending.subprocess.run = run_that_times_out
+        timed_out = sending.ruling_guide_walk_closed_send(fake, WALK)
+        sending.subprocess.run = run_that_cannot_start
+        not_started = sending.ruling_guide_walk_closed_send(fake, WALK)
+    finally:
+        sending.subprocess.run = real_run
+    check("a send that outlasts its timeout is reported as stopped",
+          timed_out is not None and "did not finish within" in timed_out, timed_out)
+    check("a send whose program cannot be started is reported with the OS's reason",
+          not_started is not None and "injected: no such interpreter" in not_started, not_started)
+
+    fake.with_suffix(".arguments").unlink()
+    result = ship(str(scratch / "store-overridden" / "cold-read-records"),
+                  str(write_walk(seat_walks, WALK, FILES)),
+                  extra_env={"WALK_FILES_SHIP_TASK_LISTS_DIRECTORY_OVERRIDE": str(task_lists)})
+    check("a shipment to an overridden destination sends nothing to ruling-guide",
+          result.returncode == 0 and not fake.with_suffix(".arguments").exists(), result.stdout + result.stderr)
+
 print()
 if failures:
     print(f"{len(failures)} case(s) FAILED:")
