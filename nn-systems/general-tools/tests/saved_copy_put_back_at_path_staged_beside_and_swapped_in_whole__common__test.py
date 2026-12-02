@@ -38,7 +38,7 @@ def check(name, condition, detail=None):
 
 def raised_by(saved_copy, path):
     try:
-        put_back.saved_copy_put_back_at_path(saved_copy, path)
+        put_back.saved_copy_put_back_at_path(saved_copy, path, follow_symlink=True)
     except OSError as error:
         return error
     return None
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory() as scratch:
     def interrupted_by(unlink):
         shutil.copyfileobj, os.unlink = copy_then_interrupt, unlink
         try:
-            put_back.saved_copy_put_back_at_path(copy, existing)
+            put_back.saved_copy_put_back_at_path(copy, existing, follow_symlink=True)
         except KeyboardInterrupt as raised:
             return raised
         finally:
@@ -261,6 +261,24 @@ with tempfile.TemporaryDirectory() as scratch:
           error is None and chmodded == []
           and stat.S_IMODE((scratch / "kept" / "created.md").stat().st_mode) == 0o666 & ~umask(),
           (error, chmodded))
+
+with tempfile.TemporaryDirectory() as scratch:
+    path = Path(scratch) / "untouched.md"
+    path.write_bytes(b"before\n")
+
+    def type_error_from(*args, **kwargs):
+        try:
+            put_back.saved_copy_put_back_at_path(*args, **kwargs)
+        except TypeError as raised:
+            return raised
+        return None
+
+    left_out = type_error_from(b"copy\n", path)
+    by_position = type_error_from(b"copy\n", path, False)
+    check("a call that leaves out follow_symlink, or passes it by position, raises TypeError and writes nothing, "
+          "so each caller must choose whether a symlink at the path is followed",
+          left_out is not None and by_position is not None and path.read_bytes() == b"before\n"
+          and names_in(scratch) == ["untouched.md"], (left_out, by_position))
 
 print()
 if failures:
