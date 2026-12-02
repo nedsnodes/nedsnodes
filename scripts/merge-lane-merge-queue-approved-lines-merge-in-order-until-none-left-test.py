@@ -366,6 +366,14 @@ def merging_cases(scratch):
           "HELD 10 conflicts with main (mergeStateStatus DIRTY)" in case.queue_text()
           and "HELD 11 refused: GATE REFUSED (#11): the approval covers x" in case.queue_text()
           and "MERGED 12" in case.queue_text(), case.queue_text())
+    notices = case.notices()
+    check("the HELD notice for a conflict with main says the open-pull-request watcher tells the "
+          "author and asks merge-lane-2 to send nothing; any other HELD notice asks merge-lane-2 "
+          "to tell the author",
+          "scripts/branch-conflict-check.py" in notices.get("held-10.txt", "")
+          and "send the author nothing" in notices.get("held-10.txt", "")
+          and "SendMessage" not in notices.get("held-10.txt", "")
+          and "SendMessage" in notices.get("held-11.txt", ""), repr(notices))
 
     case = Case(scratch, "follow-up-fails", [approved(10, A), approved(11, B)],
                 {"10": pr(A), "11": pr(B)})
@@ -1689,6 +1697,24 @@ def waiting_with_places_cases(scratch):
           repr([(line.string, place) for line, place in found]))
 
 
+def held_for_conflict_with_main_pull_request_numbers_cases(scratch):
+    queue_file = scratch / "held-for-conflict-with-main-queue"
+    queue_file.write_text("")
+    runner = program.MergeQueuePullRequestMergeBatchRunner(program.parse_arguments(
+        ["--merge-queue-file", str(queue_file), "merge-batch-list-waiting"]))
+    conflict = "conflicts with main (mergeStateStatus DIRTY): its author merges main in"
+    lines = [approved(1, "a" * 40), f"HELD 1 {conflict}",
+             approved(2, "b" * 40), f"HELD 2 {conflict}", approved(2, "b" * 40),
+             approved(3, "c" * 40), "HELD 3 closed on GitHub",
+             approved(4, "d" * 40), f"HELD 4 {conflict}", "NOTE 4 looked at",
+             approved(5, "e" * 40), f"HELD 5 {conflict}", f"MERGED 5 {'f' * 40}"]
+    found = runner.held_for_conflict_with_main_pull_request_numbers(lines)
+    check("held_for_conflict_with_main_pull_request_numbers gives the pull requests whose last line is a HELD line for "
+          "a conflict with main, leaving out one approved again, one held for another reason and "
+          "one merged since",
+          found == {1, 4}, repr(found))
+
+
 def main():
     scratch = Path(tempfile.mkdtemp(prefix="merge-queue-test-")).resolve()
     # Cases whose fake GitHub reports a merged head run the real prose-only check. On this
@@ -1707,6 +1733,7 @@ def main():
         starting_cases(scratch)
         follow_up_program_subcommand_name_cases()
         waiting_with_places_cases(scratch)
+        held_for_conflict_with_main_pull_request_numbers_cases(scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if failures:
