@@ -257,20 +257,19 @@ EDIT_BODY_REFUSAL = (
     "afterwards for the title's instructions.\n"
     "{record_line}"
 )
-# The GHI write tool retitles an issue only when the issue has one file on main
-# and the edit changes that file's first heading, so {title_line} stops the
-# agent wherever the tool could not retitle.
+# The GHI write tool retitles only an issue with one file on main, so
+# {title_line} stops the agent wherever the tool could not retitle.
 EDIT_TITLE_REFUSAL = (
     "[rule bash-guard-gh-issue-body-or-title-set-by-hand] Do not set this project's issue titles with gh issue edit: "
     "scripts/ghi-issue-write.py sets an issue's title from the first heading of the "
-    "issue's GHI-MD, when the issue has one file on main and an edit changes that "
-    "heading.\n"
+    "issue's GHI-MD, when the issue has one file on main.\n"
     + LABELS_ONLY_LINE + "\n"
     "{title_line}"
 )
 TITLE_LINES_ONE_FILE = (
-    "If the first heading of {path} already reads the title you want, stop and tell "
-    "the user.\n"
+    "If the first heading of {path} on main already reads the title you want, set "
+    "the title from it with: python3 scripts/ghi-issue-write.py edit {path} "
+    "--title-from-heading\n"
     "Otherwise change that heading to the title you want, then open the edit's pull "
     "request with: python3 scripts/ghi-issue-write.py edit {path}"
 )
@@ -280,9 +279,11 @@ TITLE_LINE_SEVERAL_FILES = (
 )
 TITLE_LINES_LOOKUP_FAILED = (
     "If the issue has no file or two or more files, counting files named "
-    "docs/issues/<number>-*.md and designs in a system's docs/ directory, or the first "
-    "heading of the issue's GHI-MD already reads the title you want, stop and tell the "
-    "user.\n"
+    "docs/issues/<number>-*.md and designs in a system's docs/ directory, stop and tell "
+    "the user.\n"
+    "If the first heading of the issue's GHI-MD on main already reads the title you "
+    "want, set the title from it with: python3 scripts/ghi-issue-write.py edit <path> "
+    "--title-from-heading\n"
     "Otherwise change the first heading of the issue's GHI-MD to the title you want, "
     "then open the edit's pull request with: python3 scripts/ghi-issue-write.py edit "
     "<path>"

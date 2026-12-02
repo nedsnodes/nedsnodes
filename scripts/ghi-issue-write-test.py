@@ -3426,6 +3426,143 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
     log_store_at(scratch / "default-log-store")
 
 
+def run_title_from_heading_cases(scratch: Path):
+    """`edit --title-from-heading` sets the title from main's heading of the
+    issue's one GHI-MD, with nothing landed and the body left alone."""
+    local = FILE_TEXT.replace(f"# {EDIT_TITLE}", "# Local unmerged heading")
+    source = filed_ghi_md(scratch, text=local)
+    old_title = "A statusline that drops its branch-name-agent"
+    title_edit = ["gh", "issue", "edit", "570", "--repo", REPO, "--title",
+                  EDIT_TITLE]
+
+    def titled(title=old_title, listing=EDIT_RELATIVE + "\0",
+               main_copy=FILE_TEXT, extra=None):
+        recorder = Recorder({
+            "gh issue view 570": issue_json(title, "body"),
+            "git ls-tree": Completed(listing),
+            f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}": Completed(main_copy),
+            **(extra or {})})
+        lines = []
+        try:
+            outcome = tool.set_issue_title_to_ghi_md_first_heading_on_main(
+                source, REPO, scratch, recorder, lines.append)
+        except tool.Refused as refused:
+            outcome = refused
+        return recorder, lines, outcome
+
+    def title_edits(recorder):
+        return [call for call in recorder.calls
+                if call[:3] == ["gh", "issue", "edit"]]
+
+    recorder, lines, outcome = titled()
+    check("--title-from-heading sets the title to main's heading, and only "
+          "the title",
+          outcome is None and title_edits(recorder) == [title_edit]
+          and lines == [f"title was: {old_title}",
+                        f"title is now: {EDIT_TITLE}"]
+          and not recorder.ran("--body") and not recorder.ran("git push")
+          and not recorder.ran("gh pr"), (recorder.calls, lines))
+    check("--title-from-heading reads the heading from main, not from the "
+          "checkout's copy",
+          not recorder.ran("Local unmerged heading")
+          and recorder.ran(f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}"),
+          recorder.calls)
+
+    recorder, lines, outcome = titled(title=EDIT_TITLE)
+    check("--title-from-heading on a title that already matches says so and "
+          "edits nothing",
+          outcome is None and title_edits(recorder) == []
+          and lines == [f"title already matches main's heading of "
+                        f"{EDIT_RELATIVE}: {EDIT_TITLE}"],
+          (recorder.calls, lines))
+
+    def refused_with(case_name, outcome, recorder, code, *fragments):
+        check(case_name,
+              isinstance(outcome, tool.Refused) and outcome.code == code
+              and all(fragment in str(outcome) for fragment in fragments)
+              and title_edits(recorder) == [],
+              (outcome, getattr(outcome, "code", None), recorder.calls))
+
+    recorder, _, outcome = titled(listing="")
+    refused_with("--title-from-heading refuses with 64 an issue with no "
+                 "GHI-MD on main", outcome, recorder, 64,
+                 "issue 570 has 0 filed GHI-MDs on main",
+                 "rerun once its pull request merges")
+    other = "docs/issues/570-a-second-file.md"
+    recorder, _, outcome = titled(
+        listing=EDIT_RELATIVE + "\0" + other + "\0")
+    refused_with("--title-from-heading refuses with 64 an issue with two "
+                 "GHI-MDs on main, naming both", outcome, recorder, 64,
+                 f"issue 570 has 2 filed GHI-MDs on main ({EDIT_RELATIVE}, "
+                 f"{other})", "stop and tell the user")
+    recorder, _, outcome = titled(main_copy="No heading here.\n")
+    refused_with("--title-from-heading refuses with 64 when main's copy has "
+                 "no heading", outcome, recorder, 64,
+                 f"main's copy of {EDIT_RELATIVE} has no heading")
+    recorder, _, outcome = titled(
+        main_copy=FILE_TEXT.replace(f"# {EDIT_TITLE}",
+                                    f"# {EDIT_TITLE} 2026-11-30"))
+    refused_with("--title-from-heading refuses with 64 a heading on main "
+                 "that carries a date", outcome, recorder, 64,
+                 "carries the date 2026-11-30", "a title carries no date")
+    recorder, _, outcome = titled(extra={"gh issue view 570": Completed(
+        "", returncode=1, stderr="HTTP 502: Bad Gateway")})
+    refused_with("--title-from-heading stops with 1 when gh cannot read the "
+                 "issue, before reading main", outcome, recorder, 1,
+                 "gh issue view failed: HTTP 502: Bad Gateway")
+    check("--title-from-heading reads nothing from main once the issue read "
+          "fails", not recorder.ran("git fetch"), recorder.calls)
+    recorder, lines, outcome = titled(extra={"gh issue edit": Completed(
+        "", returncode=1, stderr="HTTP 403: Resource not accessible")})
+    check("--title-from-heading stops with 1 when gh fails to set the title, "
+          "and does not say the title changed",
+          isinstance(outcome, tool.Refused) and outcome.code == 1
+          and "HTTP 403: Resource not accessible" in str(outcome)
+          and lines == [], (outcome, lines))
+
+    # Through main(): the exit code and the stream each outcome is printed on.
+    saved = (tool.run, tool.repository_root_of)
+    try:
+        for case_name, title, listing, code, out, err in (
+                ("main() runs --title-from-heading and exits 0 with the "
+                 "change on stdout", old_title, EDIT_RELATIVE + "\0", 0,
+                 f"title is now: {EDIT_TITLE}", ""),
+                ("main() exits 64 with the refusal on stderr when "
+                 "--title-from-heading finds no GHI-MD on main", old_title,
+                 "", 64, "", "issue 570 has 0 filed GHI-MDs on main")):
+            recorder = Recorder({
+                "gh issue view 570": issue_json(title, "body"),
+                "git ls-tree": Completed(listing),
+                f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}": Completed(
+                    FILE_TEXT)})
+            tool.run = recorder
+            tool.repository_root_of = lambda path, runner=None: scratch
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), \
+                    contextlib.redirect_stderr(stderr):
+                exit_code = tool.main(["edit", str(source),
+                                       "--title-from-heading", "--repo",
+                                       REPO])
+            check(case_name,
+                  exit_code == code and out in stdout.getvalue()
+                  and err in stderr.getvalue()
+                  and (bool(stderr.getvalue()) == bool(err)),
+                  (exit_code, stdout.getvalue(), stderr.getvalue()))
+        for extra in (["--why", "x"], ["--dry-run"]):
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                try:
+                    exit_code = tool.main(["edit", str(source),
+                                           "--title-from-heading", *extra])
+                except SystemExit as exited:
+                    exit_code = exited.code
+            check(f"main() refuses --title-from-heading with {extra[0]} "
+                  "with 64", exit_code == 64
+                  and "takes neither --dry-run nor --why"
+                  in stderr.getvalue(), (exit_code, stderr.getvalue()))
+    finally:
+        tool.run, tool.repository_root_of = saved
+
+
 def run_remote_read_failure_cases(scratch: Path):
     """The read over ssh tells a store with no directory yet from one it
     could not read."""
@@ -6749,6 +6886,8 @@ def main():
                     run_group(run_saved_question_on_resume_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-resume-title-test-") as name:
                     run_group(run_resumed_create_title_follows_landed_heading_cases, Path(name))
+                with tempfile.TemporaryDirectory(prefix="ghi-issue-title-from-heading-test-") as name:
+                    run_group(run_title_from_heading_cases, Path(name))
                 with tempfile.TemporaryDirectory(prefix="ghi-issue-remote-read-test-") as name:
                     run_group(run_remote_read_failure_cases, Path(name))
                 # A checkout of its own: the reconsidered marker lives at the root of
