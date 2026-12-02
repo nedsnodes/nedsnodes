@@ -162,12 +162,28 @@ was missing.
 `changed` counts only while the item's digest now differs from the baseline, so
 an item since removed counts as changed. None of these lines opens with an
 item's running count, so none is an answer line or a line that decides an item.
+text_unwrapped_from_markdown_code_span reads his words back out of a line.
+
+A SHORT ANSWER NOT COPIED. When the short-answer hook has found the open
+walk but cannot copy a prompt that parsed_answer reads as a short answer, it
+appends a record of it, the walk's `#next_to_present` value, the prompt and
+the copied line it built or null, as one JSON line to a file outside the
+checkout, one file per walk-minutes, as approval_walk_short_answer_not_copied_records_file
+names it: under the folder the environment variable
+WALK_ME_THROUGH_SHORT_ANSWER_NOT_COPIED_RECORDS_DIRECTORY names, else
+~/.cache/walk-me-through-short-answer-not-copied-to-walk-minutes-records/.
+The walk-minutes may be the file it cannot write, so the record lives apart
+from them. The blocking-work Stop hook reads these records as copies the
+walk-minutes lack, and drops each one once the walk-minutes hold its line or
+none of the items it decides still waits.
 
 Tool-messages-to-agent follow
 docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 """
 import hashlib
 import importlib.util
+import json
+import os
 import re
 import shlex
 from pathlib import Path
@@ -282,6 +298,8 @@ USER_MESSAGE_COPIED_LINE = re.compile(
 USER_MESSAGE_COPIED_NEEDS_NO_OUTCOME_LINE_OPENING = "#user_message_copied needs_no_outcome"
 WALK_MINUTES_USER_MESSAGE_OUTCOME_LINE = re.compile(r"^#user_message_outcome#? (?P<id>\d+) (?P<outcome>changed|no change|open)[ \t]*$")
 USER_MESSAGE_NO_ITEM_BASELINE = "none"
+SHORT_ANSWER_NOT_COPIED_RECORDS_DIRECTORY_ENVIRONMENT_VARIABLE = "WALK_ME_THROUGH_SHORT_ANSWER_NOT_COPIED_RECORDS_DIRECTORY"
+SHORT_ANSWER_NOT_COPIED_RECORDS_DEFAULT_FOLDER_NAME = "walk-me-through-short-answer-not-copied-to-walk-minutes-records"
 COPIED_USER_MESSAGE_WORDS_SHOWN_LIMIT = 200
 NOT_A_FORM_PROBLEM = (
     "does not open with an item in one of the forms `item N of M`, `item N.K of M`, "
@@ -523,6 +541,51 @@ def append_to_minutes(minutes, lines, paragraph_of_its_own=False):
         separator = "" if existing.endswith("\n") else "\n"
     with open(minutes, "a", encoding="utf-8") as file:
         file.write(separator + "\n".join(lines) + "\n")
+
+
+def text_unwrapped_from_markdown_code_span(span, parser):
+    """The text text_wrapped_as_markdown_code_span wrapped as span, as parser reads the span's content, or None when
+    span is not one code span."""
+    children = parser.parseInline(span)[0].children
+    if len(children) != 1 or children[0].type != "code_inline":
+        return None
+    return children[0].content
+
+
+def approval_walk_short_answer_not_copied_records_file(minutes, environment):
+    """The file holding the records of short answers not copied into the walk-minutes minutes, as the docstring's A
+    SHORT ANSWER NOT COPIED says."""
+    folder = environment.get(SHORT_ANSWER_NOT_COPIED_RECORDS_DIRECTORY_ENVIRONMENT_VARIABLE)
+    folder = Path(folder) if folder else Path.home() / ".cache" / SHORT_ANSWER_NOT_COPIED_RECORDS_DEFAULT_FOLDER_NAME
+    digest = hashlib.sha256(str(Path(minutes).resolve()).encode("utf-8")).hexdigest()[:16]
+    return folder / f"{Path(minutes).name}-{digest}.jsonl"
+
+
+def approval_walk_short_answer_not_copied_record_append(minutes, value, prompt, line, environment):
+    """Append the record of a short answer not copied into minutes, as the docstring's A SHORT ANSWER NOT COPIED
+    says; line is the copied line built for it, or None."""
+    records = approval_walk_short_answer_not_copied_records_file(minutes, environment)
+    records.parent.mkdir(parents=True, exist_ok=True)
+    with open(records, "a", encoding="utf-8") as file:
+        file.write(json.dumps({"value": value, "prompt": prompt, "line": line}, ensure_ascii=False) + "\n")
+
+
+def approval_walk_short_answer_not_copied_records_read(minutes, environment):
+    """[{"value", "prompt", "line"}] for each record of a short answer not copied into minutes, oldest first."""
+    records = approval_walk_short_answer_not_copied_records_file(minutes, environment)
+    if not records.is_file():
+        return []
+    return [json.loads(line) for line in records.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def approval_walk_short_answer_not_copied_records_keep_only(minutes, kept, environment):
+    """Rewrite the records of short answers not copied into minutes to hold only kept, deleting the file when kept
+    is empty."""
+    records = approval_walk_short_answer_not_copied_records_file(minutes, environment)
+    if not kept:
+        records.unlink(missing_ok=True)
+        return
+    records.write_text("".join(json.dumps(record, ensure_ascii=False) + "\n" for record in kept), encoding="utf-8")
 
 
 def text_wrapped_as_markdown_code_span(text):
