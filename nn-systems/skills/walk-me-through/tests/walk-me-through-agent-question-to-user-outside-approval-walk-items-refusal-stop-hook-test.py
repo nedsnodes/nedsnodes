@@ -99,7 +99,7 @@ NOT_IN_BACKTICKS = ("Write the line or lines below as plain text, with no backti
                     "text between backticks as code.")
 NO_QUESTION_SENTENCE = ("If the line asks him nothing, or only asks again for his answer to item 2, end your turn with "
                         f"the waiting item's closing line below and nothing after it. {NOT_IN_BACKTICKS}")
-QUESTION_INSERT_PROGRAM = hook.QUESTION_INSERT_PROGRAM
+AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM = hook.AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM
 INTERRUPTION_ITEM = f"""## Item 2.1 of 11: merge-lane-2's question about the GHI
 
 merge-lane-2 asks: should I file one GHI listing the remaining seats' tests?
@@ -366,8 +366,8 @@ def insert_command_from(reason, title="merge-lane-2's question about the merge",
     if line is None:
         return None
     arguments = shlex.split(line)
-    arguments[arguments.index(hook.QUESTION_INSERT_COMMAND_TITLE_ARGUMENT_PLACEHOLDER)] = title
-    arguments[arguments.index(hook.QUESTION_INSERT_COMMAND_CATEGORY_ARGUMENT_PLACEHOLDER)] = category
+    arguments[arguments.index(hook.AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_COMMAND_TITLE_ARGUMENT_PLACEHOLDER)] = title
+    arguments[arguments.index(hook.AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_COMMAND_CATEGORY_ARGUMENT_PLACEHOLDER)] = category
     for each in waits_on:
         arguments += ["--waits-on", each]
     arguments[0] = sys.executable
@@ -418,7 +418,7 @@ def test_the_block_message_says_what_to_do():
     case = Case()
     case.reply("Should I merge the pull request now?")
     reason = blocked_reason(case.run()) or ""
-    command = (f"python3 {QUESTION_INSERT_PROGRAM} --cwd {case.checkout} --title '<the point of the question>' "
+    command = (f"python3 {AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM} --cwd {case.checkout} --title '<the point of the question>' "
                "--category '<category>' --flagged-line 'Should I merge the pull request now?'")
     expected = (
         "[rule walk-me-through-agent-question-to-user-outside-walk-items-refused] approval-walk question check: this "
@@ -507,14 +507,14 @@ def test_a_line_that_asks_again_for_the_waiting_items_letter_passes_before_its_c
 def test_the_command_refuses_with_no_open_walk_and_prefixes_a_numbered_title():
     case = Case()
     case.minutes.write_text("# Minutes\n\n#next_to_present none, closed\n")
-    result = subprocess.run([sys.executable, str(QUESTION_INSERT_PROGRAM), "--cwd", str(case.checkout), "--title", "t",
+    result = subprocess.run([sys.executable, str(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM), "--cwd", str(case.checkout), "--title", "t",
                              "--category", "fix_next", "--flagged-line", "Should I?"],
                             capture_output=True, text=True)
     check("the command exits 1 and changes nothing when no approval-walk is open",
           result.returncode == 1 and "no approval-walk is open" in result.stderr
           and case.document.read_text() == WALK_DOCUMENT, (result.returncode, result.stderr))
     case = Case()
-    subprocess.run([sys.executable, str(QUESTION_INSERT_PROGRAM), "--cwd", str(case.checkout), "--title",
+    subprocess.run([sys.executable, str(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM), "--cwd", str(case.checkout), "--title",
                     "Item 9 of 9: reboot", "--category", "fix_next", "--flagged-line", "Should I?"],
                    capture_output=True, text=True, check=True)
     check("a title a `##` heading would read as numbered gets the prefix `Question: `",
@@ -534,7 +534,7 @@ def test_the_command_refuses_and_changes_nothing_when_the_walk_cannot_take_the_i
              "the open approval-walk's waiting item cannot be found"),
             ("when the walk-document's items sit under `##` part headings", parts, "`##` part headings")):
         before = (case.document.read_text(), case.minutes.read_text())
-        result = subprocess.run([sys.executable, str(QUESTION_INSERT_PROGRAM), "--cwd", str(case.checkout),
+        result = subprocess.run([sys.executable, str(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM), "--cwd", str(case.checkout),
                                  "--title", "t", "--category", "fix_next", "--flagged-line", "Should I?"],
                                 capture_output=True, text=True)
         check(f"{case_name}, the command exits 1, says why, and changes neither walk file",
@@ -545,7 +545,7 @@ def test_the_command_refuses_and_changes_nothing_when_the_walk_cannot_take_the_i
 
 def test_the_case_against_ratings_the_command_lists_follow_the_walk_check_program():
     case = Case()
-    command_spec = importlib.util.spec_from_file_location("question_insert", QUESTION_INSERT_PROGRAM)
+    command_spec = importlib.util.spec_from_file_location("question_insert", AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM)
     command = importlib.util.module_from_spec(command_spec)
     command_spec.loader.exec_module(command)
     real_load_module = command.load_module
@@ -566,7 +566,7 @@ def test_the_case_against_ratings_the_command_lists_follow_the_walk_check_progra
 def test_the_waits_on_title_is_named_as_the_walk_skill_names_it():
     skill = (Path(__file__).resolve().parents[4] / ".claude" / "skills" / "walk-me-through" / "SKILL.md").read_text()
     wording = "heading without `##` or any `Item N of M: `"
-    command_help = subprocess.run([sys.executable, str(QUESTION_INSERT_PROGRAM), "--help"], capture_output=True,
+    command_help = subprocess.run([sys.executable, str(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM), "--help"], capture_output=True,
                                   text=True).stdout
     check("SKILL.md's section \"Re-planning\", the refusal and the command's --waits-on help name an item's title "
           "the same way", wording in skill and wording in hook.REFUSAL_INSTRUCTIONS[1]
@@ -1580,7 +1580,7 @@ def test_the_closing_line_and_the_item_ending_are_the_walk_skills():
     case.reply("PR 1922 merged.\n\n" + str(example).replace("4 of 9", "2 of 10").replace(
         "<the point>", "the poem page is recommended for the wiki").replace("<page link>", "https://claude.ai/artifact/x"))
     check_silent("SKILL.md's closing line, filled in for the waiting item, passes", case.run(model="yes"))
-    command_spec = importlib.util.spec_from_file_location("question_insert", QUESTION_INSERT_PROGRAM)
+    command_spec = importlib.util.spec_from_file_location("question_insert", AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM)
     command = importlib.util.module_from_spec(command_spec)
     command_spec.loader.exec_module(command)
     ending = "the recommendation stated as an action"
@@ -1594,7 +1594,7 @@ def test_the_closing_line_and_the_item_ending_are_the_walk_skills():
           "puts the alternative", "Just before the alternative, state the strongest case against the recommendation"
           in skill)
     check_spec = importlib.util.spec_from_file_location(
-        "walk_check", Path(QUESTION_INSERT_PROGRAM).parent / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
+        "walk_check", Path(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM).parent / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py")
     walk_check = importlib.util.module_from_spec(check_spec)
     check_spec.loader.exec_module(walk_check)
     check("the walk check program's missing-line refusal puts the `#case_against` line where SKILL.md does",

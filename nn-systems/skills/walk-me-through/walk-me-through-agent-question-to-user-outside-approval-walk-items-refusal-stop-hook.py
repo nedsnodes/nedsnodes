@@ -19,7 +19,7 @@ when it refuses, the walk check program,
 walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py, for
 the categories the refusal names, which that program's close step reads to
 choose when the new item is shown. The refusal gives the command
-QUESTION_INSERT_PROGRAM, its flagged lines filled in, which adds the question
+AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM, its flagged lines filled in, which adds the question
 as an interruption item.
 
 EVERY TURN is checked, whoever started it: the user, another agent-seat, a
@@ -212,7 +212,7 @@ WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_docume
 WALK_CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 ANSWER_HOOK_FILE = (HERE / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-"
                     "user-prompt-submit-hook.py")
-QUESTION_INSERT_PROGRAM = (HERE / "walk-me-through-agent-question-to-user-insert-as-unnumbered-item-after-waiting-item-"
+AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM = (HERE / "walk-me-through-agent-question-to-user-insert-as-unnumbered-item-after-waiting-item-"
                            "and-record-in-walk-minutes.py")
 REPOSITORY_TOP = HERE.parents[2]
 EMERGENCY_STOP_READER_FILE = (Path(__file__).resolve().parent.parent / "emergency-stop"
@@ -328,8 +328,8 @@ REFUSAL_INSTRUCTIONS = (
     "must follow, a `--waits-on` with that item's heading without `##` or any `Item N of M: `, then do what it "
     "prints; do not show the new item now, since the walk shows it when its turn comes:\n{command}",
 )
-QUESTION_INSERT_COMMAND_TITLE_ARGUMENT_PLACEHOLDER = "<the point of the question>"
-QUESTION_INSERT_COMMAND_CATEGORY_ARGUMENT_PLACEHOLDER = "<category>"
+AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_COMMAND_TITLE_ARGUMENT_PLACEHOLDER = "<the point of the question>"
+AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_COMMAND_CATEGORY_ARGUMENT_PLACEHOLDER = "<category>"
 ONE_CLOSING_LINE_NAMED = "the waiting item's closing line"
 SEVERAL_CLOSING_LINES_NAMED = "each waiting item's closing line, on a line of its own"
 NO_PAGE_LINK = "<page link>"
@@ -842,9 +842,9 @@ def output_for(payload, environment, model=model_judgement):
     # The refusal's command prints the closing line with the walk's count raised, once it has added the item.
     closing_no_item_added, without_page = closing_lines(pages, name, document_text, units, waiting_units, parser,
                                                         numbers, total)
-    command = " ".join(["python3", shlex.quote(str(QUESTION_INSERT_PROGRAM)), "--cwd", shlex.quote(str(top)),
-                        "--title", shlex.quote(QUESTION_INSERT_COMMAND_TITLE_ARGUMENT_PLACEHOLDER),
-                        "--category", shlex.quote(QUESTION_INSERT_COMMAND_CATEGORY_ARGUMENT_PLACEHOLDER)]
+    command = " ".join(["python3", shlex.quote(str(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_PROGRAM)), "--cwd", shlex.quote(str(top)),
+                        "--title", shlex.quote(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_COMMAND_TITLE_ARGUMENT_PLACEHOLDER),
+                        "--category", shlex.quote(AGENT_QUESTION_TO_USER_APPROVAL_WALK_ITEM_INSERT_COMMAND_CATEGORY_ARGUMENT_PLACEHOLDER)]
                        + [f"--flagged-line {shlex.quote(line)}" for line in checked[flagged][1]])
     values = {"walk": name, "sentence": sentence, "decided": decided, "waiting": waiting_label,
               "categories": ", ".join(f"`{category}`" for category in check_and_close.WALK_CATEGORIES),
