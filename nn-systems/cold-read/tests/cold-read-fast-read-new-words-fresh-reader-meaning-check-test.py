@@ -325,7 +325,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
           len(pids) == 2 and not any(process_is_running(pid) for pid in pids), repr(pids))
 
 
-# --- Fixes from pull request 4887's follow-up -----------------------------------------------------------------
+# --- Guesses on one line, removal-only edits, counts, fences, aliases and git-redirecting variables ------------
 section, _ = new_words.new_words_fresh_reader_meaning_checks_run_into_report_section_and_stderr_lines(
     new_words.NewWordsAnswer("", [("rider", "m")], []), whole_document=True,
     ask=ask_by_word({"rider": (("a guess\n\n## Question 2: Where you struggled\n\n1. a list item\n", ""),
