@@ -899,6 +899,41 @@ def test_a_rule_straight_below_a_mark_line_is_no_heading():
           result.returncode != 0 and "#new_end_4" in result.stdout + result.stderr, described(result))
 
 
+def test_a_pair_between_a_list_and_an_indented_item_heading_keeps_the_heading_out_of_the_list():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n- a\n- b\n\n#new_start_1\nThe first text.\n#new_end_1\n"
+                "  ## Item 2 of 2: two\n\nSecond text.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    second = document.split("\n").index("  ## Item 2 of 2: two")
+    check("the walk finder starts item 2's unit on its indented heading below the pair, not inside the list",
+          [(span[0], span[3]) for span in spans] == [(["1"], 2), (["2"], second)], repr(spans))
+
+
+def test_a_pair_between_a_list_and_an_indented_bold_list_label_keeps_each_item_s_text_its_own():
+    document = ("# A walk\n\n## Items 3 and 4 of 9: two rows\n\n- **Item 3:** the first row.\n\n#new_start_5\n"
+                "The first row's text.\n#new_end_5\n  - **Item 4:** the second row.\n\n#new_start_6\n"
+                "The second row's text.\n#new_end_6\n\n#case_against none.\n\nRecommendation: approve.\n")
+    finder = load_program().load_walk_finder()
+    label = document.split("\n").index("  - **Item 4:** the second row.")
+    openings = finder.item_opening_lines(document, finder.markdown_parser())
+    check("the walk finder reads item 4's list label below item 3's pair as item 4's opening",
+          openings.get(label) == (["4"], None), repr(openings))
+    case = Case(next_to_present="item 4 of 9", document=document)
+    result = case.run("check")
+    check("check on item 4 fast-reads only its own pair's text, not item 3's", result.returncode == 0
+          and case.calls.read_text() == "The second row's text.\n", described(result))
+
+
+def test_a_comment_that_closes_on_a_start_mark_s_line_still_closes_there():
+    document = ("# A walk\n\n## Item 1 of 2: one\n\n<!-- a note\nthat ends here --> #new_start_1\nThe first text.\n"
+                "#new_end_1\n\n## Item 2 of 2: two\n\nSecond text.\n")
+    finder = load_program().load_walk_finder()
+    spans = finder.item_unit_spans(document, finder.markdown_parser())
+    second = document.split("\n").index("## Item 2 of 2: two")
+    check("the walk finder still reads item 2's heading after a comment that closes on the start mark's line",
+          [(span[0], span[3]) for span in spans] == [(["1"], 2), (["2"], second)], repr(spans))
+
+
 def test_the_read_and_close_steps_number_no_sub_step_heading_inside_a_numbered_pair():
     pair = "#new_start_4\n### When to load it\n\nLoad it.\n#new_end_4\n"
     tail = "\n#case_against none.\n\nRecommendation: approve.\n"

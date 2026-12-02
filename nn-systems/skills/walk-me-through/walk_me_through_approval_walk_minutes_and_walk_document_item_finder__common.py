@@ -388,26 +388,33 @@ def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
     return inside
 
 
-def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser):
+def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser, tokens=None):
     """Return the parse that every reader of a walk-document's items, sub-steps and headings reads: the parse of
     text with each line between a `#new_start_N` and `#new_end_N` mark, or a `#new_if_d_start_N` and
-    `#new_if_d_end_N` mark, made empty, and each such mark line outside code too, closed or not, keeping the line
-    count; with no mark line it is text's own parse. A pair's text is a proposed text, so a heading in it, such as
-    a drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading, and its first lines never
-    join the line above the start mark: an item label straight above a start mark whose text opens with `---` front
-    matter still opens its item. A `---` straight below a mark line is a thematic break, never a heading underline.
-    The token lines are the text's lines, so a caller reads a pair's text from the text itself."""
-    tokens = parser.parse(text)
+    `#new_if_d_end_N` mark, made empty, and each such mark line outside code, closed or not, made an empty HTML
+    comment at the mark's indentation, keeping the line count; with no mark line it is text's own parse; tokens are
+    parser.parse(text) when the caller has them already. A pair's text is a proposed text, so a heading in it, such
+    as a drafted SKILL.md's `## When to load it`, is no item, sub-step or Withdrawn heading, and its first lines
+    never join the line above the start mark: an item label straight above a start mark whose text opens with `---`
+    front matter still opens its item. A `---` straight below a mark line is a thematic break, never a heading
+    underline. The blocks above and below a pair stay apart, so a heading indented below a pair that follows a list
+    is no part of the list, and a comment that closes on a mark's line, as in `--> #new_start_1`, still closes
+    there. The token lines are the text's lines, so a caller reads a pair's text from the text itself."""
+    tokens = parser.parse(text) if tokens is None else tokens
     lines = text.split("\n")
     marks = {number for number, line in enumerate(prose_lines(text, parser, tokens))
              if APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN.match(line)}
     if not marks:
         return tokens
-    hidden = marks | approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
-    return parser.parse("\n".join("" if number in hidden else line for number, line in enumerate(lines)))
+    inside = approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
+    # An empty line in a mark's place would let the blocks on either side join, and would drop a `-->` that
+    # closes a comment on the mark's line; an HTML comment ends a list and a paragraph, and holds its own `-->`.
+    hidden = [line[:len(line) - len(line.lstrip())] + "<!-- -->" if number in marks
+              else "" if number in inside else line for number, line in enumerate(lines)]
+    return parser.parse("\n".join(hidden))
 
 
-def item_opening_lines(text, parser):
+def item_opening_lines(text, parser, structure_tokens=None):
     """Return {line: (item numbers, M or None)} for each opening the module docstring lists: on the first line
     of a top-level paragraph, a label ITEM_LABEL reads or a running count `Item N of M` after any emphasis; on
     the first line of an item of a top-level list, a label in bold; on a top-level heading, a label
@@ -416,9 +423,12 @@ def item_opening_lines(text, parser):
     it falls in. A label or count after it, before the next running count that starts a unit as
     item_unit_spans reads them, is the Withdrawn version's own, and no opening, when it names only items a
     Withdrawn heading since that start names; after a Withdrawn heading that names no item, every label and
-    count stays an opening. A heading or paragraph that starts no unit, such as `## Notes`, keeps them."""
+    count stays an opening. A heading or paragraph that starts no unit, such as `## Notes`, keeps them.
+    structure_tokens are approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser) when the caller
+    has them already."""
     openings = {}
-    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
+    tokens = (approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
+              if structure_tokens is None else structure_tokens)
     unit_starts = {start[0] for start in item_unit_starts(tokens, text.split("\n"))}
     # The items the Withdrawn headings since the last unit start name.
     withdrawn_items = set()
@@ -692,7 +702,7 @@ def open_walk(walk_directory, parser):
     return walk[:3]
 
 
-def item_unit_spans(document_text, parser):
+def item_unit_spans(document_text, parser, structure_tokens=None):
     """Return [(item numbers, M, problem, first line, end line)] for each running count that starts an item.
 
     The lines are 0-based; a unit runs from its first line up to, not including, its end
@@ -711,10 +721,13 @@ def item_unit_spans(document_text, parser):
     says why. An unnumbered item, as the module docstring says, starts a unit with no numbers, M None and
     problem None; approval_walk_unit_is_unnumbered_item tells it apart. problem is None for every other
     unit. A unit is left out when a later heading that says `revised` right after its `of M` names all of its
-    items, whatever M either heading gives.
+    items, whatever M either heading gives. structure_tokens are
+    approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser) when the caller has them
+    already.
     """
     lines = document_text.split("\n")
-    tokens = approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser)
+    tokens = (approval_walk_structure_tokens_with_new_text_pairs_hidden(document_text, parser)
+              if structure_tokens is None else structure_tokens)
     withdrawn = [token.map[0] for index, token in enumerate(tokens)
                  if token.type == "heading_open" and token.map is not None and token.level == 0
                  and WITHDRAWN_HEADING.match(tokens[index + 1].content)]

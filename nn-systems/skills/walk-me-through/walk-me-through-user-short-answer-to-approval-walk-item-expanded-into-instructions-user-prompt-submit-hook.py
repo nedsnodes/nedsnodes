@@ -812,7 +812,8 @@ def read_walk(cwd):
     # Parsed as unseen_item_lines parses the item and the transcript, so a file: definition is kept here too.
     references = {}
     shown_text_parser(walk_finder).parse(text, references)
-    spans = walk_finder.item_unit_spans(text, parser)
+    structure_tokens = walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser, tokens)
+    spans = walk_finder.item_unit_spans(text, parser, structure_tokens)
     units, shown_texts, shown_text_problem, no_decision_numbers = [], {}, None, set()
     try:
         _, units = walk_finder.waiting_item_units(document, value, numbers, total, parser, spans)
@@ -825,7 +826,7 @@ def read_walk(cwd):
         shown_text_problem = f"the `#next_to_present` line, `{value}`, {problem}"
     stated = item_numbers_each_unit_states(spans, units, numbers)
     recommendations, problems, parts = recommendations_in(
-        walk_finder.prose_lines(text, parser, tokens), walk_finder.item_opening_lines(text, parser),
+        walk_finder.prose_lines(text, parser, tokens), walk_finder.item_opening_lines(text, parser, structure_tokens),
         spans, walk_finder, part_starts(tokens), stated)
     if total is None:
         total = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(spans)
