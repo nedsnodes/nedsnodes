@@ -132,8 +132,25 @@ so a rename is a deletion and an addition. Markdown anywhere is
 no-reviewer-tier, unless the description names it for a review of its code,
 because the review scope leaves it out otherwise.
 
+The merged tree is the head merged into origin/main by git merge-tree. Its
+merge_into_main_conflict_check_result says whether the head merges into main:
+CONFLICT when git merge-tree or GitHub's mergeable reports a conflict;
+otherwise CLEAN when GitHub reports MERGEABLE, UNKNOWN when GitHub still
+answers UNKNOWN after scripts/branch-conflict-check.py's github_mergeable has
+read it again, and UNREADABLE when gh fails on one of those later reads or the
+head moved between reads; a failure of the first read refuses the whole plan.
+GitHub decides the merge, and git merge-tree follows a rename that GitHub does
+not, so a head git merges cleanly can still conflict on GitHub. GitHub's
+mergeable is read in the call that reads the head, and read again only for an
+open pull request that git merges cleanly; for a closed or merged pull request
+the result follows GitHub's first answer. When git merge-tree cannot compute
+the merged tree, the result is GitHub's alone. For a pull request whose base
+branch is not main, GitHub's mergeable is about that branch, so the result is
+git merge-tree's alone.
+
 Reads the pull request, reviews, inline comments and live base tip through
-four read-only gh calls, and each replaced pull request and its reviews through
+four read-only gh calls, the pull request again while GitHub's mergeable
+answers UNKNOWN, and each replaced pull request and its reviews through
 two more. Reads commits, refs and diffs from the local repository,
 the cold-read-records the description names, and, under rule 4, the
 claim-check reports.
@@ -182,6 +199,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from urllib.parse import quote
@@ -255,9 +273,15 @@ _overview_path_reader_spec = importlib.util.spec_from_file_location(
     Path(__file__).resolve().parent / "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 overview_path_reader = importlib.util.module_from_spec(_overview_path_reader_spec)
 _overview_path_reader_spec.loader.exec_module(overview_path_reader)
+_branch_conflict_check_spec = importlib.util.spec_from_file_location(
+    "branch_conflict_check", Path(__file__).resolve().with_name("branch-conflict-check.py"))
+branch_conflict_check = importlib.util.module_from_spec(_branch_conflict_check_spec)
+_branch_conflict_check_spec.loader.exec_module(branch_conflict_check)
 
 REVIEW_TIER_ORDER = {"no-reviewer-tier": 0, "codex-review-and-head-tests-tier": 1, "claude-and-codex-review-and-head-tests-tier": 2}
-GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body"
+GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body,mergeable"
+GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT = {"MERGEABLE": "CLEAN", "CONFLICTING": "CONFLICT", "UNKNOWN": "UNKNOWN"}
+MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD = "merge_into_main_conflict_check_result"
 GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
@@ -404,6 +428,7 @@ def github_pull_request_has_expected_shape(payload):
             and is_nonempty_string(payload["author"].get("login"))
             and is_full_commit_hash(payload.get("headRefOid"))
             and is_nonempty_string(payload.get("baseRefName"))
+            and payload.get("mergeable") in GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT
             and "mergeCommit" in payload
             and (payload["mergeCommit"] is None
                  or (isinstance(payload["mergeCommit"], dict)
@@ -1129,15 +1154,46 @@ def posting_rule_and_reason_for_author(author):
     return "a normal review", None
 
 
-def merged_tree_against_origin_main(repository, head):
+def pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(number, github_repository, head):
+    """Return (0, GitHub's mergeable) for `head`, or (1, "") when gh fails or the head moved."""
+    try:
+        pull_request = read_github_json_or_refuse(
+            ["pr", "view", str(number), "--repo", github_repository, "--json", GITHUB_PULL_REQUEST_FIELDS],
+            lambda payload: github_pull_request_has_expected_shape(payload) and payload["number"] == number)
+    except ReviewPlanRefusal:
+        return 1, ""
+    # A mergeable read for a newer head would be a verdict about a head this plan does not review.
+    if pull_request["headRefOid"] != head:
+        return 1, ""
+    return 0, pull_request["mergeable"]
+
+
+def merged_tree_against_origin_main(repository, pull_request, read_mergeable_again, sleep=time.sleep):
+    """`read_mergeable_again` is the runner branch_conflict_check.github_mergeable calls for each read after the first."""
+    head = pull_request["headRefOid"]
     result = run_git_in_repository(repository, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "origin/main", head)
     if result.returncode in (0, 1):
         tree = result.stdout.split("\0", 1)[0]
         if not is_full_commit_hash(tree):
             raise ValueError("git merge-tree did not return a tree hash")
         conflicting_paths = git_output.merge_tree_conflicted_names(result.stdout) if result.returncode == 1 else []
-        return {"tree": tree, "conflicting_paths": conflicting_paths, "error": None}
-    return {"tree": None, "conflicting_paths": [], "error": first_output_line(result.stderr)}
+        merged_tree = {"tree": tree, "conflicting_paths": conflicting_paths, "error": None}
+    else:
+        merged_tree = {"tree": None, "conflicting_paths": [], "error": first_output_line(result.stderr)}
+    # GitHub's mergeable is about merging into the base branch, so it says nothing about main
+    # when the pull request targets another branch.
+    mergeable = pull_request["mergeable"] if pull_request["baseRefName"] == "main" else "MERGEABLE"
+    if mergeable == "UNKNOWN" and pull_request["state"] == "OPEN" and not merged_tree["conflicting_paths"]:
+        first_read_answers = [(0, mergeable)]
+
+        def first_read_then_read_again(_command):
+            return first_read_answers.pop() if first_read_answers else read_mergeable_again()
+        mergeable, _reads = branch_conflict_check.github_mergeable(
+            pull_request["number"], runner=first_read_then_read_again, sleep=sleep)
+    merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD] = (
+        "CONFLICT" if merged_tree["conflicting_paths"]
+        else "UNREADABLE" if mergeable is None else GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT[mergeable])
+    return merged_tree
 
 
 def changed_architecture_overview_paths_and_systems(repository, head, changed_files):
@@ -1375,7 +1431,9 @@ def compute_pull_request_review_plan(arguments):
         "pull_request": number, "title": pull_request["title"], "url": pull_request["url"], "state": pull_request["state"],
         "head": head, "base_branch": base_branch, "diff_base": diff_base, "diff_base_reason": diff_base_reason,
         "merge_base": merge_base, "origin_main": origin_main, "base_branch_behind_github_warning": warning,
-        "merged_tree": merged_tree_against_origin_main(repository, head), "author": pull_request["author"]["login"],
+        "merged_tree": merged_tree_against_origin_main(
+            repository, pull_request, lambda: pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(number, github_repository, head)),
+        "author": pull_request["author"]["login"],
         "posting_rule": posting_rule, "posting_rule_reason": posting_reason, "tier": tier, "tier_decided_by": tier_reason,
         "round": len(earlier_heads) + 1 + sum(replaced["reviewed_heads"] for replaced in replaced_pull_requests),
         "replaced_pull_requests": replaced_pull_requests, "fix_round": bool(earlier_heads), "earlier_reviewed_head": earlier,
@@ -1422,12 +1480,20 @@ def compute_pull_request_review_plan(arguments):
     return plan
 
 
-def merged_tree_summary(merged_tree):
+def merged_tree_summary(merged_tree, base_branch):
+    verdict = merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD]
     if merged_tree["error"]:
-        return "could not be computed: " + merged_tree["error"]
-    if merged_tree["conflicting_paths"]:
-        return "conflict with origin/main in: " + ", ".join(merged_tree["conflicting_paths"])
-    return merged_tree["tree"]
+        git_answer = "git merge-tree could not compute the merged tree: " + merged_tree["error"]
+    elif merged_tree["conflicting_paths"]:
+        return f"{verdict} with origin/main in: " + ", ".join(merged_tree["conflicting_paths"])
+    else:
+        git_answer = "git merge-tree merges cleanly into tree " + merged_tree["tree"]
+    github_answer = (f"GitHub not asked, since its mergeable is about merging into {base_branch}, not main"
+                     if base_branch != "main" else
+                     {"CLEAN": "GitHub reports MERGEABLE", "CONFLICT": "GitHub reports CONFLICTING",
+                      "UNKNOWN": "GitHub reports UNKNOWN",
+                      "UNREADABLE": "gh could not read GitHub's mergeable again"}[verdict])
+    return f"{verdict}: {github_answer}; {git_answer}"
 
 
 def review_summary_line(review):
@@ -1439,7 +1505,7 @@ def plan_fact_lines(plan):
     lines = [f"head: {plan['head']}", f"base branch: {plan['base_branch']}",
              f"diff base: {plan['diff_base']} ({plan['diff_base_reason']})", f"merge base: {plan['merge_base']}",
              f"origin/main: {plan['origin_main']}" + (f"; WARNING: {plan['base_branch_behind_github_warning']}" if plan['base_branch_behind_github_warning'] else ""),
-             f"merged tree: {merged_tree_summary(plan['merged_tree'])}", f"author: {plan['author']}",
+             f"merged tree: {merged_tree_summary(plan['merged_tree'], plan['base_branch'])}", f"author: {plan['author']}",
              f"posting rule: {plan['posting_rule']}" + (f" ({plan['posting_rule_reason']})" if plan['posting_rule_reason'] else ""),
              f"tier: {plan['tier']}", f"  decided by: {plan['tier_decided_by']}",
              f"round: {plan['round']}" + (" (a fix round)" if plan['fix_round'] else "")]
