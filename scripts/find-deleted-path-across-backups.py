@@ -2971,6 +2971,26 @@ def main(argv=None, runner=run_command):
             # system does, not lexically from the link.
             destination = os.path.join(top_level or os.path.realpath(args.repo), named)
         destination_existed = os.path.lexists(destination)
+        # The put-back skips its same-file refusal for a symlink it replaces, so a copy that is that symlink
+        # would be read through it and the link lost.
+        if (destination_existed and os.path.islink(destination) and os.path.lexists(args.restore)
+                and os.path.samestat(os.lstat(args.restore), os.lstat(destination))):
+            print("%s: could NOT restore %s to %s — the saved copy given to --restore is that symlink itself, "
+                  "not a separate file, so the restore would read the file the symlink leads to and lose the "
+                  "symlink; nothing was written, and the symlink and the file it leads to were left as they were.\n"
+                  "To put back a saved copy from a backup: list the copies with %s, then run %s --restore "
+                  "<saved copy>, putting in place of <saved copy> the path of a copy that list shows.\n"
+                  "To replace the symlink with a regular file holding what the file it leads to holds now: run %s"
+                  % (THIS_SCRIPT_NAME, args.restore, destination, rerun_command([args.path]),
+                     rerun_command([args.path]),
+                     rerun_command([args.path, "--restore", os.path.realpath(destination)])),
+                  file=sys.stderr, flush=True)
+            return EXIT_NOT_RESTORED
+        # The new file replaces the symlink, so it takes the mode of the file the link led to, as it did
+        # before the put-back was shared; a link that led nowhere leaves the mode a new file gets.
+        led_to_mode = None
+        if destination_existed and os.path.islink(destination) and os.path.isfile(destination):
+            led_to_mode = stat.S_IMODE(os.stat(destination).st_mode)
         try:
             saved_copy_put_back.saved_copy_put_back_at_path(args.restore, destination, follow_symlink=False)
         except OSError as error:
@@ -2979,6 +2999,9 @@ def main(argv=None, runner=run_command):
                      "the file already there was left as it was" if destination_existed
                      else "nothing was written there"), file=sys.stderr, flush=True)
             return EXIT_NOT_RESTORED
+        if led_to_mode is not None:
+            # The file was just created by this process, so its owner can always change its mode.
+            os.chmod(destination, led_to_mode)
         print("restored %s to %s" % (args.restore, destination), flush=True)
         return EXIT_RESTORED
 

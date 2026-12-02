@@ -24,6 +24,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -5045,6 +5046,37 @@ with tempfile.TemporaryDirectory() as tmp:
     check("--restore keeps the file name as given, replacing a symlink at the path, not the file it leads to",
           code == 0 and not symlink_at_path.is_symlink() and symlink_at_path.read_bytes() == content
           and not (tmp / "elsewhere.md").exists(),
+          "exit=%s\n%s\n%s" % (code, out, errors))
+
+    private_target = tmp / "real" / "private-target.md"
+    private_target.write_bytes(b"the link's private target\n")
+    private_target.chmod(0o600)
+    private_link = tmp / "real" / "private-link.md"
+    private_link.symlink_to(private_target)
+    code, out, errors, calls = run_restore([str(private_link), "--restore", str(copy)])
+    check("--restore over a symlink to a file with mode 0600 gives the new file that mode, not a new file's",
+          code == 0 and not private_link.is_symlink() and private_link.read_bytes() == content
+          and stat.S_IMODE(private_link.stat().st_mode) == 0o600
+          and private_target.read_bytes() == b"the link's private target\n",
+          "exit=%s mode=%o\n%s\n%s" % (code, stat.S_IMODE(private_link.lstat().st_mode), out, errors))
+
+    self_target = tmp / "real" / "self-target.md"
+    self_target.write_bytes(b"the link's target\n")
+    self_link = tmp / "real" / "self-link.md"
+    self_link.symlink_to(self_target)
+    code, out, errors, calls = run_restore([str(self_link), "--restore", str(self_link)])
+    replace_command = "--restore %s" % shlex.quote(os.path.realpath(str(self_link)))
+    check("--restore whose saved copy is the symlink at the path itself is refused, exit 1, keeping the "
+          "symlink and the file it leads to, and gives the commands to list copies and to replace the symlink",
+          code == 1 and "the saved copy given to --restore is that symlink itself" in errors
+          and "--restore <saved copy>, putting in place of <saved copy> the path of a copy that list shows"
+          in errors and replace_command in errors and self_link.is_symlink()
+          and self_target.read_bytes() == b"the link's target\n",
+          "exit=%s\n%s\n%s" % (code, out, errors))
+    code, out, errors, calls = run_restore([str(self_link), "--restore", os.path.realpath(str(self_link))])
+    check("the refusal's command to replace the symlink with a regular file holding its target's content works",
+          code == 0 and not self_link.is_symlink() and self_link.read_bytes() == b"the link's target\n"
+          and self_target.read_bytes() == b"the link's target\n",
           "exit=%s\n%s\n%s" % (code, out, errors))
 
     # A path ending in /, . or .. names a directory; placing "./note.md/" followed the symlink note.md and
