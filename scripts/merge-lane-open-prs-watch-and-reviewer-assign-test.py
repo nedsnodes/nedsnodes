@@ -592,7 +592,6 @@ def replaces(number):
 
 def run_merge_lane_pull_request_review_assignment_unit_cases():
     waiting_1, waiting_2, waiting_3 = assignable(1), assignable(2), assignable(3)
-    # As PR 6329 replacing merge-lane-1's PR 6264 on 2026-12-02, dealt to merge-lane-3 by count.
     check("a pull request whose #replaces line names an assigned pull request takes that one's "
           "agent-seat, though the other has fewer waiting",
           dealt_numbers([waiting_1, waiting_2, assignable(6329, body="Fixes x.\n\n" + replaces(6264))],
