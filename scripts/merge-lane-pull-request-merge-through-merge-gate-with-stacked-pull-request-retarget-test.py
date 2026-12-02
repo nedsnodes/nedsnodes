@@ -761,6 +761,16 @@ def suite_selection_main_commit_cases(scratch):
               f"one given, {merged[:12]}" in output,
           f"exit {exit_code}\n{output}\n{calls}")
 
+    # The runner builds this list from the files it loads; the merge lane names each of them.
+    every_suite_list = program.common.run_all_test_suites.EVERY_SUITE_RUNS_WHEN_THESE_CHANGE
+    check("the files that run every suite start with the test runner and end with the settings",
+          every_suite_list[0] == "scripts/run-all-test-suites.py"
+          and every_suite_list[-2:] == (".claude/guard-hooks/", ".claude/settings.json"),
+          every_suite_list)
+    *others, last = [f"a file under {path}" if path.endswith("/") else path
+                     for path in every_suite_list]
+    files_that_run_every_suite = f"{', '.join(others)} or {last}"
+
     exit_code, output, calls, parent, merge_commit, recorded = case(
         "no-test-failing-at-parent-and-runner-takes-the-merge-commits-first-parent", "PARENT\n",
         head_test_run_test_logs=[("MERGED.txt", head_test_run_record("MERGED", 0))])
@@ -772,8 +782,7 @@ def suite_selection_main_commit_cases(scratch):
           and f"the after-merge test run of the merge commit {merge_commit[:12]} runs every "
               f"nn-test-suite only when this pull request's own change, the merge commit against "
               f"its first parent, adds, changes, renames or deletes "
-              f"scripts/run-all-test-suites.py, a file under .claude/guard-hooks/ or "
-              f".claude/settings.json; otherwise it runs only the suites the test runner selects "
+              f"{files_that_run_every_suite}; otherwise it runs only the suites the test runner selects "
               f"by their recorded inputs against {parent[:12]} and "
               f"{merged_commit(scratch, 'no-test-failing-at-parent-and-runner-takes-the-merge-commits-first-parent')[:12]}, "
               f"a suite with no recording included, even where another pull request merged "
@@ -796,8 +805,7 @@ def suite_selection_main_commit_cases(scratch):
                                        merged_commit(scratch, name)]
           and f"not giving {EVERY_SUITE_RUNS_ONLY_WHEN}: the test runner at the merge commit "
               f"{merge_commit[:12]} predates it, so a change since {parent[:12]} to "
-              f"scripts/run-all-test-suites.py, a file under .claude/guard-hooks/ or "
-              f".claude/settings.json, another pull request's included, runs every "
+              f"{files_that_run_every_suite}, another pull request's included, runs every "
               f"nn-test-suite. Nothing to do: " in output,
           f"exit {exit_code}\n{output}\n{calls}")
 
