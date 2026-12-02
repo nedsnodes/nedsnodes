@@ -571,9 +571,9 @@ def review(state, head_sha, body=""):
 
 def assignable(number, created_at="2026-11-24T00:00:00Z", head_sha="a", reviews=(), draft=False,
                author="nedlern", base_branch="main", head_branch=None, first_commit_author_name=None,
-               mac_claude_reviews=()):
+               mac_claude_reviews=(), body=""):
     """A pull request as fetch_open_pull_requests returns it."""
-    return {"number": number, "head_sha": head_sha * 40, "title": f"title {number}",
+    return {"number": number, "head_sha": head_sha * 40, "title": f"title {number}", "body": body,
             "is_draft": draft, "author": author, "first_commit_author_name": first_commit_author_name,
             "created_at": created_at,
             "base_branch": base_branch, "head_branch": head_branch or f"branch-{number}",
@@ -586,8 +586,42 @@ def dealt_numbers(pull_requests, assignments):
                 pull_requests, assignments)]
 
 
+def replaces(number):
+    return f"#replaces https://github.com/{watcher_module.DEFAULT_REPO}/pull/{number}\n"
+
+
 def run_merge_lane_pull_request_review_assignment_unit_cases():
     waiting_1, waiting_2, waiting_3 = assignable(1), assignable(2), assignable(3)
+    check("a pull request whose #replaces line names an assigned pull request takes that one's "
+          "agent-seat, though the other has fewer waiting",
+          dealt_numbers([waiting_1, waiting_2, assignable(6329, body="Fixes x.\n\n" + replaces(6264))],
+                        {1: "merge-lane-1", 2: "merge-lane-1", 6264: "merge-lane-1"})
+          == [(6329, "merge-lane-1")], "")
+    check("a bulleted, bold #replaces line is read too",
+          dealt_numbers([waiting_1, assignable(6290, body="- **" + replaces(6191).rstrip() + "**")],
+                        {1: "merge-lane-1", 6191: "merge-lane-1"})
+          == [(6290, "merge-lane-1")], "")
+    check("a replacement of a replacement still open and never assigned takes the agent-seat of the "
+          "assigned one it replaces",
+          dealt_numbers([waiting_1, assignable(20, draft=True, body=replaces(11)),
+                         assignable(30, body=replaces(20))],
+                        {1: "merge-lane-1", 11: "merge-lane-1"}) == [(30, "merge-lane-1")], "")
+    check("a #replaces line naming a pull request with no assignment leaves the deal by count",
+          dealt_numbers([waiting_1, assignable(30, body=replaces(29))], {1: "merge-lane-1"})
+          == [(30, "merge-lane-3")], "")
+    reported = []
+    dealt = watcher_module.merge_lane_pull_request_review_assignments_for_unassigned_pull_requests(
+        [waiting_1, assignable(30, body="#replaces 29\n")], {1: "merge-lane-1", 29: "merge-lane-1"},
+        report=reported.append)
+    check("a #replaces line with no link is dealt by count, with a WATCH line saying so",
+          [(pull_request["number"], lane) for pull_request, lane in dealt] == [(30, "merge-lane-3")]
+          and len(reported) == 1 and reported[0].startswith("WATCH: pull request #30 is dealt as a new"),
+          repr(reported))
+    check("a stacked pull request still takes its bottom's agent-seat when the bottom replaces one",
+          dealt_numbers([waiting_1, assignable(40, head_branch="low", body=replaces(39)),
+                         assignable(41, base_branch="low")],
+                        {1: "merge-lane-1", 39: "merge-lane-1"})
+          == [(40, "merge-lane-1"), (41, "merge-lane-1")], "")
     approved_4 = assignable(4, reviews=[review("APPROVED", "a")])
     check("a new pull request goes to the merge-lane agent-seat with fewer pull requests waiting",
           dealt_numbers([waiting_1, waiting_2, waiting_3, assignable(10)],
@@ -915,8 +949,8 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
         first_may_replace = threading.Event()
         real_deal = watcher_module.merge_lane_pull_request_review_assignments_for_unassigned_pull_requests
 
-        def deal_then_wait_in_the_first_writer(pull_requests, file_assignments):
-            dealt = real_deal(pull_requests, file_assignments)
+        def deal_then_wait_in_the_first_writer(*arguments, **keywords):
+            dealt = real_deal(*arguments, **keywords)
             if threading.current_thread().name == "first-writer":
                 first_has_read.set()
                 first_may_replace.wait(EVENT_WAIT_BACKSTOP_SECONDS)
@@ -2018,7 +2052,7 @@ class PollOnceMachine:
 def poll_once_pull_request(number, head="a", draft=False):
     return {"number": number, "head_sha": head * 40, "title": "t", "is_draft": draft,
             "author": "nedlern", "created_at": f"2026-11-24T00:00:{number:02d}Z",
-            "base_branch": "main", "head_branch": f"branch-{number}", "reviews": []}
+            "base_branch": "main", "head_branch": f"branch-{number}", "reviews": [], "body": ""}
 
 
 def run_poll_once_cases(scratch_root, token_file):
