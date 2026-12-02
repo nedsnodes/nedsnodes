@@ -125,15 +125,18 @@ USER_ALERTS_CLAIM_FAILED_TOOL_MESSAGE_TO_AGENT_LINES = (
     "The hook has shown the user this sentence, so do not repeat it: \"{user_sentence}\"",
 )
 USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES = (
-    "The user-alerts hook could not read this agent-session's transcript {path}: {error}. So it judged by how the "
+    "The user-alerts hook {hook} could not read this agent-session's transcript {path}: {error}. So it judged by how the "
     "prompt opens whether the user typed it, counted it as {whose}, and {claim}. No other hook reports this "
     "error, so the hook repeats this message on every prompt until the cause is fixed.",
     "After you act on the user's prompt, {remedy}",
 )
 # Leads a context whose claim lines would push the full message past Claude Code's 2,000-character preview.
 USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_SUMMARY_LINE = (
-    "The user-alerts hook could not read this agent-session's transcript ({error}); what that means and what to do "
-    "follow the claim's lines below.")
+    "The user-alerts hook {hook} could not read this agent-session's transcript {path} ({error}), so it judged from "
+    "how the prompt opens that the user typed it, and {claim}. What the read error means and what to do come last, "
+    "after those lines.")
+SUMMARY_CLAIM_DONE = "claimed his pending user-alerts anyway; the lines below name them"
+SUMMARY_CLAIM_FAILED = "tried to claim his pending user-alerts, but that failed, as the lines below say"
 TRANSCRIPT_READ_FAILED_REMEDIES = (  # first match wins, so OSError, the widest, comes last
     (PermissionError, "run `ls -ld {quoted_directory} {quoted_path}`: if you may not enter the directory and it is "
                       "yours, run `chmod u+x {quoted_directory}`; if you may not read the file and it is yours, run "
@@ -290,12 +293,15 @@ def output_for(payload, environment, user_alerts=None):
     remedy = next(text for kind, text in TRANSCRIPT_READ_FAILED_REMEDIES if isinstance(transcript_error, kind))
     remedy = remedy.format(quoted_path=shlex.quote(str(path)), quoted_directory=shlex.quote(str(Path(path).parent)),
                            user_sentence=user_sentence, hook=Path(__file__).resolve())
-    lines = [line.format(path=path, error=repr(transcript_error), whose="his" if typed else "not his", claim=claim,
+    hook = Path(__file__).resolve().relative_to(CHECKOUT)
+    lines = [line.format(hook=hook, path=path, error=repr(transcript_error), whose="his" if typed else "not his", claim=claim,
                          remedy=remedy) for line in USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES]
     if output is None:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(lines)}}
     specific = output["hookSpecificOutput"]
-    summary = USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_SUMMARY_LINE.format(error=repr(transcript_error))
+    summary = USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_SUMMARY_LINE.format(
+        hook=hook, path=path, error=repr(transcript_error),
+        claim=SUMMARY_CLAIM_FAILED if "systemMessage" in output else SUMMARY_CLAIM_DONE)
     specific["additionalContext"] = "\n".join([summary, specific["additionalContext"]] + lines)
     return output
 
