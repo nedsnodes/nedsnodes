@@ -207,6 +207,24 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertIn("giving it a codex model with -m in place of any Gemini one.", result.stderr)
         self.assertNotIn("--outside-git-checkout", result.stderr)
 
+    def test_oversize_refusal_judges_the_checkout_itself_when_git_dir_is_inherited(self):
+        subprocess.run(["git", "init", "-q", str(self.checkout)], check=True)
+        self.env["GIT_DIR"] = str(self.base / "no-such-repository")
+        self.brief_making_the_task_this_many_bytes(runner.agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES + 1)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 64, result.stderr)
+        self.assertNotIn("--outside-git-checkout", result.stderr)
+
+    def test_without_git_on_path_a_short_brief_runs_and_an_oversize_one_is_refused(self):
+        self.env["PATH"] = str(self.bin)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.brief_making_the_task_this_many_bytes(runner.agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES + 1)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 64, result.stderr)
+        self.assertIn("and --outside-git-checkout if -C is not a git checkout (git could not be run to tell:",
+                      result.stderr)
+
     def test_defaults(self):
         self.args = self.args[:-2]
         with patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
