@@ -31,6 +31,6 @@ The approval-walk's last item, item 13, a summary of what the design will say, a
 
 ## Related GHIs
 
-- Work on design-to-main stays in [GHI 282, Build the design-to-main state machine: the Python machine, its per-state agent-instructions, and the nine items the design defers to the build](https://github.com/nedsnodes/nedsnodes/issues/282). The user decided on 2026-11-23 to defer it until other parts have stabilized (the design's section 12), and no step of this GHI changes or depends on it.
+- design-to-main moves onto the state-runner right after step 4 (the design's section 12); the rest of its build stays in [GHI 282, Build the design-to-main state machine: the Python machine, its per-state agent-instructions, and the nine items the design defers to the build](https://github.com/nedsnodes/nedsnodes/issues/282).
 - [GHI 2505, Pull requests, their reviews and approval-walks held as one state machine over one schema and one store, so code tracks their state and agents are handed only the steps that need judgment](https://github.com/nedsnodes/nedsnodes/issues/2505) covers the records and machine for pull requests, reviews and approval-walks, one part of this work. In the design's section 12, its approval-walk half is built when approval-walks move onto the runner, and its pull-request half follows.
 - [GHI 4080, Fix the defects a full cold read found in the design-to-main state machine design and its arbitrator agent-instructions](https://github.com/nedsnodes/nedsnodes/issues/4080) covers defects in the design-to-main design only.

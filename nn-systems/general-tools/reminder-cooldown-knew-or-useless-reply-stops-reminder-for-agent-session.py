@@ -5,7 +5,7 @@ help); either stops that reminder for the rest of the agent-session, or of the s
     python3 <this file> {knew,useless} --rule-id <hook rule ID> --agent-session <agent-session key>
 
 The reminder's last lines give the whole command, with its hook rule ID and agent-session key, as
-nn-systems/general-tools/reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py builds them.
+nn-systems/general-tools/reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py builds them.
 Run it on the machine whose hook showed the reminder, where the reminder-cooldown's state is.
 
 Exit status: 0 when the answer was recorded, even if its event could not be logged, which it then says on stderr. 1
@@ -18,8 +18,8 @@ import sys
 from pathlib import Path
 
 _specification = importlib.util.spec_from_file_location(
-    "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common",
-    Path(__file__).resolve().with_name("reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py"))
+    "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common",
+    Path(__file__).resolve().with_name("reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py"))
 reminder_cooldown = importlib.util.module_from_spec(_specification)
 _specification.loader.exec_module(reminder_cooldown)
 

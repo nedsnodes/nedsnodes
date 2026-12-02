@@ -480,7 +480,7 @@ def run_parser_missing_case(scratch):
 
     def load_module(name, path):
         module = real_load_module(name, path)
-        if name == "markdown_commonmark_parser_with_tables_common":
+        if name == "markdown_commonmark_parser_with_tables__common":
             module.MarkdownParserMissing = MarkdownParserMissing
             module.markdown_parser = markdown_parser
         return module
@@ -637,7 +637,7 @@ def run_page_link_cases(scratch):
 
 
 def run_item_page_line_reader_cases():
-    finder_file = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+    finder_file = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
     specification = importlib.util.spec_from_file_location("walk_finder", finder_file)
     walk_finder = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(walk_finder)

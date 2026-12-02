@@ -5,7 +5,7 @@ of the user's approval-walk, only when the counts point to a change.
     python3 <this file>
 
 The events are those
-nn-systems/general-tools/reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py writes, read
+nn-systems/general-tools/reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py writes, read
 from both machines' files in the log-store, REMINDER_COOLDOWN_EVENTS_FILES_IN_LOG_STORE there; a machine whose file
 does not exist yet has no events. For each reminder it counts the showings, the `knew` and `useless` replies, and the
 triggers held back soon after a showing: held back by the reminder-cooldown with fewer tokens used since the showing
@@ -36,7 +36,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 THIS_PROGRAM = "nn-systems/general-tools/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.py"
-MODULE = "nn-systems/general-tools/reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py"
+MODULE = "nn-systems/general-tools/reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py"
 DAYS_COUNTED = 7
 MINIMUM_COUNT_FOR_ADVICE = 5
 
@@ -48,10 +48,10 @@ def _load(name, path):
     return module
 
 
-reminder_cooldown = _load("reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common",
-                          HERE / "reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py")
-user_alerts = _load("user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
-                    HERE / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+reminder_cooldown = _load("reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common",
+                          HERE / "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py")
+user_alerts = _load("user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
+                    HERE / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 
 ADVICE_TITLE = "The reminder-cooldown's weekly count points to a change in a reminder"
 ADVICE_ACTION = (

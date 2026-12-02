@@ -33,12 +33,12 @@ def _load(name, path):
     return module
 
 
-finding_outcomes = _load("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common",
-                         HERE / "cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py")
+finding_outcomes = _load("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common",
+                         HERE / "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py")
 record_shipper = _load("cold_read_record_ship", HERE / "cold-read-record-ship.py")
-ned_box_home = _load("ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
+ned_box_home = _load("ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
                      HERE.parent / "general-tools"
-                     / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+                     / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
 
 
 class RecordsDirectoryUnreadable(Exception):

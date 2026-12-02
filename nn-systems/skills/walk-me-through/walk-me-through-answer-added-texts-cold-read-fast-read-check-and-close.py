@@ -187,7 +187,7 @@ a `#new_if_d` mark, since each of those is a choice the user makes, and
 lists each such line by its line number in the walk-document.
 
 The open approval-walk and its waiting items are found with
-walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py,
+walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py,
 beside this program and loaded by path, the module the Stop hook
 walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py,
 beside it, uses too, so the
@@ -456,7 +456,7 @@ decide every one of them. Then, for an item that is to be shown, it
 refuses, before any read, an item whose text states the
 current status of something outside the walk, such as an agent-seat offline,
 `claude` logged out, a machine down or work on hold, as
-nn-systems/general-tools/agent-text-possibly-stale-system-status-claim-phrases-match-common.py
+nn-systems/general-tools/agent_text_possibly_stale_system_status_claim_phrases_match__common.py
 finds such claims, the list the Stop hook
 scripts/agent-reply-possibly-stale-system-status-claim-recheck-reminder-hook.py
 uses too, unless --possibly-stale-system-status-claims-rechecked says which
@@ -519,7 +519,7 @@ to a changed fact unread.
 FINDING OUTCOMES. The step hands the item over, printing the line that tells
 the agent to present it, only when the report of the read it uses, the item's
 latest read of its current text, has no finding without a recorded outcome,
-as nn-systems/cold-read/cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py finds
+as nn-systems/cold-read/cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py finds
 findings and reads the outcomes file in the report's cold-read-record. A read
 the step finds or runs is that read; with
 --after-fixes-reread-only-when-facts-change and no fact touched, it is the
@@ -671,20 +671,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY_TOP = HERE.parents[2]
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
 FAST_READ_PROGRAM = REPOSITORY_TOP / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
 FAST_READ_WITHOUT_QUESTION_4_OPTION = "--without-question-4"
 RECORD_SHIPPER_FILE = REPOSITORY_TOP / "nn-systems" / "cold-read" / "cold-read-record-ship.py"
-RECORD_NAMES_FILE = REPOSITORY_TOP / "nn-systems" / "cold-read" / "cold-read-record-names-common.py"
+RECORD_NAMES_FILE = REPOSITORY_TOP / "nn-systems" / "cold-read" / "cold_read_record_names__common.py"
 FINDING_OUTCOMES_COMMON_FILE = (REPOSITORY_TOP / "nn-systems" / "cold-read"
-                                / "cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py")
+                                / "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py")
 TITLE_SEARCH_PROGRAM = HERE / "walk-me-through-approval-walk-item-title-search-user-messages-in-session-dialogs-and-lines-in-walk-minutes-print.py"
 GIT_ENVIRONMENT_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
-                        / "git-redirecting-environment-variables-removal-common.py")
+                        / "git_redirecting_environment_variables_removal__common.py")
 REPOSITORY_NAMES_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
-                         / "github-repository-name-and-name-before-project-rename-common.py")
+                         / "github_repository_name_and_name_before_project_rename__common.py")
 PATH_CONSTANTS_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
-                       / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+                       / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
 COUNTS_LOG_FILE_NAME = "walk-me-through-answer-added-texts-cold-read-fast-read-already-done-or-had-to-run-counts-per-check.tsv"
 RECORDS_DIRECTORY_NAME = "cold-read-records"
 PROGRAM = "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close"
@@ -698,13 +698,13 @@ def load_module(name, path):
 
 @functools.cache
 def load_walk_finder():
-    return load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+    return load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                        WALK_FINDER_FILE)
 
 
 def git_run(top, *arguments, **options):
     """Return the result of running git in the checkout top, whatever repository the caller's environment names."""
-    environment = load_module("git_redirecting_environment_variables_removal_common", GIT_ENVIRONMENT_FILE)
+    environment = load_module("git_redirecting_environment_variables_removal__common", GIT_ENVIRONMENT_FILE)
     return subprocess.run(["git", "-C", str(top), *arguments], capture_output=True, text=True,
                           env=environment.environment_without_git_redirecting_variables(), **options)
 
@@ -805,21 +805,25 @@ def branch_ref(branch):
 def fetch_failure(top, branch):
     """Fetch the branch from origin; return what went wrong, or None. Cached because every row of the table asks
     for it."""
+    # Its own process group, so that a timeout also ends a transport helper or credential prompt git started.
+    fetch = subprocess.Popen(
+        ["git", "-C", str(top), "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{branch_ref(branch)}"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+        env=load_module("git_redirecting_environment_variables_removal__common", GIT_ENVIRONMENT_FILE)
+        .environment_without_git_redirecting_variables())
     try:
-        fetch = git_run(top, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{branch_ref(branch)}",
-                        stdin=subprocess.DEVNULL, timeout=GIT_FETCH_TIMEOUT_SECONDS)
+        _, stderr = fetch.communicate(timeout=GIT_FETCH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
+        os.killpg(fetch.pid, signal.SIGKILL)
+        fetch.communicate()
         return f"did not end within {GIT_FETCH_TIMEOUT_SECONDS} seconds"
-    return f"exited {fetch.returncode}: {fetch.stderr.strip()}" if fetch.returncode else None
+    return f"exited {fetch.returncode}: {stderr.strip()}" if fetch.returncode else None
 
 
-def fetched_branch_refs(found, paths):
-    """Return the ref of each branch the item's branch line names, fetched, when one of the paths is not in the
-    checkout, and none otherwise."""
-    if all((found.top / path).exists() for path in paths):
-        return []
-    branches = words(found.found.get(BRANCH, []))
-    for branch in branches:
+def named_branch_refs_fetched_one_at_a_time(found):
+    """Yield the ref of each branch the item's branch line names, fetching each just before it is yielded, so that a
+    caller that stops at its first match fetches no later branch."""
+    for branch in words(found.found.get(BRANCH, [])):
         error = fetch_failure(found.top, branch)
         if error:
             facts = dict(error=error, top=found.top, item=found.item, branch=branch, marker=BRANCH)
@@ -827,14 +831,36 @@ def fetched_branch_refs(found, paths):
                 GIT_FETCH_FAILED.format(**facts, command=check_command_with_cwd(found.top, "--not-asked",
                                                                                 str(found.value))),
                 GIT_FETCH_FAILED_REASON.format(**facts))
-    return [branch_ref(branch) for branch in branches]
+        yield branch_ref(branch)
+
+
+def fetched_branch_refs(found, paths):
+    """Return the ref of each branch the item's branch line names, fetched, when one of the paths is not in the
+    checkout, and none otherwise."""
+    if all((found.top / path).exists() for path in paths):
+        return []
+    return list(named_branch_refs_fetched_one_at_a_time(found))
 
 
 def find_touched_paths_in_neither_checkout_nor_item_named_branches(found, paths):
     """Return the paths neither in the checkout nor on a branch the item's branch line names."""
-    refs = fetched_branch_refs(found, paths)
     return [path for path in paths if not (found.top / path).exists()
-            and not any(git_run(found.top, "cat-file", "-e", f"{ref}:{path}").returncode == 0 for ref in refs)]
+            and not any(git_run(found.top, "cat-file", "-e", f"{ref}:{path}").returncode == 0
+                        for ref in named_branch_refs_fetched_one_at_a_time(found))]
+
+
+def repository_relative(top, path):
+    """The path as git names it, relative to the checkout at top, as in `docs/x.md` for `./docs/x.md`; a path
+    outside the checkout comes back unchanged."""
+    root = Path(top).resolve()
+    try:
+        return (root / path).resolve().relative_to(root).as_posix()
+    except ValueError:
+        return path
+
+
+def touched_repository_relative(found):
+    return {repository_relative(found.top, path) for path in found.touched}
 
 
 def touched_files_exist_problems(found):
@@ -859,7 +885,7 @@ def removal_problems(found):
     # Without a touches line, which rating_and_needed_lines_problems reports as missing, every file that still
     # names the removed thing would count against it; the item then lacks only that line.
     for word in unused if found.touched else ():
-        others = sorted(files_naming(found, word) - set(found.touched))
+        others = sorted(files_naming(found, word) - touched_repository_relative(found))
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=word, marker=UNUSED, files=", ".join(others),
                                                                touches=TOUCHES))
@@ -880,7 +906,7 @@ def rename_problems(found):
         old, new = names
         if not glossary_entry_files(found.top, new, found.item, found.value):
             problems.append(NOT_ASKED_NOT_IN_GLOSSARY_PROBLEM.format(new=new, pattern=GLOSSARY_FILES))
-        others = (sorted(files_naming(found, old) - set(found.touched))
+        others = (sorted(files_naming(found, old) - touched_repository_relative(found))
                   if found.touched else [])
         if others:
             problems.append(NOT_ASKED_STILL_USED_PROBLEM.format(word=old, marker=RENAME, files=", ".join(others),
@@ -2095,7 +2121,7 @@ READ_AHEAD_NOT_STARTED = ("No cold-read-fast-read could be started ahead for the
 GIT_LS_FILES_FAILED = "every changed word, since `git ls-files` failed in {top} ({error}) and file names were not known"
 APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP = "###"
 SYSTEM_STATUS_CLAIM_PHRASES_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
-                                    / "agent-text-possibly-stale-system-status-claim-phrases-match-common.py")
+                                    / "agent_text_possibly_stale_system_status_claim_phrases_match__common.py")
 SYSTEM_STATUS_CLAIMS_RECHECKED_FLAG = "--possibly-stale-system-status-claims-rechecked"
 SYSTEM_STATUS_CLAIM_PHRASES_SHOWN = 3
 APPROVAL_WALK_ITEM_SYSTEM_STATUS_CLAIM_NOT_RECHECKED = (
@@ -2144,7 +2170,7 @@ def reachable_log_store_records(record_shipper=None, ned_box_home=None, mac_moun
     tried): the path ned-box names it by, then the same path under the Mac's mount of ned-box's home."""
     if record_shipper is None:
         record_shipper = load_module("cold_read_record_ship", RECORD_SHIPPER_FILE)
-        constants = load_module("ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
+        constants = load_module("ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
                                 PATH_CONSTANTS_FILE)
         ned_box_home, mac_mount = constants.NED_BOX_HOME, constants.MAC_MOUNT_OF_NED_BOX_HOME
     _, path = record_shipper.split_destination(record_shipper.LOG_STORE_RECORDS_DESTINATION)
@@ -2624,7 +2650,7 @@ def scratch_directory_removed_on_every_exit(after_removal):
 
     The handler raises nothing: an exception raised inside subprocess's own code, between Popen._wait()'s lock
     acquire and its try, leaves the lock held, and the wait() that subprocess.run() then makes blocks forever.
-    stop-signal-sigterm-or-sighup-raises-system-exit-so-cleanup-runs-common.py raises, so it does not fit here.
+    stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py raises, so it does not fit here.
     """
     made = []
 
@@ -2976,14 +3002,9 @@ def not_system_glossary_problems(touched, top, item):
             GIT_LS_FILES_GLOSSARIES_FAILED.format(error=error, item=item,
                                                   command=check_command_with_cwd(top, "--not-asked", "7")),
             GIT_LS_FILES_GLOSSARIES_FAILED_REASON.format(error=error, item=item))
-    root = Path(top).resolve()
     problems = []
     for path in touched:
-        try:
-            relative = (root / path).resolve().relative_to(root).as_posix()
-        except ValueError:
-            relative = None
-        if relative not in tracked:
+        if repository_relative(top, path) not in tracked:
             problems.append(NOT_ASKED_NOT_SYSTEM_GLOSSARY_PROBLEM.format(touches=TOUCHES, path=path, top=top,
                                                                          project_glossary=project_glossary))
     return problems
@@ -3841,7 +3862,7 @@ def approval_walk_item_fresh_agent_rewrite_brief_lines(walk_finder, parser, minu
     whole = texts[0][0]
     title, whole_title = item_title(walk_finder, lines[unit[3]]), item_title(walk_finder, lines[whole[3]])
     named = f'"{title}"' if whole[3] == unit[3] else f'"{title}", a sub-step of the item "{whole_title}"'
-    constants = load_module("ned_box_home_directory_and_its_mac_mount_point_path_constants_common", PATH_CONSTANTS_FILE)
+    constants = load_module("ned_box_home_directory_and_its_mac_mount_point_path_constants__common", PATH_CONSTANTS_FILE)
     links = approval_walk_item_linked_files("\n".join(text for _, text in texts),
                                             constants.NED_BOX_HOME, constants.MAC_MOUNT_OF_NED_BOX_HOME)
     words = approval_walk_item_user_words_in_minutes(walk_finder, parser, minutes.read_text(encoding="utf-8"),
@@ -4286,7 +4307,7 @@ def item_read_findings_without_outcomes_lines(item, report, outcome_file, fast_r
     """The lines that withhold item from being presented while the report of its latest cold-read-fast-read has
     findings with no recorded outcome; empty when every finding has one or the report has none. Raise Failure when
     the report or its outcomes file cannot be read."""
-    finding_outcomes = load_module("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check_common", FINDING_OUTCOMES_COMMON_FILE)
+    finding_outcomes = load_module("cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common", FINDING_OUTCOMES_COMMON_FILE)
     record = Path(report).parent
     try:
         missing = finding_outcomes.cold_read_fast_read_findings_without_outcomes(record)
@@ -4310,10 +4331,10 @@ def item_read_findings_without_outcomes_lines(item, report, outcome_file, fast_r
 
 def approval_walk_item_system_status_claims_not_rechecked_refused(text, item, document, command, rechecked):
     """Raise Failure when the item's text states the current status of something outside the walk, as
-    agent-text-possibly-stale-system-status-claim-phrases-match-common.py finds such claims, and the agent has not
+    agent_text_possibly_stale_system_status_claim_phrases_match__common.py finds such claims, and the agent has not
     said, with SYSTEM_STATUS_CLAIMS_RECHECKED_FLAG, how it rechecked them; return the line recording that recheck,
     or None when the text states no such status."""
-    claims = load_module("agent_text_possibly_stale_system_status_claim_phrases_match_common",
+    claims = load_module("agent_text_possibly_stale_system_status_claim_phrases_match__common",
                          SYSTEM_STATUS_CLAIM_PHRASES_FILE)
     found = claims.possibly_stale_system_status_claim_phrases_find(text)
     if not found:

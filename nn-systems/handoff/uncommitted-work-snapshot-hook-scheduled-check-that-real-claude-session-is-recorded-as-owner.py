@@ -110,9 +110,9 @@ runner = module_loaded_by_path("run_all_test_suites",
 snapshots = module_loaded_by_path("uncommitted_work_snapshots",
                                   REPOSITORY_ROOT / MODULE_RELATIVE)
 command_line_prefix = module_loaded_by_path(
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
 
 
 def git(directory, *arguments):

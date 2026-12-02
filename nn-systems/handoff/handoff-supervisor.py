@@ -128,7 +128,7 @@ account.
 Terminal capture: at every start, a restart onto main's code at a session-handoff included,
 once it holds its lock, the supervisor runs `tmux pipe-pane` on its own tmux pane, so the pane's
 output from then on is appended to a new file in the agent-seat terminal captures directory
-(agent-seat-terminal-captures-common.py beside this file says where, and how the file is named),
+(agent_seat_terminal_captures__common.py beside this file says where, and how the file is named),
 and prints one line saying where, or why the terminal is not captured. A failed start of the
 terminal capture never stops the agent-seat.
 """
@@ -157,9 +157,9 @@ from typing import Optional
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIRECTORY = REPOSITORY_ROOT / "scripts"
 _mac_reference_checkout_path_constant_specification = importlib.util.spec_from_file_location(
-    "mac_reference_checkout_launcher_scripts_directory_path_constant_common",
+    "mac_reference_checkout_launcher_scripts_directory_path_constant__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "mac-reference-checkout-launcher-scripts-directory-path-constant-common.py")
+    / "mac_reference_checkout_launcher_scripts_directory_path_constant__common.py")
 mac_reference_checkout_path_constant = importlib.util.module_from_spec(_mac_reference_checkout_path_constant_specification)
 _mac_reference_checkout_path_constant_specification.loader.exec_module(mac_reference_checkout_path_constant)
 mac_launcher_command = (
@@ -176,33 +176,33 @@ def mac_launcher_command_for_agent_seat_on_this_machine(agent_seat: str) -> str:
     return mac_launcher_command(agent_seat, handoff_user_review_of_agent_memory_stores_mark.this_machine_is_ned_box())
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
 _session_handoff_field_names_spec = importlib.util.spec_from_file_location(
-    "session_handoff_field_names", Path(__file__).with_name("session-handoff-field-names-common.py"))
+    "session_handoff_field_names", Path(__file__).with_name("session_handoff_field_names__common.py"))
 session_handoff_field_names = importlib.util.module_from_spec(_session_handoff_field_names_spec)
 _session_handoff_field_names_spec.loader.exec_module(session_handoff_field_names)
 
 _remote_control_name_common_spec = importlib.util.spec_from_file_location(
     "handoff_remote_control_name_common",
-    Path(__file__).with_name("handoff-agent-seat-remote-control-name-stored-after-claude-ai-session-rename-common.py"))
+    Path(__file__).with_name("handoff_agent_seat_remote_control_name_stored_after_claude_ai_session_rename__common.py"))
 remote_control_name_common = importlib.util.module_from_spec(_remote_control_name_common_spec)
 _remote_control_name_common_spec.loader.exec_module(remote_control_name_common)
 
 _worth_resuming_spec = importlib.util.spec_from_file_location(
     "seat_transcript_worth_resuming",
-    SCRIPTS_DIRECTORY / "agent-seat-transcript-worth-resuming-common.py")
+    SCRIPTS_DIRECTORY / "agent_seat_transcript_worth_resuming__common.py")
 worth_resuming = importlib.util.module_from_spec(_worth_resuming_spec)
 _worth_resuming_spec.loader.exec_module(worth_resuming)
 
 _git_redirecting_removal_spec = importlib.util.spec_from_file_location(
-    "git_redirecting_environment_variables_removal_common",
+    "git_redirecting_environment_variables_removal__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "git-redirecting-environment-variables-removal-common.py")
+    / "git_redirecting_environment_variables_removal__common.py")
 git_redirecting_removal = importlib.util.module_from_spec(_git_redirecting_removal_spec)
 _git_redirecting_removal_spec.loader.exec_module(git_redirecting_removal)
 
@@ -221,7 +221,7 @@ _claude_json_presets_spec.loader.exec_module(claude_json_presets)
 
 _architecture_overview_path_template_and_checked_against_commit_reader_spec = importlib.util.spec_from_file_location(
     "architecture_overview_path_template_and_checked_against_commit_reader",
-    SCRIPTS_DIRECTORY / "architecture-overview-path-template-and-checked-against-commit-reader-common.py")
+    SCRIPTS_DIRECTORY / "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 architecture_overview_path_template_and_checked_against_commit_reader = importlib.util.module_from_spec(
     _architecture_overview_path_template_and_checked_against_commit_reader_spec)
 _architecture_overview_path_template_and_checked_against_commit_reader_spec.loader.exec_module(architecture_overview_path_template_and_checked_against_commit_reader)
@@ -251,9 +251,9 @@ checkout_freshness_catch_up = importlib.util.module_from_spec(_checkout_freshnes
 _checkout_freshness_catch_up_spec.loader.exec_module(checkout_freshness_catch_up)
 
 _reference_checkout_steps_spec = importlib.util.spec_from_file_location(
-    "handoff_reference_checkout_fetch_and_fast_forward_to_origin_main_check_common",
+    "handoff_reference_checkout_fetch_and_fast_forward_to_origin_main_check__common",
     REPOSITORY_ROOT / "nn-systems" / "handoff"
-    / "handoff-reference-checkout-fetch-and-fast-forward-to-origin-main-check-common.py")
+    / "handoff_reference_checkout_fetch_and_fast_forward_to_origin_main_check__common.py")
 reference_checkout_steps = importlib.util.module_from_spec(_reference_checkout_steps_spec)
 _reference_checkout_steps_spec.loader.exec_module(reference_checkout_steps)
 
@@ -285,8 +285,8 @@ _agent_seat_worktrees_and_branches_list_spec.loader.exec_module(
     agent_seat_worktrees_and_branches_list)
 
 _agent_seat_terminal_captures_spec = importlib.util.spec_from_file_location(
-    "agent_seat_terminal_captures_common",
-    Path(__file__).resolve().with_name("agent-seat-terminal-captures-common.py"))
+    "agent_seat_terminal_captures__common",
+    Path(__file__).resolve().with_name("agent_seat_terminal_captures__common.py"))
 agent_seat_terminal_captures = importlib.util.module_from_spec(_agent_seat_terminal_captures_spec)
 _agent_seat_terminal_captures_spec.loader.exec_module(agent_seat_terminal_captures)
 
@@ -329,7 +329,7 @@ PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 
 WALK_ME_THROUGH_DIRECTORY = REPOSITORY_ROOT / "nn-systems" / "skills" / "walk-me-through"
 WALK_FINDER_PATH = (WALK_ME_THROUGH_DIRECTORY
-                    / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+                    / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
 # Loaded for heading_points alone, so the point is read as the closing line the hooks check reads it.
 WALK_SHORT_ANSWER_HOOK_PATH = (
     WALK_ME_THROUGH_DIRECTORY
@@ -338,10 +338,10 @@ WALK_SHORT_ANSWER_HOOK_PATH = (
 APPROVAL_WALK_DIRECTORY = Path("docs") / "walk"
 
 _claude_code_session_transcript_lookup_and_text_search_common_spec = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_lookup_and_text_search_common",
-    SCRIPTS_DIRECTORY / "claude-code-session-transcript-lookup-and-text-search-common.py")
-claude_code_session_transcript_lookup_and_text_search_common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
-_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search_common)
+    "claude_code_session_transcript_lookup_and_text_search__common",
+    SCRIPTS_DIRECTORY / "claude_code_session_transcript_lookup_and_text_search__common.py")
+claude_code_session_transcript_lookup_and_text_search__common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
+_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search__common)
 # Live supervisors resolve this path at import; moving the extractor would break those processes.
 EXTRACTOR_PATH = SCRIPTS_DIRECTORY / "handoff-extract-conversation.py"
 _handoff_extract_conversation_spec = importlib.util.spec_from_file_location(
@@ -362,8 +362,8 @@ DEFAULT_APPENDED_SYSTEM_PROMPT_PATH = (
 
 # The writer needs the launch directory after a cd; the session ID prevents a child session from handing off its parent.
 _launched_agent_session_environment_spec = importlib.util.spec_from_file_location(
-    "handoff_supervisor_launched_agent_session_environment_variable_names_common",
-    Path(__file__).with_name("handoff-supervisor-launched-agent-session-environment-variable-names-common.py"))
+    "handoff_supervisor_launched_agent_session_environment_variable_names__common",
+    Path(__file__).with_name("handoff_supervisor_launched_agent_session_environment_variable_names__common.py"))
 launched_agent_session_environment = importlib.util.module_from_spec(_launched_agent_session_environment_spec)
 _launched_agent_session_environment_spec.loader.exec_module(launched_agent_session_environment)
 HANDOFF_SUPERVISOR_AGENT_NAME_ENVIRONMENT_VARIABLE = (
@@ -1196,7 +1196,7 @@ def agent_seat_github_token_unreadable_so_agent_seat_not_started_message_build(p
 
 def project_directory_for_working_directory(working_directory: Path) -> Path:
     """Return the harness project directory holding the worktree's sessions."""
-    return claude_code_session_transcript_lookup_and_text_search_common.project_directory_for_seat(working_directory, PROJECTS_ROOT)
+    return claude_code_session_transcript_lookup_and_text_search__common.project_directory_for_seat(working_directory, PROJECTS_ROOT)
 
 
 def substantive_turn_count_of_session_transcript(session_id: str, working_directory: Path) -> int:
@@ -1300,7 +1300,7 @@ def successor_initial_agent_instructions_line_naming_waiting_approval_walk_item(
     try:
         # Loaded here, not at import, so a copy of the supervisor without walk-me-through still starts.
         walk_finder = load_module_from_path(
-            "walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common", WALK_FINDER_PATH)
+            "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common", WALK_FINDER_PATH)
         parser = walk_finder.markdown_parser()
         walks = [walk for walk in walk_finder.unclosed_approval_walks_including_paused(walk_directory, parser)
                  if not walk[3]]
@@ -2619,11 +2619,11 @@ def handoff_supervisor_claude_ai_rename_save_as_remote_control_name_and_add_inst
         return successor_notice
     rename, failure = None, ""
     try:
-        transcript_path = claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcript_path_found_by_session_id(
+        transcript_path = claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcript_path_found_by_session_id(
             launched_session_id, settings.working_directory, PROJECTS_ROOT)
         rename = (remote_control_name_common.handoff_remote_control_name_save_when_transcript_custom_title_changed_and_return_rename(
             settings.agent, transcript_path) if transcript_path is not None else None)
-    except (OSError, claude_code_session_transcript_lookup_and_text_search_common.ClaudeCodeSessionTranscriptFoundInSeveralProjectDirectoriesError) as error:
+    except (OSError, claude_code_session_transcript_lookup_and_text_search__common.ClaudeCodeSessionTranscriptFoundInSeveralProjectDirectoriesError) as error:
         failure = HANDOFF_SUPERVISOR_CLAUDE_AI_RENAME_NOT_CHECKED_SUCCESSOR_NOTICE_TEMPLATE.format(
             agent_seat=settings.agent, error=error)
     try:
@@ -2749,7 +2749,7 @@ def successor_session_id_and_ignition_plan_without_conversation_tail(
     retiring_session_id is the session whose extraction failed, or None when no
     earlier session was recorded; occasion names when the supervisor started it.
     """
-    transcript_paths = (claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcript_paths_for_session_id_in_working_directory_project_directory_if_present_else_in_every_project_directory(
+    transcript_paths = (claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcript_paths_for_session_id_in_working_directory_project_directory_if_present_else_in_every_project_directory(
         retiring_session_id, settings.working_directory, PROJECTS_ROOT) if retiring_session_id else [])
     expected_path = (
         project_directory_for_working_directory(settings.working_directory)

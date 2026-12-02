@@ -153,8 +153,10 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with, a mark of a retired grade name read as the grade it maps to; then print the
 request line and one numbered line for each fix-later finding, "<n>. fix-later: `<path>:<line>`: <text>", its text
-joined onto one line; a nit is a fix-later finding, so it is printed as one, whether or not a fix-round fixed it,
-since no record on GitHub says which findings a fix-round settled. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+joined onto one line; a nit is a fix-later finding, so it is printed as one. A comment whose id a round record
+names as settled, a record matching the fix-round program's ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN on this
+pull request or one it replaces, among the records that program's round_records_in_force() keeps, is left out once its category mark is read: that program's --check names there
+only the findings a fix-round fixed, moved or showed do not hold. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -197,15 +199,15 @@ import sys
 from pathlib import Path
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 _put_back_spec = importlib.util.spec_from_file_location(
-    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+    "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
+    / "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common.py")
 put_back = importlib.util.module_from_spec(_put_back_spec)
 _put_back_spec.loader.exec_module(put_back)
 
@@ -226,7 +228,7 @@ new_shared_names_lister = load_script_beside_this_one("new-shared-names-in-chang
 PROGRAM = "scripts/" + Path(__file__).name
 REPOSITORY = "nedsnodes/nedsnodes"
 POSTING_PROGRAM_FILE_NAME = "merge-lane-pull-request-reviewer-review-post-and-read-back.py"
-REPLACES_READER_FILE_NAME = "pull-request-description-replaces-line-replaced-pull-request-chain-reader-common.py"
+REPLACES_READER_FILE_NAME = "pull_request_description_replaces_line_replaced_pull_request_chain_reader__common.py"
 FOLLOW_UP_REQUEST_LINE_START = "#follow_up_request"
 FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH = ("nn-systems/general-tools/pull-request-follow-up-request-from-merge-lane-2-message-save-and-"
                   "forked-subagent-brief-hand-over-user-prompt-submit-hook.py")
@@ -1294,7 +1296,8 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
                         key=lambda comment: comment["id"])
         comments = []
         for review in reviews:
-            comments += [{"path": comment["path"], "line": comment.get("line") or comment.get("original_line"),
+            comments += [{"id": comment["id"], "path": comment["path"],
+                          "line": comment.get("line") or comment.get("original_line"),
                           "body": comment["body"], "review": review["id"]}
                          for comment in inline if comment["pull_request_review_id"] == review["id"]]
             comments += [{**comment, "review": review["id"]}
@@ -1303,6 +1306,17 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
         raise StepFailed(f"GitHub's reviews of pull request {number} were not in the expected shape: "
                          f"{type(error).__name__}: {error}") from None
     return reviews, [{**comment, "pull_request": number} for comment in comments]
+
+
+def comment_ids_a_fix_round_settled(number, fix_round):
+    """The review comment ids that the pull request's round records in force, by fix_round's supersede rule,
+    name as settled."""
+    try:
+        records = fix_round.round_records_read_from_issue_comments(gh_api_pages(f"issues/{number}/comments"))
+    except AttributeError as error:
+        raise StepFailed(f"GitHub's comments on pull request {number} were not in the expected shape: "
+                         f"{type(error).__name__}: {error}") from None
+    return fix_round.finding_comment_ids_settled_by_round_records(records)
 
 
 def replaced_pull_request_numbers(number, description):
@@ -1349,6 +1363,12 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
     replaced_comments = []
     for replaced in replaced_pull_request_numbers(number, description):
         replaced_comments += merge_lane_2_reviews_and_their_comments(replaced, posting, account)[1]
+    # A replacement's first round records the findings it carried from a replaced pull request on the replacement,
+    # so every record is read for every comment. A later review that still wants a settled finding posts it again,
+    # as a comment of its own id, and that comment stays.
+    settled = set()
+    for pull_request in {number, *(comment["pull_request"] for comment in replaced_comments)}:
+        settled |= comment_ids_a_fix_round_settled(pull_request, posting.fix_round)
     write_block_by_hand = (
         "If merge-lane-2's reviews of the pull request hold a fix-later finding, which a review may name by a retired grade, "
         f"fix-next, fix-in-maintenance or file-for-later, write the block by hand at the end of "
@@ -1371,6 +1391,8 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                         f"with a category mark, such as **fix-later**, so its category cannot be read and no "
                         f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
                         f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
+                if comment.get("id") in settled:
+                    continue
                 category, text, _nit, dropped = marked
                 parsed.append({
                     "dropped": dropped,

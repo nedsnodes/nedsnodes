@@ -17,7 +17,7 @@ the seat-brief of each agent-seat, the `CLAUDE.local.md` at the root of each
 directory directly under `~/agents/`, skipping a directory that has none, such
 as a worktree; `~/.claude/CLAUDE.md`, the machine's global instructions;
 `~/.claude/agent-seat-terminal-captures/`, each agent-seat's terminal
-captures, which nn-systems/handoff/agent-seat-terminal-captures-common.py
+captures, which nn-systems/handoff/agent_seat_terminal_captures__common.py
 places there on the Mac only: on ned-box the handoff-supervisor writes them
 straight into the store's ned-box/agent-seat-terminal-captures/, so on
 ned-box this source is absent and has nothing to mirror; and
@@ -27,7 +27,7 @@ the Remote Control reconnect watcher's log directory on the Mac,
 such directory, because there the watcher writes into the log-store itself;
 and the reminder-cooldown's events on the Mac,
 `~/.local/state/claude/reminder-cooldown-events/`, which
-nn-systems/general-tools/reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py
+nn-systems/general-tools/reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py
 writes there on the Mac only, writing ned-box's straight into the store's
 ned-box/reminder-cooldown-events/.
 Git tracks none of these; for the Mac, the store's copy is the only one off
@@ -182,16 +182,16 @@ DESTINATION_ENVIRONMENT_VARIABLE = "TRANSCRIPT_MIRROR_DESTINATION"
 SOURCE_HOME_ENVIRONMENT_VARIABLE = "TRANSCRIPT_MIRROR_SOURCE_HOME"
 
 _agent_seat_terminal_captures_spec = importlib.util.spec_from_file_location(
-    "agent_seat_terminal_captures_common",
+    "agent_seat_terminal_captures__common",
     pathlib.Path(__file__).resolve().parents[1] / "nn-systems" / "handoff"
-    / "agent-seat-terminal-captures-common.py")
+    / "agent_seat_terminal_captures__common.py")
 agent_seat_terminal_captures = importlib.util.module_from_spec(_agent_seat_terminal_captures_spec)
 _agent_seat_terminal_captures_spec.loader.exec_module(agent_seat_terminal_captures)
 
 _reminder_cooldown_spec = importlib.util.spec_from_file_location(
-    "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log_common",
+    "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common",
     pathlib.Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "reminder-cooldown-show-or-hold-back-per-agent-session-and-events-log-common.py")
+    / "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py")
 reminder_cooldown = importlib.util.module_from_spec(_reminder_cooldown_spec)
 _reminder_cooldown_spec.loader.exec_module(reminder_cooldown)
 

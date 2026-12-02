@@ -1641,9 +1641,9 @@ with tempfile.TemporaryDirectory() as workspace:
             session = "handoff-threshold-hook-test-get-ready-while-deferred"
             get_ready_sessions.append(session)
             sent, asked, deferred = get_ready_files(session)
-            hook.handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_write(
+            hook.handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_write(
                 hook.HANDOFF_DIRECTORY, session,
-                hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+                hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
                     used_percentage=33.0, deferral_began_at=datetime.now(timezone.utc),
                     awaited_subagent_ids=[], awaited_background_task_ids=[],
                     awaited_work_is_unknown=False))
@@ -2454,7 +2454,7 @@ with tempfile.TemporaryDirectory() as workspace:
         # With no saved list, only work launched before the deferral began holds the handoff,
         # so the list's entries must carry their launch times from the transcripts.
         list_unknown_began = clock - timedelta(minutes=30)
-        list_unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+        list_unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
             used_percentage=40.0, deferral_began_at=list_unknown_began, awaited_subagent_ids=[],
             awaited_background_task_ids=[], awaited_work_is_unknown=True)
         late_spawn = dict(subagent_spawn_record("alatespawn"), timestamp=ten_minutes_ago)
@@ -2777,7 +2777,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
 
     def markers_of(session_id):
         return (hook.handoff_asked_marker_path(session_id),
-                hook.handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_path(
+                hook.handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_path(
                     hook.HANDOFF_DIRECTORY, session_id))
 
     def clear(session_id):
@@ -2928,7 +2928,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
 
     # With no saved list, work launched at the very moment the deferral began still counts.
     began = datetime(2026, 10, 28, 20, 12, tzinfo=timezone.utc)
-    unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+    unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
         used_percentage=40.0, deferral_began_at=began, awaited_subagent_ids=[],
         awaited_background_task_ids=[], awaited_work_is_unknown=True)
     check("with no saved list, work launched as the deferral began holds the handoff",
@@ -2940,7 +2940,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
     check("with no saved list, work launched after the deferral began does not hold it",
           not hook.awaited_work_still_in_flight(
               unknown_marker, hook.WorkInFlight(["a1"], [], launched_at_by_id={"a1": began + timedelta(seconds=1)})))
-    workflow_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+    workflow_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
         used_percentage=40.0, deferral_began_at=began, awaited_subagent_ids=[],
         awaited_background_task_ids=[], awaited_work_is_unknown=False, awaited_workflow_ids=["w1"])
     check("an awaited workflow still running holds the handoff",
@@ -2970,7 +2970,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
                            hook.WorkInFlight([], ["T"], launching_subagent_id_by_task_id={"T": "A"}),
                            argparse.Namespace(ceiling_used_percentage=65.0),
                            now=began)
-            owner_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_read(
+            owner_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_read(
                 Path(owner_workspace), "owner-off-list")
         finally:
             hook.HANDOFF_DIRECTORY = saved_handoff_directory

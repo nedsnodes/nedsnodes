@@ -58,13 +58,13 @@ _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_
 owner_file = load_module("worktree_owner_file_read_and_write", REPO_ROOT / "scripts" / "worktree-owner-file-read-and-write.py")
 recover_crashed_seats = load_module("recover_crashed_seats", REPO_ROOT / "scripts" / "recover-crashed-seats.py")
 headless = load_module(
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
 test_suite_runner = load_module("run_all_test_suites", REPO_ROOT / "scripts" / "run-all-test-suites.py")
 claude_cell = load_module("cold_read_claude_cell", REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-claude-cell.py")
-transcripts = load_module("claude_code_session_transcript_lookup_and_text_search_common",
-                          REPO_ROOT / "scripts" / "claude-code-session-transcript-lookup-and-text-search-common.py")
+transcripts = load_module("claude_code_session_transcript_lookup_and_text_search__common",
+                          REPO_ROOT / "scripts" / "claude_code_session_transcript_lookup_and_text_search__common.py")
 
 failures = []
 stopped_by_an_outside_cause = []
