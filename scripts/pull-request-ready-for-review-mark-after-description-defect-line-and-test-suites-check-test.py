@@ -911,7 +911,6 @@ def main():
         # Read before anything else waits on the runner, so only the program's cleanup can have
         # collected its exit status.
         reaped = [runner.returncode for runner in started]
-        time.sleep(2)
         check("the test runner's output reader failing to start stops and reaps the runner and "
               "raises that failure",
               raised == "MemoryError" and not marker.exists() and len(reaped) == 1
