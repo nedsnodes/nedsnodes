@@ -136,6 +136,7 @@ tmux_error_pattern = importlib.util.module_from_spec(_tmux_error_pattern_spec)
 _tmux_error_pattern_spec.loader.exec_module(tmux_error_pattern)
 LIVE_SET_WINDOW_SECONDS = records_reader.LIVE_SET_WINDOW_SECONDS
 RUN_LOG_FILE_NAME = records_reader.RUN_LOG_FILE_NAME
+RUN_LOG_FILE_NAME_OLDER_HYPHEN_FORM = records_reader.RUN_LOG_FILE_NAME_OLDER_HYPHEN_FORM
 BOOT_MATCH_TOLERANCE_SECONDS = records_reader.BOOT_MATCH_TOLERANCE_SECONDS
 describe_gap = records_reader.describe_gap
 read_supervisor_heartbeat = records_reader.read_supervisor_heartbeat

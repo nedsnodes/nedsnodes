@@ -824,7 +824,7 @@ RECORD_DIRECTORY_NAME = "design-to-main-record"
 # Forced writes do not spend the writer's counter.
 WRITE_TRAILER_FORCED = "forced"
 RUN_STATE_FILE_NAME = "design-to-main-run-state.json"
-USER_RULINGS_FILE_NAME = "design-to-main-component-user-rulings-log.md"
+USER_RULINGS_FILE_NAME = "design-to-main-component-user-rulings__log.md"
 # Evidence instance numbers start at one and span the run.
 EVIDENCE_DIRECTORY_NAME = "evidence"
 NOTES_FILE_NAME = "design-to-main-writer-notes-or-reviewer-findings.md"

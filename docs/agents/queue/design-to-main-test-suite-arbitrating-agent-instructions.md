@@ -12,7 +12,7 @@ Your counter is arbitrator-rulings, ceiling two per design version, incremented 
 
 ## What you receive
 
-Always the standard-package (§2) — the design, the design-contract, and the user-rulings file `<component's directory>/design-to-main-record/design-to-main-component-user-rulings-log.md`, whose latest ruling on a point governs — and a worktree of the whole topic branch. The state-package names the directory your `design-to-main-writer-notes-or-reviewer-findings.md` and your `design-to-main-state-exit-verdict-and-destination.json` go in, as `evidence-directory` (§2).
+Always the standard-package (§2) — the design, the design-contract, and the user-rulings file `<component's directory>/design-to-main-record/design-to-main-component-user-rulings__log.md`, whose latest ruling on a point governs — and a worktree of the whole topic branch. The state-package names the directory your `design-to-main-writer-notes-or-reviewer-findings.md` and your `design-to-main-state-exit-verdict-and-destination.json` go in, as `evidence-directory` (§2).
 
 In `test-suite-arbitrating`: the implementation-work-stream's last state-package and its files, and the test-work-stream's once tests have begun in this design version (§3.1). Entered from `implementation-reviewing`'s ceiling before the first implementation-write is accepted, there is no test-work-stream material to receive.
 

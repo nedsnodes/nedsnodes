@@ -488,7 +488,7 @@ with tempfile.TemporaryDirectory() as temporary:
     # boot. So every run that is not a dry run appends one line — the boot,
     # the stop, the verdict per seat — and a later run in the same boot reads
     # the stop back instead of deriving it. Precedent: the recovery tool's
-    # recover-crashed-seats-log.txt, ruled 2026-08-22.
+    # recover-crashed-seats__log.txt, ruled 2026-08-22.
 
     # The reader answers two questions, not one, because they come apart: a
     # degraded run leaves a line carrying no stop. "No stop" and "no earlier
@@ -510,6 +510,16 @@ with tempfile.TemporaryDirectory() as temporary:
     check("a line from another boot is not an earlier run in this one",
           restart.read_earlier_run_for_this_boot(handoffs, BOOT_AT) == (None, False),
           restart.read_earlier_run_for_this_boot(handoffs, BOOT_AT))
+
+    handoffs = root / "run-log-under-the-older-hyphen-name"
+    handoffs.mkdir(parents=True, exist_ok=True)
+    (handoffs / restart.RUN_LOG_FILE_NAME_OLDER_HYPHEN_FORM).write_text(run_log_entry() + "\n", encoding="utf-8")
+    check("a run in this boot logged under the run log's older -log.txt name is an earlier run, with its stop",
+          restart.read_earlier_run_for_this_boot(handoffs, BOOT_AT) == (STOP, True),
+          restart.read_earlier_run_for_this_boot(handoffs, BOOT_AT))
+    write_run_log_line(handoffs, run_log_entry(stop_at=STOP - timedelta(minutes=40)))
+    check("the older-named run log is read first, so its line for this boot wins over the current log's",
+          read_recorded_stop(handoffs) == STOP, read_recorded_stop(handoffs))
 
     handoffs = root / "run-log-malformed-only"
     write_run_log_line(handoffs, "not json at all")

@@ -144,9 +144,9 @@ try:
         check("both supervisor starts ran to their end in the pane", pane_dead,
               tmux(tmux_directory, "capture-pane", "-p", "-t", SEAT).stdout)
         check("each supervisor start opened its own terminal capture, named "
-              "<UTC start>-<agent-seat>-terminal-capture.log in the agent-seat's directory",
+              "<UTC start>-<agent-seat>-terminal__capture.log in the agent-seat's directory",
               len(capture_files) == 2
-              and all(path.name.endswith(f"-{SEAT}-terminal-capture.log") for path in capture_files),
+              and all(path.name.endswith(f"-{SEAT}-terminal__capture.log") for path in capture_files),
               str(capture_files))
         check("the first terminal capture holds what the pane showed during the first start: the "
               "supervisor's line naming the capture, and the agent's output",

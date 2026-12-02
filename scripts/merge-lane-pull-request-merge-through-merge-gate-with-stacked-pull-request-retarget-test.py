@@ -3272,7 +3272,7 @@ def main():
         check("a passing after-merge test run prints its SUMMARY and log directory, removes "
               "its worktree and exits 0",
               exit_code == 0 and RUNNER_PASSED_SUMMARY in output
-              and f"test-run-report.txt: {log_dir}" in output
+              and f"test-run__report.txt: {log_dir}" in output
               and "PASS scripts/some-test.py" not in output
               and f"removed the worktree {merge_commit_worktree}" in output
               and not merge_commit_worktree.exists()

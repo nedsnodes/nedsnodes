@@ -67,11 +67,13 @@ The list does not reach the places for documents pending approval, where agents 
 
 ## Filename suffixes
 
-* `-log`: a record of what a program or agent-session did, in time order.
-* `-report`: a finished account written for a reader, such as a reviewer's findings.
-* `-capture`: a verbatim copy of something seen, such as terminal output or a web page.
+* `__log`: a record of what a program or agent-session did, in time order.
+* `__report`: a finished account written for a reader, such as a reviewer's findings.
+* `__capture`: a verbatim copy of something seen, such as terminal output or a web page.
 * `__draft`: a document still being written, or a version of it frozen for reviewers to read; a cold-read-fast-read may read it, but no one has approved it yet.
-* `-analysis`: a study of data, with its method and conclusions.
+* `__analysis`: a study of data, with its method and conclusions.
+
+Older log-store files keep the hyphen forms `-log`, `-report`, `-capture` and `-analysis`, and are not renamed. A file with one of those hyphen forms is judged as if it had the double-underscore form, and a program that looks for files of one of these kinds by name matches both forms. A program that writes such a file uses the double-underscore form.
 
 A file with one of the five suffixes above whose extension is `.md`, `.txt`, `.log`, `.out`, `.err`, `.json`, `.jsonl` or `.patch` is a log, kept in the log-store and never in git, with two exceptions: a `<subject>__draft.md` file while it is pending approval, in `docs/drafts/` or a queue directory; and a GHI-MD, which is its GHI's substance even when it ends `-report`, such as `docs/issues/142-draft-md-prompt-research-report.md`. The log-store's `README.md`, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/README.md`, names the program or skill that owns each of its directories, and that owner names the files. A file with one of the five suffixes and the extension of code, settings or a picture, `.py`, `.sh`, `.js`, `.mjs`, `.cjs`, `.ts`, `.cts`, `.yml`, `.yaml`, `.toml`, `.png` or `.svg`, is not a log; such a file, and one whose extension neither list names, goes where this page's entry for its kind says.
 

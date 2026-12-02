@@ -1409,7 +1409,7 @@ def list_agent_seat_names_with_agent_session_records(agents_root: Path,
 
 def append_to_recovery_log(handoff_directory: Path, report: str):
     # Recovery changes state, so the original verdict may not be reconstructible later.
-    log_path = handoff_directory / "recover-crashed-seats-log.txt"
+    log_path = handoff_directory / "recover-crashed-seats__log.txt"
     try:
         handoff_directory.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
