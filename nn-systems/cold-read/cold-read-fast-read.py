@@ -715,9 +715,9 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
             timeout=COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as timeout:
         # run() hands ssh's stderr read so far to the exception as undecoded bytes.
-        captured_stderr = timeout.stderr or b""
-        if isinstance(captured_stderr, bytes):
-            captured_stderr = captured_stderr.decode("utf-8", errors="replace")
+        captured_stderr = (timeout.stderr or b"").decode("utf-8", errors="replace")
+        if captured_stderr and not captured_stderr.endswith("\n"):
+            captured_stderr += "\n"
         sys.stderr.write(text_with_ned_box_paths_rewritten_as_mac_mount_paths(captured_stderr))
         minutes = f"{COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS / 60:g}"
         report_place = cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(ned_box_target)

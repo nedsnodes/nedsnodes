@@ -197,6 +197,9 @@ elif behaviour == "`fail`":
     print("progress line")
     print("cold-read-agy-cell: cause: model-limit — quota")
     sys.exit(1)
+elif behaviour == "`wait`":
+    print("cold-read-agy-cell: waiting for an agy run slot", flush=True)
+    time.sleep(60)
 else:
     time.sleep(60)
 """
@@ -228,6 +231,14 @@ with tempfile.TemporaryDirectory() as scratch_name:
         time.monotonic() + 1)
     check("a launcher still running at the deadline is stopped, and gives no answer",
           answer_text is None and "time limit" in cause and time.monotonic() - started < 20, repr(cause))
+    captured = io.StringIO()
+    with contextlib.redirect_stderr(captured):
+        answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
+            launcher, "new-word-meaning-guess", "{TARGET_PATH} {REPORT_PATH}", "`wait`\n", scratch / "s",
+            time.monotonic() + 2)
+    check("a launcher stopped at the deadline while waiting for an agy run slot has its waiting line on stderr",
+          answer_text is None and "time limit" in cause
+          and "waiting for an agy run slot" in captured.getvalue(), repr((cause, captured.getvalue())))
     answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
         launcher, "new-word-meaning-guess", "{TARGET_PATH} {REPORT_PATH}", "`answer`\n", scratch / "d",
         time.monotonic() - 1)

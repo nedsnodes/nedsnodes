@@ -170,9 +170,9 @@ def print_failure(cause: str, stderr: str = "", stopped_while_printing: str = ""
         print(line)
     if cause:
         print(f"The fast read's last line: {cause}")
-    if stopped_while_printing:
-        print(f"The last line it had printed on standard error: {stopped_while_printing}")
     launcher_lines = cell_launcher_lines(stderr)
+    if stopped_while_printing and stopped_while_printing not in launcher_lines:
+        print(f"The last line it had printed on standard error: {stopped_while_printing}")
     for line in launcher_lines:
         print(line)
     if launcher_lines:

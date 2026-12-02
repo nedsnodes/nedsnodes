@@ -25,6 +25,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import threading
 import time
 import typing
 
@@ -180,16 +181,30 @@ def cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_o
                "--target", str(target), "--report", str(report), "--prompt-file", str(prompt_file)]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True)
+    # Each launcher line reaches stderr as it comes, so a caller that stops this read at its own time limit
+    # still sees what the launcher had printed, such as that it waits for an agy run slot; a launcher that
+    # exits 0 can still have warned, such as of a stray write.
+    lines = []
+
+    def relay_launcher_lines():
+        with process.stdout:
+            for line in process.stdout:
+                print(line, file=sys.stderr, end="" if line.endswith("\n") else "\n", flush=True)
+                lines.append(line)
+    relay = threading.Thread(target=relay_launcher_lines, daemon=True)
+    relay.start()
     try:
-        output, _ = process.communicate(timeout=remaining)
+        process.wait(timeout=remaining)
     except subprocess.TimeoutExpired:
         cell_common.stop_process_tree(process)
-        process.communicate()
+        relay.join()
         return None, (f"stopped at the time limit for checking new words, "
                       f"{NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS / 60:g} minutes")
-    # A launcher that exits 0 can still have warned, such as of a stray write, so its output always reaches stderr.
-    if output:
-        print(output, file=sys.stderr, end="" if output.endswith("\n") else "\n")
+    except BaseException:
+        cell_common.stop_process_tree(process)
+        raise
+    relay.join()
+    output = "".join(lines)
     if process.returncode != 0:
         lines = [line.strip() for line in output.splitlines() if line.strip()]
         causes = [line for line in lines if cell_common.CAUSE_PHRASE in line]
