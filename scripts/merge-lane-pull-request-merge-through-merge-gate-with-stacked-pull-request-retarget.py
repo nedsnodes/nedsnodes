@@ -1419,8 +1419,8 @@ def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_
     runner predates it.
 
     A merge into a base branch other than main can carry a runner older than the flag, which
-    would refuse it. runner_text is None for a runner that was not a regular file or could not
-    be read; it gets nothing, and its run reports why."""
+    would refuse it. runner_text is None for a runner that could not be read; it gets nothing,
+    and its run reports why."""
     flag = "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
     return (flag,) if runner_text is not None and flag in runner_text else ()
 
@@ -1511,26 +1511,27 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
               f"{head_tested[:12]}, the commit the head test "
               f"run passed on, so a suite runs only when both comparisons select it")
     worktree_runner = worktree / "scripts" / "run-all-test-suites.py"
-    # Only a regular file is read: reading a pipe or a device can block the merge program before
-    # the run. A runner that is missing, or not a regular file, is left to the run below, which
-    # reports it.
     worktree_runner_text = None
-    if worktree_runner.is_file():
-        try:
-            worktree_runner_text = worktree_runner.read_text(encoding="utf-8", errors="replace")
-        except OSError as error:
-            if len(compared_with) > 1:
-                print(f"comparing with {compared_with[0][:12]} alone after all: the test runner "
-                      f"at the merge commit, {worktree_runner}, could not be read to see whether "
-                      f"it compares with several commits ({error}), and an older one would keep "
-                      f"only the last one given, {compared_with[-1][:12]}")
-                compared_with = compared_with[:1]
-    if (len(compared_with) > 1 and worktree_runner_text is not None
-            and TEST_RUNNER_SOURCE_LINE_WHOSE_PRESENCE_SHOWS_THE_RUNNER_SELECTS_SUITES_SINCE_EVERY_COMMIT_GIVEN
-            not in worktree_runner_text):
-        print(f"comparing with {compared_with[0][:12]} alone after all: the test runner at the "
-              f"merge commit predates comparing with several commits, and would keep only the "
-              f"last one given, {compared_with[-1][:12]}")
+    runner_compares_with_several_commits_unknown_or_not_why = None
+    try:
+        worktree_runner_text = worktree_runner.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        runner_compares_with_several_commits_unknown_or_not_why = (
+            f"the test runner at the merge commit, {worktree_runner}, could not be read to see "
+            f"whether it compares with several commits ({error})")
+    else:
+        if (TEST_RUNNER_SOURCE_LINE_WHOSE_PRESENCE_SHOWS_THE_RUNNER_SELECTS_SUITES_SINCE_EVERY_COMMIT_GIVEN
+                not in worktree_runner_text):
+            runner_compares_with_several_commits_unknown_or_not_why = (
+                "the test runner at the merge commit predates comparing with several commits")
+    if len(compared_with) > 1 and runner_compares_with_several_commits_unknown_or_not_why:
+        print(f"selecting the nn-test-suites by changes since {compared_with[0][:12]} alone, "
+              f"not also since {compared_with[-1][:12]} as planned above: "
+              f"{runner_compares_with_several_commits_unknown_or_not_why}, and a runner that "
+              f"cannot would keep only the last commit given. {compared_with[0][:12]} is kept "
+              f"because it alone judges the suites a head test run leaves out, so no suite the "
+              f"merge could have changed is skipped; dropping {compared_with[-1][:12]} only runs "
+              f"more suites than needed. Nothing to do.")
         compared_with = compared_with[:1]
     # The merge is made with gh pr merge --merge, so the first parent is the branch before it.
     first_parent = f"{merge_commit}^1"
