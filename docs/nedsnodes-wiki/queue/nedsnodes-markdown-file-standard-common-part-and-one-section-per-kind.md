@@ -44,7 +44,7 @@ A seat-brief leaves out:
 - How the agent-seat was started, who asked for it, and the incidents behind its rules.
 - Facts about another agent-seat or a machine that change on their own, such as which agent-seat merges pull requests; the seat-brief names the document that holds them.
 
-A procedure of more than a few steps belongs in a skill or a program. When a skill or a program takes over a rule, the rule leaves the seat-brief in the same change.
+A procedure of more than a few steps belongs in a skill or a program. When a skill or a program takes over a rule, the rule leaves the seat-brief once that change merges to main.
 
 ## agent definition
 
