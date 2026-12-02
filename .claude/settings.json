@@ -218,6 +218,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/guard-hooks/subagent-and-background-command-description-without-task-or-walk-item-opening-refusal-hook.py",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "PostToolUse": [
