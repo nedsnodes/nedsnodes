@@ -50,7 +50,7 @@ WHAT IS KEPT. An entry is kept when any of these holds:
   that step keeps the folders of agent-sessions that can still be resumed.
 
 OUTPUT. Before each deletion, `deleting <folder>` on stdout, flushed, and the line
-`<UTC time><tab>deleting<tab><folder>`, the time written as 2026-12-02T07:30:00Z, appended to the deleted-folders log in the log-store,
+`<UTC time><tab>deleting<tab><folder>`, the time written as ISO 8601 to the second with a Z, appended to the deleted-folders log in the log-store,
 --deleted-folders-log-file, default
 /home/nedlern/nedsnodes-logs/tmp-and-reviewer-scratch-folders-deleted-log/ned-box.txt, so the
 log names every folder a run stopped part way may have deleted; then a summary line on stdout
