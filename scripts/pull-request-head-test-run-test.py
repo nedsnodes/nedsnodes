@@ -29,6 +29,7 @@ Prints one line per case and exits non-zero if any case fails.
 """
 
 import contextlib
+import functools
 import importlib.util
 import io
 import json
@@ -2075,32 +2076,42 @@ def run_cases_of_a_git_status_that_fails_after_a_warning(workspace: Path):
 
 
 def run_cases_without_a_temporary_directory_argument(workspace: Path):
-    fixture = Fixture(workspace / "without-a-temporary-directory-argument")
     runner = program.run_all_test_suites
-    # The fixture's own temporary directory becomes the parent the runner makes its log
-    # directories in when TMPDIR is unset, so the fixture's paths name where the run should be.
-    fixture.temporary = workspace / "home-cache-run-all-test-suites-temporary-log-directories"
-    # Stands in for /tmp, so a program that still used it would not write there.
-    system_temporary = workspace / "system-temporary-directory"
-    system_temporary.mkdir()
-    saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
-    saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
-    runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = fixture.temporary
-    tempfile.tempdir = str(system_temporary)
-    try:
-        result = fixture.run(temporary_directory_given=False)
-    finally:
-        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
-        tempfile.tempdir = saved_tempfile_tempdir
-        if saved_tmpdir is not None:
-            os.environ["TMPDIR"] = saved_tmpdir
-    record = fixture.record("ned-box")
-    check("with no --temporary-directory and TMPDIR unset, the run's directory is in the "
-          "parent the runner makes its own log directories in, on disk, not the tmpfs /tmp",
-          result.code == 0 and f"logs: {fixture.logs()} on ned-box" in (record or "")
-          and not any(system_temporary.iterdir()),
-          f"{result!r}\nrecord: {record}")
-
+    real_parent_function = runner.temporary_log_directories_parent_from_tmpdir_or_home_cache
+    # Each case names its platform, since the runner picks the parent by platform.
+    for platform, where in (("linux", "the parent the runner makes its own log directories in, "
+                                      "on disk, not the tmpfs /tmp"),
+                            ("darwin", "the system temp directory, which the OS clears")):
+        root = workspace / f"without-a-temporary-directory-argument-on-{platform}"
+        fixture = Fixture(root)
+        home_cache = root / "home-cache-run-all-test-suites-temporary-log-directories"
+        # Stands in for /tmp, so a program that still used it would not write there.
+        system_temporary = root / "system-temporary-directory"
+        system_temporary.mkdir()
+        expected, other = ((home_cache, system_temporary) if platform == "linux"
+                           else (system_temporary, home_cache))
+        # The fixture's paths name where the run should be.
+        fixture.temporary = expected
+        saved_parent = runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET
+        saved_tmpdir, saved_tempfile_tempdir = os.environ.pop("TMPDIR", None), tempfile.tempdir
+        runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = home_cache
+        runner.temporary_log_directories_parent_from_tmpdir_or_home_cache = functools.partial(
+            real_parent_function, platform)
+        tempfile.tempdir = str(system_temporary)
+        try:
+            result = fixture.run(temporary_directory_given=False)
+        finally:
+            runner.TEMPORARY_LOG_DIRECTORIES_PARENT_WHEN_TMPDIR_IS_UNSET = saved_parent
+            runner.temporary_log_directories_parent_from_tmpdir_or_home_cache = real_parent_function
+            tempfile.tempdir = saved_tempfile_tempdir
+            if saved_tmpdir is not None:
+                os.environ["TMPDIR"] = saved_tmpdir
+        record = fixture.record("ned-box")
+        check(f"on {platform}, with no --temporary-directory and TMPDIR unset, the run's "
+              f"directory is in {where}",
+              result.code == 0 and f"logs: {fixture.logs()} on ned-box" in (record or "")
+              and not (other.exists() and any(other.iterdir())),
+              f"{result!r}\nrecord: {record}")
 
 with tempfile.TemporaryDirectory() as temporary_directory:
     # Resolved, because the program resolves the paths it is given and the

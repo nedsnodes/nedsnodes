@@ -18,10 +18,10 @@ commit no origin branch holds (`git rev-list <branch> --not --remotes=origin` pr
 A subagent's worktree whose owner file names an agent-session of this agent-seat counts too.
 
 Silent, doing nothing, at a Stop that ends the agent's answer to a Stop hook, as
-nn-systems/general-tools/claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py
+nn-systems/general-tools/claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py
 says every Stop hook is; the next turn end pushes instead. Silent too when GIT_AUTHOR_NAME is unset, since no agent-seat is ending, and when no
 user attends the agent-session, as
-nn-systems/general-tools/agent-session-unattended-by-user-check-common.py says: a headless child
+nn-systems/general-tools/agent_session_unattended_by_user_check__common.py says: a headless child
 inherits the agent-seat's name, and its own turn end would push the same branches the agent-seat's
 turn end pushes, and would make the report its caller's answer.
 
@@ -38,9 +38,9 @@ because the branch then has no commit origin lacks; its failure line gives the c
 A push that succeeds gets a line too when it printed a line opening "pre-push: ", as a push that
 succeeds does only when the pre-push hook could not check the branch, when git printed that it ignored
 the pre-push hook because its file is not executable, and when an emergency stop, as
-nn-systems/skills/emergency-stop/emergency-stop-file-in-force-read-common.py reads it just before
+nn-systems/skills/emergency-stop/emergency_stop_file_in_force_read__common.py reads it just before
 that push, was in force and named another agent-seat as its coordinating one, or its state could
-not be read within the reader's READ_DEADLINE_SECONDS.
+not be read within the reader's READ_TIMEOUT_SECONDS.
 
 The git-redirecting variables, such as GIT_DIR, are removed from the hook's own environment
 before any git command, so each worktree's git reads that worktree.
@@ -53,7 +53,7 @@ tries again.
 
 ORDER WITH CATCH-UP. scripts/checkout-freshness-catch-up.py runs in the same Stop group, in parallel,
 and rebases a never-pushed branch. Each `git push` is made holding the checkout's lock from
-nn-systems/general-tools/branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py, which catch-up
+nn-systems/general-tools/branch_rebase_and_push_per_checkout_mutual_exclusion_lock__common.py, which catch-up
 holds from deciding the branch was never pushed until its rebase ends, so the push sends either the
 head before that decision, after which catch-up sees the branch pushed and leaves it, or the rebased
 head.
@@ -75,7 +75,7 @@ MAIN_BRANCH = "main"
 PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS = 170
 # Not loaded from a program of the pre-push hook, so that a missing or broken one, which lets a push
 # go on, does not stop this hook.
-MESSAGE_PREFIX = "pre-push: "
+PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX = "pre-push: "
 DRAFT_PULL_REQUEST_DESCRIPTION = (
     "Draft opened by the turn-end hook, "
     "nn-systems/general-tools/agent-seat-owned-nn-topic-branches-push-and-draft-pr-open-stop-hook.py, "
@@ -108,21 +108,21 @@ def load_module(name, path):
 worktree_owner_file = load_module(
     "worktree_owner_file_read_and_write", REPO_ROOT / "scripts" / "worktree-owner-file-read-and-write.py")
 stop_hooks_stay_silent_rule = load_module(
-    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 branch_lock = load_module(
-    "branch_rebase_and_push_per_checkout_mutual_exclusion_lock_common",
-    REPO_ROOT / "nn-systems" / "general-tools" / "branch-rebase-and-push-per-checkout-mutual-exclusion-lock-common.py")
+    "branch_rebase_and_push_per_checkout_mutual_exclusion_lock__common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "branch_rebase_and_push_per_checkout_mutual_exclusion_lock__common.py")
 attendance = load_module(
-    "agent_session_unattended_by_user_check_common",
-    REPO_ROOT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py")
+    "agent_session_unattended_by_user_check__common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check__common.py")
 git_redirecting_environment = load_module(
-    "git_redirecting_environment_variables_removal_common",
-    REPO_ROOT / "nn-systems" / "general-tools" / "git-redirecting-environment-variables-removal-common.py")
+    "git_redirecting_environment_variables_removal__common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "git_redirecting_environment_variables_removal__common.py")
 emergency_stop = load_module(
-    "emergency_stop_file_in_force_read_common",
-    REPO_ROOT / "nn-systems" / "skills" / "emergency-stop" / "emergency-stop-file-in-force-read-common.py")
+    "emergency_stop_file_in_force_read__common",
+    REPO_ROOT / "nn-systems" / "skills" / "emergency-stop" / "emergency_stop_file_in_force_read__common.py")
 
 
 class HookFailure(Exception):
@@ -167,7 +167,7 @@ def pre_push_hook_words(push_stderr):
         if line.startswith(("remote:", "To ")):
             break
         words.append(line)
-    if not any(line.startswith(MESSAGE_PREFIX)
+    if not any(line.startswith(PRE_PUSH_HOOK_MESSAGE_LINE_PREFIX)
                or line.startswith("hint: The '") and "pre-push' hook was ignored" in line for line in words):
         return ""
     return single_line("\n".join(words))
@@ -177,9 +177,9 @@ def emergency_stop_state_read_and_push_line_note_build(agent_seat):
     """What the line of a push about to be made says about the emergency stop, or None when no stop needs saying:
     a stop in force that does not name agent_seat as its coordinating agent-seat, an unreadable
     stop file, which counts as in force, or a stop state that could not be read.
-    The read has its own short deadline because a hung ned-box mount on the Mac would otherwise use
+    The read has its own short timeout because a hung ned-box mount on the Mac would otherwise use
     up the hook's budget and stop every push."""
-    state = emergency_stop.read_state_within_deadline(emergency_stop.emergency_stop_folder())
+    state = emergency_stop.emergency_stop_file_state_read_with_timeout(emergency_stop.emergency_stop_folder())
     if isinstance(state, emergency_stop.FolderUnreachable):
         return f"the emergency-stop state was unknown, because {state.error}"
     if isinstance(state, emergency_stop.Unreadable) or (
@@ -265,9 +265,10 @@ def branch_push_and_draft_open(worktree, branch, failures, deadline, agent_seat)
                                 deadline).stdout.strip() or branch
         stop_note = emergency_stop_state_read_and_push_line_note_build(agent_seat)
         if seconds_left(deadline) <= 0:
-            failures.append(f"branch {branch}: not pushed, because reading the emergency-stop state used up the "
-                            f"last of the hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} seconds; "
-                            f"the next turn end tries again.")
+            failures.append(f"branch {branch}: not pushed, because reading the emergency-stop state in "
+                            f"{emergency_stop.emergency_stop_folder()} used up the last of this turn-end push "
+                            f"hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} seconds; the hook tries "
+                            f"again at this agent-seat's next turn end.")
             error = OutOfTime("reading the emergency-stop state")
             error.reported = True
             raise error
@@ -328,7 +329,7 @@ def run(stdin_text, environment, default_directory, started=None):
             clone_directory, agent_seat, failures, deadline)
     except OutOfTime as error:
         failures.append(f"`{error}` did not finish within {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                        f"seconds, so no branch was pushed; the next turn end tries again.")
+                        f"seconds, so no branch was pushed; the hook tries again at this agent-seat's next turn end.")
         to_push = []
     for index, (worktree, branch) in enumerate(to_push):
         try:
@@ -338,11 +339,11 @@ def run(stdin_text, environment, default_directory, started=None):
             if not error.reported:
                 failures.append(
                     f"branch {branch}: `{error}` did not finish before the hook's {PUSH_AND_DRAFT_PR_OPEN_STOP_HOOK_BUDGET_SECONDS} "
-                    f"seconds ran out, so the hook stopped there. The next turn end tries again each "
-                    f"branch that still has commits origin lacks.")
+                    f"seconds ran out, so the hook stopped there. At this agent-seat's next turn end the hook "
+                    f"tries again each branch that still has commits origin lacks.")
             if not_tried:
                 failures.append(f"not tried this turn end, because the hook's time ran out: "
-                                f"{', '.join(not_tried)}; the next turn end tries them.")
+                                f"{', '.join(not_tried)}; the hook tries them at this agent-seat's next turn end.")
             break
     if not failures:
         return ""

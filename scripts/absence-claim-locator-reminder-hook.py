@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stop and SubagentStop hook: once per agent-session, remind an agent that
+"""Stop and SubagentStop hook: once per reminder-cooldown, remind an agent that
 has just told someone a file or record is gone, missing or cannot be found to
 run scripts/locate-file-copies-across-machines.py first.
 
@@ -23,14 +23,19 @@ code, quoted text and block quotes do not count.
 
 THE HOOK STAYS SILENT when any of these holds:
   - this Stop ends the agent's answer to a Stop hook's output (the shared
-    rule of nn-systems/general-tools/claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py);
+    rule of nn-systems/general-tools/claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py);
   - the agent searched this turn: it invoked the skill find-missing-file or
     find-info, or ran a Bash command naming one of find-info's search
     programs, SEARCH_PROGRAM_NAMES;
-  - this agent-session (for a subagent, this subagent) was already reminded:
-    agents remember the reminder for a while, so it comes once;
+  - the reminder-cooldown holds the reminder back, as
+    nn-systems/general-tools/reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py
+    decides for this agent-session, or for a subagent this subagent, under the
+    hook rule ID absence-claim-run-locator-before-saying-missing: it was shown
+    fewer tokens ago than the reminder-cooldown, or the agent answered it with
+    `knew` or `useless`. The reminder-cooldown is consulted only once every
+    other check would let the reminder through;
   - no user attends the agent-session, as
-    nn-systems/general-tools/agent-session-unattended-by-user-check-common.py
+    nn-systems/general-tools/agent_session_unattended_by_user_check__common.py
     decides, such as a headless `claude -p` child. The reminder would otherwise
     become the child's last words, which its caller reads as the answer;
   - a SubagentStop payload names no agent_transcript_path: the main
@@ -42,20 +47,22 @@ THE HOOK STAYS SILENT when any of these holds:
     error, is a fault.
 
 OUTPUT when it reminds: {"decision": "block", "reason": <reminder>}, which
-keeps the agent going with the reminder as its next instruction. At
+keeps the agent going with the reminder as its next instruction. The reminder
+ends with the reminder-cooldown's reply lines, the command that answers it. At
 SubagentStop the reminder also tells the subagent to end with its whole
 report again, because Claude Code hands the dispatching agent only the
 subagent's last message, and a reply to the reminder alone would replace the
 report.
 
 THE LOG gets one JSON line per triggering reply, whatever the outcome
-(reminded, locator_ran, already_reminded, headless), and one per internal
+(reminded, locator_ran, held_back_by_reminder_cooldown, held_back_by_reply,
+headless), and one per internal
 error, so precision can be rechecked from what the hook saw. On ned-box it is
 the log-store file LOG_STORE_FILE_ON_NED_BOX; elsewhere it is under
 ~/.local/state/claude/, for shipping to the log-store later, because a hook
 must not wait on ssh. NEDSNODES_ABSENCE_CLAIM_REMINDER_LOG overrides the
-path, and NEDSNODES_ABSENCE_CLAIM_REMINDER_STATE_DIRECTORY overrides where
-the once-per-session markers go.
+path. The reminder-cooldown keeps its own state and events, as its module
+says.
 
 A fault, such as a payload that is not a JSON object, a transcript that
 cannot be read or any exception: the error is logged as above, one line goes
@@ -65,7 +72,8 @@ is seen. Claude Code records a Stop or SubagentStop hook's exit 1 as a
 non-blocking error and still ends the turn. Exit 2 would continue the
 conversation, and a fault that recurs at every stop would then never let the
 agent stop. A log line that cannot be written is not a fault: the log is for
-rechecking precision, and the reminder still goes out. The hook then exits 0
+rechecking precision, and the reminder still goes out; so is a
+reminder-cooldown event that cannot be written. The hook then exits 0
 and puts the failure in its JSON output's systemMessage, which Claude Code
 shows the user; stderr at exit 0 is shown to no one.
 
@@ -86,27 +94,35 @@ from pathlib import Path
 
 # Every Stop hook obeys this rule first: see the module's docstring.
 _stop_hooks_stay_silent_rule_specification = importlib.util.spec_from_file_location(
-    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 stop_hooks_stay_silent_rule = importlib.util.module_from_spec(_stop_hooks_stay_silent_rule_specification)
 _stop_hooks_stay_silent_rule_specification.loader.exec_module(stop_hooks_stay_silent_rule)
 
 _agent_session_unattended_by_user_check_common_specification = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
+    "agent_session_unattended_by_user_check__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent-session-unattended-by-user-check-common.py")
-agent_session_unattended_by_user_check_common = importlib.util.module_from_spec(
+    / "agent_session_unattended_by_user_check__common.py")
+agent_session_unattended_by_user_check__common = importlib.util.module_from_spec(
     _agent_session_unattended_by_user_check_common_specification)
 _agent_session_unattended_by_user_check_common_specification.loader.exec_module(
-    agent_session_unattended_by_user_check_common)
+    agent_session_unattended_by_user_check__common)
 
 _claude_code_session_transcript_records_read_backward_common_specification = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_records_read_backward_common",
-    Path(__file__).resolve().with_name("claude-code-session-transcript-records-read-backward-common.py"))
-claude_code_session_transcript_records_read_backward_common = importlib.util.module_from_spec(_claude_code_session_transcript_records_read_backward_common_specification)
-_claude_code_session_transcript_records_read_backward_common_specification.loader.exec_module(claude_code_session_transcript_records_read_backward_common)
+    "claude_code_session_transcript_records_read_backward__common",
+    Path(__file__).resolve().with_name("claude_code_session_transcript_records_read_backward__common.py"))
+claude_code_session_transcript_records_read_backward__common = importlib.util.module_from_spec(_claude_code_session_transcript_records_read_backward_common_specification)
+_claude_code_session_transcript_records_read_backward_common_specification.loader.exec_module(claude_code_session_transcript_records_read_backward__common)
 
+_reminder_cooldown_specification = importlib.util.spec_from_file_location(
+    "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common",
+    Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
+    / "reminder_cooldown_show_or_hold_back_per_agent_session_and_events_log__common.py")
+reminder_cooldown = importlib.util.module_from_spec(_reminder_cooldown_specification)
+_reminder_cooldown_specification.loader.exec_module(reminder_cooldown)
+
+RULE_ID = "absence-claim-run-locator-before-saying-missing"
 SKILL_NAMES = ("find-missing-file", "find-info")
 # find-info's programs for a file, a past discussion and an approval.
 SEARCH_PROGRAM_NAMES = (
@@ -125,7 +141,6 @@ STATE_DIRECTORY_UNDER_HOME = (Path(".local") / "state" / "claude"
                               / "absence-claim-locator-reminder")
 LOG_FILE_NAME_ELSEWHERE = "absence-claim-locator-reminder-fires-mac.jsonl"
 LOG_ENVIRONMENT_VARIABLE = "NEDSNODES_ABSENCE_CLAIM_REMINDER_LOG"
-STATE_ENVIRONMENT_VARIABLE = "NEDSNODES_ABSENCE_CLAIM_REMINDER_STATE_DIRECTORY"
 REPLY_TEXT_LOGGED_CHARACTERS = 4000
 
 REMINDER_HEAD = (
@@ -143,8 +158,7 @@ REMINDER_TEMPLATE = REMINDER_HEAD + (
     "missing, and where it is.\n"
     "If the locator finds nothing, say where you looked, not that the file "
     "does not exist.\n"
-    "If your reply was not about a stored file or record, carry on; this "
-    "reminder comes once per session."
+    "If your reply was not about a stored file or record, carry on."
 )
 SUBAGENT_REMINDER_TEMPLATE = REMINDER_HEAD + (
     "The agent that dispatched you receives only your last message, so what "
@@ -154,8 +168,7 @@ SUBAGENT_REMINDER_TEMPLATE = REMINDER_HEAD + (
     "If the locator finds nothing, end with your whole report again, with "
     "that claim saying where you looked, not that the file does not exist.\n"
     "If your reply was not about a stored file or record, say so in one line, "
-    "then end with your whole report again, unchanged; this reminder comes "
-    "once per subagent."
+    "then end with your whole report again, unchanged."
 )
 
 # The pattern numbers are kept from the detector these were measured in, so
@@ -442,7 +455,7 @@ def is_human_or_parent_message(record):
 
 def read_turn(transcript_path):
     """Return (last reply text, locator ran this turn) for the transcript's last turn."""
-    records = claude_code_session_transcript_records_read_backward_common.records_from_newest_boundary_to_end(transcript_path, is_human_or_parent_message)
+    records = claude_code_session_transcript_records_read_backward__common.records_from_newest_boundary_to_end(transcript_path, is_human_or_parent_message)
     start = 0
     for index in range(len(records) - 1, -1, -1):
         if is_human_or_parent_message(records[index]):
@@ -485,11 +498,6 @@ def log_path(environment, home):
     return home / STATE_DIRECTORY_UNDER_HOME / LOG_FILE_NAME_ELSEWHERE
 
 
-def state_directory(environment, home):
-    override = environment.get(STATE_ENVIRONMENT_VARIABLE)
-    return Path(override) if override else home / STATE_DIRECTORY_UNDER_HOME
-
-
 def append_log_line(path, entry):
     """Append entry to the log at path; return None, or why it could not be written."""
     try:
@@ -499,18 +507,6 @@ def append_log_line(path, entry):
     except OSError as error:
         return f"{type(error).__name__}: {error}"
     return None
-
-
-def claim_once_per_session(directory, key):
-    """True for the first caller with this key; the marker file is the claim."""
-    safe_key = re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:200] or "unknown-session"
-    directory.mkdir(parents=True, exist_ok=True)
-    try:
-        with open(directory / f"{safe_key}.reminded", "x", encoding="utf-8") as marker:
-            marker.write(datetime.now(timezone.utc).isoformat() + "\n")
-    except FileExistsError:
-        return False
-    return True
 
 
 def run(stdin_text, environment, home, now):
@@ -537,15 +533,18 @@ def run(stdin_text, environment, home, now):
     session_key = str(payload.get("session_id") or "unknown-session")
     if event == "SubagentStop":
         session_key += "-" + str(payload.get("agent_id") or "unknown-agent")
-    headless = agent_session_unattended_by_user_check_common.agent_session_unattended_by_user(environment)
+    headless = agent_session_unattended_by_user_check__common.agent_session_unattended_by_user(environment)
+    cooldown_failure = None
     if headless:
         outcome = "headless"
     elif locator_ran:
         outcome = "locator_ran"
-    elif claim_once_per_session(state_directory(environment, home), session_key):
-        outcome = "reminded"
     else:
-        outcome = "already_reminded"
+        decision = reminder_cooldown.reminder_cooldown_show_or_hold_back(
+            RULE_ID, session_key, Path(transcript_path).expanduser(), now=now,
+            environment=environment, home=home)
+        cooldown_failure = decision.events_log_failure
+        outcome = "reminded" if decision.outcome == reminder_cooldown.SHOWN else decision.outcome
     path = log_path(environment, home)
     log_failure = append_log_line(path, {
         "time": now.isoformat(),
@@ -561,15 +560,24 @@ def run(stdin_text, environment, home, now):
     if outcome == "reminded":
         matched = ", ".join(f'"{phrase}"' for _, phrase in matches[:3])
         template = SUBAGENT_REMINDER_TEMPLATE if event == "SubagentStop" else REMINDER_TEMPLATE
-        output.update({"decision": "block", "reason": template.format(matched=matched)})
+        output.update({"decision": "block", "reason": template.format(matched=matched)
+                       + reminder_cooldown.reminder_cooldown_knew_or_useless_reply_command_lines_build(
+                           RULE_ID, session_key, for_subagent=event == "SubagentStop")})
+    reached = ("The reminder to run the locator was still sent to the agent."
+               if outcome == "reminded" else "No reminder was due, so none was sent to the agent.")
+    problems = []
     if log_failure:
-        reached = ("The reminder to run the locator was still sent to the agent."
-                   if outcome == "reminded" else "No reminder was due, so none was sent to the agent.")
-        output["systemMessage"] = (
-            f"absence-claim-locator-reminder-hook: the outcome {outcome!r} of checking the last "
-            f"reply was not logged to {path}: {log_failure}. {reached} A recheck of the hook's "
-            f"precision will miss this reply; make {path} a file that can be written, or set "
-            f"{LOG_ENVIRONMENT_VARIABLE} to one.")
+        problems.append(
+            f"the outcome {outcome!r} of checking the last reply was not logged to {path}: "
+            f"{log_failure}. {reached} A recheck of the hook's precision will miss this reply; make "
+            f"{path} a file that can be written, or set {LOG_ENVIRONMENT_VARIABLE} to one.")
+    if cooldown_failure:
+        problems.append(
+            f"{cooldown_failure}. {reached} The reminder-cooldown's weekly count will miss this "
+            f"{'showing' if outcome == 'reminded' else 'held-back trigger'}; make that file one that can "
+            f"be written, or set {reminder_cooldown.EVENTS_FILE_ENVIRONMENT_VARIABLE} to one.")
+    if problems:
+        output["systemMessage"] = "absence-claim-locator-reminder-hook: " + " Also, ".join(problems)
     return json.dumps(output, ensure_ascii=False) if output else None
 
 

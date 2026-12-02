@@ -164,13 +164,16 @@ class PreTrustSandbox:
         supervisor = self.home / "Projects" / "nedsnodes" / "nn-systems" / "handoff" / "handoff-supervisor.py"
         supervisor.parent.mkdir(parents=True)
         supervisor.write_text("", encoding="utf-8")
-        # has-session answers "no session" so the launch proceeds on the
-        # seat's own socket; new-session records its argv and returns,
+        # has-session answers "no session" until a new-session has run, so
+        # the launch proceeds on the seat's own socket and then finds the
+        # session it started; new-session records its argv and returns,
         # without running the pane command — the seat's own contents are
         # another suite's subject (launch-claude-mac-test.py).
         write_stub(self.stubs, "tmux",
                    'for argument in "$@"; do\n'
-                   '  case "$argument" in (has-session) exit 1;; esac\n'
+                   '  case "$argument" in (has-session) '
+                   '[ -e "$PRE_TRUST_CAPTURES/tmux-session-created" ]; exit $?;; '
+                   '(new-session) : > "$PRE_TRUST_CAPTURES/tmux-session-created";; esac\n'
                    'done\n'
                    'printf \'%s\\n\' "$@" '
                    '>> "$PRE_TRUST_CAPTURES/tmux-argv.txt"\n'

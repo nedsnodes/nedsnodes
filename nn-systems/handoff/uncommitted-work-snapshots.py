@@ -87,7 +87,9 @@ MODULE_PATH = Path(__file__).resolve()
 
 RESTORED_BRANCH_NAME_PREFIX = "restored-"
 RESTORE_COMMIT_MESSAGE_TEMPLATE = "Restore work from {ref}"
-# scripts/clean-worktrees.py finds the tasks restore opens by these two.
+# scripts/clean-worktrees.py finds the tasks restore opens by these two, and
+# nn-systems/handoff/handoff-task-list-close-keep-or-move-answers-check-and-apply.py refuses to
+# move such a task into a GHI by the first.
 RESTORED_BRANCH_TASK_SUBJECT_PREFIX = "Restored branch "
 RESTORED_BRANCH_TASK_DESCRIPTION_RESTORE_COMMIT_LINE_PREFIX = "Restore commit: "
 # The key the first prompt's list reads, TASK_HELD_BRANCHES_METADATA_KEY of
@@ -107,15 +109,15 @@ class WorkSnapshotError(Exception):
 
 
 _git_machine_readable_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[2] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_machine_readable_output = importlib.util.module_from_spec(_git_machine_readable_output_spec)
 _git_machine_readable_output_spec.loader.exec_module(git_machine_readable_output)
 _agent_seat_task_list_spec = importlib.util.spec_from_file_location(
-    "agent_seat_task_list_new_pending_task_write_common",
+    "agent_seat_task_list_new_pending_task_write__common",
     Path(__file__).resolve().parents[2] / "nn-systems" / "general-tools"
-    / "agent-seat-task-list-new-pending-task-write-common.py")
+    / "agent_seat_task_list_new_pending_task_write__common.py")
 agent_seat_task_list = importlib.util.module_from_spec(_agent_seat_task_list_spec)
 _agent_seat_task_list_spec.loader.exec_module(agent_seat_task_list)
 

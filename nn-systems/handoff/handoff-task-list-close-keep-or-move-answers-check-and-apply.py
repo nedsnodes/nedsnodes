@@ -24,7 +24,9 @@ THE ANSWERS, one line per task in the answers file; a line that opens with `#` i
 
 A task that is a question waiting on the user, a commitment to him, or a user-ruling not yet
 carried out is answered CLOSE only when its work is done. The program refuses `CLOSE
-not-needed` for a task whose subject marks it as an approval-walk's unanswered question.
+not-needed` for a task whose subject marks it as an approval-walk's unanswered question, and
+refuses MOVE for a task `uncommitted-work-snapshots.py restore` opened, because
+scripts/clean-worktrees.py closes that task on the task list and would never close a GHI.
 
 WHAT EACH ANSWER DOES. CLOSE marks the task completed, recording the answer in its metadata, so
 the writer's prune copies it to the log-store and removes it. KEEP changes nothing. MOVE groups
@@ -33,7 +35,9 @@ from origin/main: `edit` after adding each task, as a paragraph with no heading 
 heading "Provisional additions (not yet vetted by the user)", or `create` on a new GHI-MD. The
 added text holds no date, so a `create` that filed the issue and stopped before its pull request
 is resumed, not refused, by the next session-handoff that moves the same tasks under the same
-title. Only when that run exits 0
+title. Not handled: a filing that stopped before its pull request while this program's added text
+still held the session-handoff's date; ghi-issue-write.py refuses that one as already being
+filed, so finish it by hand. Only when that run exits 0
 and ghi-issue-write.py's result line names the pull request it opened are the
 moved tasks marked completed and replaced by one task, "Rerun ghi-issue-write.py for GHI <number>", whose prerequisites wait on that pull request
 merging, because the GHI does not show the text until the rerun after the merge. A failed move
@@ -78,11 +82,18 @@ def _load_module_by_path(module_name: str, path: Path):
 due_task_hook = _load_module_by_path(
     "agent_seat_due_task_raise_hook", REPOSITORY_ROOT / "scripts" / "agent-seat-due-task-raise-hook.py")
 new_task_write = _load_module_by_path(
-    "agent_seat_task_list_new_pending_task_write_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-new-pending-task-write-common.py")
+    "agent_seat_task_list_new_pending_task_write__common",
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py")
+work_snapshots = _load_module_by_path(
+    "uncommitted_work_snapshots", REPOSITORY_ROOT / "nn-systems" / "handoff" / "uncommitted-work-snapshots.py")
 task_file_rewrite = _load_module_by_path(
-    "agent_seat_task_list_task_file_rewrite_common",
-    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
+    "agent_seat_task_list_task_file_rewrite__common",
+    REPOSITORY_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_task_file_rewrite__common.py")
+# The section's bounds come from the merge-lane's own check, so the tasks land where it looks for them.
+provisional_additions_check = _load_module_by_path(
+    "merge_lane_ghi_md_edit_provisional_additions_only_check",
+    REPOSITORY_ROOT / "scripts"
+    / "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.py")
 
 GHI_ISSUE_WRITE_RELATIVE_PATH = Path("scripts") / "ghi-issue-write.py"
 # Covers ghi-issue-write.py's gh and git calls other than its adjudication and its push, which
@@ -90,12 +101,15 @@ GHI_ISSUE_WRITE_RELATIVE_PATH = Path("scripts") / "ghi-issue-write.py"
 GHI_ISSUE_WRITE_OTHER_CALLS_SECONDS = 900
 GIT_TIMEOUT_SECONDS = 120
 GITHUB_REPOSITORY = due_task_hook.GITHUB_REPOSITORY
-PROVISIONAL_ADDITIONS_HEADING = "## Provisional additions (not yet vetted by the user)"
+PROVISIONAL_ADDITIONS_HEADING = provisional_additions_check.PROVISIONAL_HEADING
 ANSWER_METADATA_KEY = "handoff_task_list_answer"
 RERUN_TASK_SUBJECT_TEMPLATE = "Rerun ghi-issue-write.py for GHI {number}"
 # The openings of the blocks ghi-issue-write.py's report_open_ruling_questions prints last.
 RULING_QUESTION_BLOCK_FIRST_LINE = re.compile(
-    r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide-agent thinks |could not read ghi-guide-agent's questions)")
+    r"^(?:(?:Filed|Edited) GHI \d+\. ghi-guide-agent thinks "
+    r"|GHI \d+ was not fully (?:filed|edited): |This run filed no GHI: "
+    r"|Whether this run filed a GHI is unknown: "
+    r"|could not read ghi-guide-agent's questions)")
 # walk-me-through SKILL.md files an unanswered question as a task under this subject.
 UNANSWERED_WALK_QUESTION_SUBJECT = re.compile(r"^Open Walk .*\bQuestion:")
 
@@ -242,6 +256,15 @@ def parse_answers(text: str, tasks: dict, needing: list) -> "tuple[dict, list, l
                             "answered it, and until then KEEP or MOVE")
             refused_ids.add(task_id)
             continue
+        if (parsed.word == MOVE and str(tasks[task_id].get("subject", "")).startswith(
+                work_snapshots.RESTORED_BRANCH_TASK_SUBJECT_PREFIX)):
+            problems.append(f"line {line_number} of the answers file was refused, because task {task_id} "
+                            "is a restored branch's task, which scripts/clean-worktrees.py closes on "
+                            "this task list once its restore commit is on main or on no branch, and a "
+                            "GHI it would never close: answer it KEEP, or CLOSE done if its branch is "
+                            "already merged or deleted")
+            refused_ids.add(task_id)
+            continue
         answers[task_id] = parsed
     for task_id in needing:
         if task_id not in answers and task_id not in refused_ids:
@@ -289,28 +312,49 @@ def run_command(command, cwd, timeout):
 
 
 def task_section_markdown(task_id: str, task: dict, agent_seat: str, heading_level=None) -> str:
-    """The task's text; under a heading of `heading_level`, or, with None, opening with a bold line,
-    because the merge-lane's provisional-additions check refuses any added heading."""
-    description = str(task.get("description") or "").strip()
+    """The task's text; under a heading of `heading_level`, or, with None, opening with a bold line
+    and with the description indented as a code block, because the merge-lane's
+    provisional-additions check refuses any added heading or link reference definition, and a
+    description may hold either."""
+    description = str(task.get("description") or "")
+    # A new GHI's description is trimmed whole, because its text sets the filing's pairing key,
+    # and a retried filing must make the key its first run made.
+    if heading_level:
+        description = description.strip()
+    description = description.strip("\n") if description.strip() else ""
     name = f"Task #{task_id} of agent-seat {agent_seat}: {single_line(task.get('subject', ''))}"
+    if description and not heading_level:
+        description = "\n".join("    " + line if line else line for line in description.splitlines())
     return ((f"{heading_level} {name}" if heading_level else f"**{name}**") + "\n\n"
             "Moved here from that agent-seat's task list at a session-handoff.\n\n"
             + (description + "\n" if description else ""))
 
 
 def ghi_md_with_tasks_added(text: str, sections: list) -> str:
-    """The GHI-MD with each task section added under the provisional additions heading."""
-    body = text.rstrip("\n") + "\n"
-    if PROVISIONAL_ADDITIONS_HEADING not in body.splitlines():
-        body += "\n" + PROVISIONAL_ADDITIONS_HEADING + "\n"
-        return body + "".join("\n" + section for section in sections)
-    lines = body.splitlines(keepends=True)
-    start = lines.index(PROVISIONAL_ADDITIONS_HEADING + "\n")
-    end = next((index for index in range(start + 1, len(lines)) if lines[index].startswith("## ")), len(lines))
-    insertion = "".join("\n" + section for section in sections)
-    before = "".join(lines[:end]).rstrip("\n") + "\n"
-    after = "".join(lines[end:])
-    return before + insertion + ("\n" + after if after else "")
+    """The GHI-MD with each task section added at the end of its provisional additions section, as
+    the merge-lane's provisional-additions check bounds it. Every line of `text` is kept as it is,
+    blank lines included, because that check refuses an edit that changes a line outside the
+    section. Raises MoveFailed when that check cannot parse the GHI-MD or finds the heading more
+    than once."""
+    insertion = "".join("\n" + section for section in sections).split("\n")
+    # The check counts blank lines at the insertion's end as outside the section, and a section
+    # whose description is empty ends in one.
+    while insertion and not insertion[-1].strip(" \t"):
+        insertion.pop()
+    try:
+        section = provisional_additions_check.provisional_section(
+            provisional_additions_check.markdown_parser(), text, "tip of main")
+    except provisional_additions_check.Stopped as error:
+        raise MoveFailed(str(error)) from error
+    if isinstance(section, str):
+        raise MoveFailed(section)
+    lines, _headings, _definitions, start, end = section
+    if start is None:
+        # The new section goes before the file's trailing blank lines, which the check counts
+        # as outside it.
+        end = next((index + 1 for index in range(len(lines) - 1, -1, -1) if lines[index].strip(" \t")), 0)
+        insertion = ["", PROVISIONAL_ADDITIONS_HEADING] + insertion
+    return "\n".join(lines[:end] + insertion + lines[end:])
 
 
 def new_ghi_md(title: str, sections: list, agent_seat: str) -> str:
@@ -323,8 +367,10 @@ def ghi_issue_write_module():
     return _load_module_by_path("ghi_issue_write", REPOSITORY_ROOT / GHI_ISSUE_WRITE_RELATIVE_PATH)
 
 
-def ghi_issue_write_timeout_seconds() -> float:
-    module = ghi_issue_write_module()
+def ghi_issue_write_timeout_seconds(writer_path: Path) -> float:
+    """The limit for one run of the ghi-issue-write.py at writer_path, from that copy's own limits,
+    since a checkout behind main can hold older ones."""
+    module = _load_module_by_path("ghi_issue_write_that_runs", writer_path)
     return (module.ADJUDICATION_TIMEOUT_SECONDS + module.push_time_limit_seconds(os.environ)
             + GHI_ISSUE_WRITE_OTHER_CALLS_SECONDS)
 
@@ -387,21 +433,27 @@ def move_tasks_into_ghi(target, task_ids, tasks, agent_seat, now, repository_roo
             path = worktree / "handoff-task-list-moved-tasks-new-ghi.md"
             path.write_text(new_ghi_md(target, sections, agent_seat), encoding="utf-8")
             command = [sys.executable, str(worktree / GHI_ISSUE_WRITE_RELATIVE_PATH), "create", str(path)]
-        completed = run_command(command, worktree, ghi_issue_write_timeout_seconds())
+        completed = run_command(command, worktree,
+                                ghi_issue_write_timeout_seconds(worktree / GHI_ISSUE_WRITE_RELATIVE_PATH))
         said = (completed.stdout or "") + "\n" + (completed.stderr or "")
+        ruling_question = ruling_question_lines(completed.stdout)
+        # Kept whole, apart from the cut excerpt, so a ruling question for the user survives a failed move.
+        also_said = ("\nBefore it failed, scripts/ghi-issue-write.py printed this question for the user; "
+                     f"do what it says:\n{ruling_question}" if ruling_question else "")
         if completed.returncode != 0:
-            raise MoveFailed(f"ghi-issue-write.py exited {completed.returncode}: {single_line(said)[:1500]}")
+            raise MoveFailed(f"scripts/ghi-issue-write.py exited {completed.returncode}: {single_line(said)[:1500]}"
+                             + also_said)
         result = ghi_issue_write_module().issue_and_pull_request_from_result_line(completed.stdout)
         if result is None or result[1] is None:
-            raise MoveFailed("ghi-issue-write.py exited 0 but its result line names no pull request it "
-                             f"opened: {single_line(said)[:1500]}")
+            raise MoveFailed("scripts/ghi-issue-write.py exited 0 but its result line names no pull request it "
+                             f"opened: {single_line(said)[:1500]}" + also_said)
         number, pull_request = result
         if isinstance(target, int):
             rerun = f"scripts/ghi-issue-write.py edit {relative}"
         else:
             rerun = f"scripts/ghi-issue-write.py create {landed_path_of_new_ghi_md(number, target, path.name)}"
         return {"ghi": number, "pull_request": pull_request, "rerun_command": rerun,
-                "ruling_question": ruling_question_lines(completed.stdout)}
+                "ruling_question": ruling_question}
     finally:
         run_command(["git", "worktree", "remove", "--force", str(worktree)], repository_root, GIT_TIMEOUT_SECONDS)
         shutil.rmtree(parent, ignore_errors=True)
@@ -464,7 +516,7 @@ def carry_out_answers(answers: dict, tasks: dict, list_directory: Path, agent_se
                 report.append(f"task {task_id} is moved into GHI {move['ghi']} but could not be closed: {error}")
         report.append(f"tasks {', '.join(task_ids)} moved into GHI {move['ghi']} by pull request "
                       f"{move['pull_request']}; task #{rerun_id} reruns ghi-issue-write.py once it merges"
-                      + (f". ghi-issue-write.py also said: {single_line(move['ruling_question'])}"
+                      + (f". ghi-issue-write.py also said:\n{move['ruling_question']}"
                          if move.get("ruling_question") else ""))
     return report
 

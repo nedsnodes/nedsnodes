@@ -5,22 +5,18 @@ adopt_passing_recordings_that_match_the_checkout(), the way merge-lane-2 uses th
 Each case builds a scratch repository whose one suite reads two files, and runs the
 real runner as a subprocess on worktrees of it, the way merge-lane-2's head test runs
 and its merge program do: selecting by one store, with each pull request's run saving
-either into that store, as before, or into a directory of its own whose recordings
-the merge adopts. The case that reproduces the stale recording: pull request X changes
-one file the suite reads and merges; pull request Z, built on main before X merged,
-changes the other file and is then tested, and never merges; then pull request A,
-on main after X, is tested. When every run saves into the store, Z's run replaces X's
-recording, and A's run selects the suite because its recording read another copy of a
-file than the checkout holds. When runs save apart and the merge adopts, A's run leaves
-the suite out. The after-merge test run selects by another store, which head test runs
-never write: its stale recording selects the suite on the merge commit, where X's head
-test run passed it on the same files, until the merge adopts the store's matching
-recording into it; a suite that reads a file which differs since the commit the run
-selects since stays selected. A head test run given the after-merge test run's directory
-read-only leaves out a suite whose recording there matches the checkout, while the store
-still holds an outdated one, as the store does until that run ends; a recording there that
-does not match, and a directory that is missing or cannot be read, leave the selection as
-the store makes it, and the directory is never written.
+either into that store or into a directory of its own whose recordings the merge adopts.
+Pull request X changes one file the suite reads and merges; pull request Z, built on main
+before X merged, changes the other file and is then tested, and never merges; then pull
+request A, on main after X, is tested. Whether every run saves into the store, where Z's
+recording joins X's, or runs save apart and the merge adopts, A's run leaves the suite out.
+The after-merge test run selects by another store, which head test runs never write: its
+outdated recording selects the suite on the merge commit, where X's head test run passed it
+on the same files, until the merge adopts the store's matching recording into it. A head
+test run given the after-merge test run's directory read-only leaves out a suite whose
+recording there matches the checkout, while the store holds only an outdated one; a
+recording there that does not match, and a directory that is missing or cannot be read,
+leave the selection as the store makes it, and the directory is never written.
 
 Run: python3 scripts/run-all-test-suites-recordings-saved-apart-then-adopted-when-they-match-the-merge-commit-test.py   (exit 0 = all passed)
 """
@@ -83,6 +79,29 @@ sys.exit(program.main())
 STRACE_UNUSABLE_DRIVER = STRACE_ANSWER_DRIVER_TEMPLATE.replace("ANSWER", "None")
 STRACE_USABLE_DRIVER = STRACE_ANSWER_DRIVER_TEMPLATE.replace("ANSWER", repr("/usr/bin/strace"))
 
+# Runs the runner with every listing under UNREADABLE refused, as an unreadable directory
+# refuses it; mode bits would not, for a process that reads through them, such as root's.
+LISTING_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE = r'''
+import importlib.util, os, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+unreadable = os.path.realpath(UNREADABLE)
+real_listdir = os.listdir
+
+def listdir_refusing_under_unreadable(path="."):
+    resolved = os.path.realpath(path)
+    if resolved == unreadable or resolved.startswith(unreadable + os.sep):
+        print(f"injected listing refusal: {path}", file=sys.stderr)
+        raise PermissionError(13, "Permission denied", str(path))
+    return real_listdir(path)
+
+os.listdir = listdir_refusing_under_unreadable
+sys.exit(program.main(arguments))
+'''
+
 # Runs the runner with its save failing and, right after the run reads a recording, another
 # run's save replacing that file.
 SAVE_FAILS_AFTER_ANOTHER_RUN_SAVES_DRIVER = r'''
@@ -92,24 +111,57 @@ spec = importlib.util.spec_from_file_location("run_all_test_suites", program_pat
 program = importlib.util.module_from_spec(spec)
 sys.argv = [program_path, *arguments]
 spec.loader.exec_module(program)
-real_load_recording_and_identity = program.load_recording_and_identity
+real_load = program.recordings_of_suite_newest_first_with_files_and_identities
 replaced = []
 
 def load_then_another_run_saves(directory, suite):
-    found = real_load_recording_and_identity(directory, suite)
-    if not replaced and found[0] is not None:
+    found = real_load(directory, suite)
+    if not replaced and found:
         replaced.append(directory)
-        target = program.recording_file_for(directory, suite)
+        target = found[0][1]
         newer = target.with_name(target.name + ".newer")
-        newer.write_text(target.read_text())
+        newer.write_text(target.read_text() + " ")
         os.replace(newer, target)
     return found
 
-def save_fails(directory, recording):
+def save_fails(directory, recording, checkout):
     raise OSError("injected save failure")
 
-program.load_recording_and_identity = load_then_another_run_saves
+program.recordings_of_suite_newest_first_with_files_and_identities = load_then_another_run_saves
 program.save_recording = save_fails
+sys.exit(program.main(arguments))
+'''
+
+# Runs the runner with each save's removal of other recordings reporting one it could not remove.
+REMOVAL_AFTER_SAVE_FAILS_DRIVER = r'''
+import importlib.util, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+program.remove_other_recordings_matching_the_checkout_then_the_oldest = (
+    lambda directory, saved, checkout: ["injected: an older recording could not be removed"])
+sys.exit(program.main(arguments))
+'''
+
+# Runs the runner with its save failing, and the removal after it failing before it starts.
+SAVE_AND_REMOVAL_FAIL_DRIVER = r'''
+import importlib.util, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+
+def save_fails(*arguments):
+    raise OSError("injected save failure")
+
+def lock_fails(*arguments):
+    raise OSError("injected lock failure")
+
+program.save_recording = save_fails
+program.remove_recordings_matching_the_checkout_if_unchanged = lock_fails
 sys.exit(program.main(arguments))
 '''
 
@@ -171,8 +223,21 @@ class Scratch:
                               stdin=subprocess.DEVNULL)
 
     def recording(self, store):
-        found = list((self.root / store).glob(f"*/{SUITE}.json"))
-        return json.loads(found[0].read_text()) if found else None
+        """The suite's newest recording in store, or None when it has none."""
+        for directory in (self.root / store).glob("*/"):
+            found = runner.recordings_of_suite_newest_first(directory, SUITE)
+            if found:
+                return found[0]
+        return None
+
+
+def plant(recordings_dir, recording):
+    """Write recording into recordings_dir as a run saves it, with no run's removals."""
+    directory = runner.suite_recordings_directory(recordings_dir, SUITE)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / (runner.recording_inputs_key(recording) + ".json")
+    path.write_text(json.dumps(recording))
+    return path
 
 
 def selection_line(result):
@@ -219,8 +284,8 @@ def head_test_runs_while_the_after_merge_test_run_runs():
     after_merge = scratch.root / "after-merge"
     matching = scratch.recording("after-merge")
     a_checkout, _ = scratch.worktree("pr-a", m1, {"unread.txt": "a\n"})
-    store_reason = (f"SELECTED {SUITE}: its recording read another copy of first.txt than the "
-                    f"checkout holds, so what it reads here is unknown")
+    store_reason = (f"SELECTED {SUITE}: none of its 1 recordings matches the checkout; the "
+                    f"newest: it read another copy of first.txt than the checkout holds")
     without = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings")
     check("reproduced: a head test run selecting by the store alone selects a suite whose "
           "recording matching main is saved only where the after-merge test run saves",
@@ -234,8 +299,8 @@ def head_test_runs_while_the_after_merge_test_run_runs():
           "out the suite whose recording there matches the checkout, and says which "
           "directory's recording left it out",
           selection_line(leaves_out).startswith(
-              f"NOT SELECTED {SUITE}: its recording in {where}, which this run only reads, "
-              f"leaves it out: none of the") and leaves_out.returncode == 0,
+              f"NOT SELECTED {SUITE}: its recordings in {where}, which this run only reads, "
+              f"leave it out: a passing recording of ") and leaves_out.returncode == 0,
           selection_line(leaves_out) + leaves_out.stderr)
     check("the head test run writes nothing in the directory it reads read-only",
           directory_contents(after_merge) == before)
@@ -245,8 +310,7 @@ def head_test_runs_while_the_after_merge_test_run_runs():
                                    read_only="after-merge")
     check("a suite whose recording in the read-only directory reads a file the pull request "
           "changes is still selected",
-          selection_line(reads_the_change) == f"SELECTED {SUITE}: it reads first.txt, which "
-          f"differs", selection_line(reads_the_change))
+          selection_line(reads_the_change) == store_reason, selection_line(reads_the_change))
     check("a head test run that runs the suite writes nothing in the directory it reads "
           "read-only either",
           directory_contents(after_merge) == before)
@@ -256,20 +320,34 @@ def head_test_runs_while_the_after_merge_test_run_runs():
     check("a suite with no recording in the store is left out by its matching recording in "
           "the read-only directory",
           selection_line(no_store_recording).startswith(
-              f"NOT SELECTED {SUITE}: its recording in {where}, which this run only reads, "
-              f"leaves it out: none of the"), selection_line(no_store_recording))
+              f"NOT SELECTED {SUITE}: its recordings in {where}, which this run only reads, "
+              f"leave it out: a passing recording of "), selection_line(no_store_recording))
+
+    suite_changed_checkout, _ = scratch.worktree("pr-suite-changed", m1, {
+        SUITE: SUITE_BODY + "# changed\n"})
+    plant(where, {**matching, "reads": {**matching["reads"], SUITE: git(
+        suite_changed_checkout, "rev-parse", f"HEAD:{SUITE}")}})
+    suite_changed = scratch.run(suite_changed_checkout, since=m1, store="empty-store",
+                                save_to="pr-suite-changed-recordings", read_only="after-merge")
+    shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
+    plant(where, matching)
+    check("a suite whose own file differs stays selected, though the store holds no recording "
+          "and the read-only directory holds a passing one that matches the checkout",
+          selection_line(suite_changed) == f"SELECTED {SUITE}: the suite itself differs",
+          selection_line(suite_changed))
+    before = directory_contents(after_merge)
 
     strace_store = runner.recordings_directory_for(scratch.root / "strace-store", scratch.repo)
     strace_store.mkdir(parents=True)
-    runner.recording_file_for(strace_store, SUITE).write_text(json.dumps(
-        {**matching, "reads": {**matching["reads"], "unread.txt": "0" * 40}}))
+    plant(strace_store, {**matching, "reads": {**matching["reads"], "unread.txt": "0" * 40}})
     primary_shows_it = scratch.run(a_checkout, since=m1, store="strace-store",
                                    save_to="pr-a-recordings", read_only="after-merge")
     check("a suite whose store recording reads a file the pull request changes stays "
           "selected, though its recording in the read-only directory lacks that file and "
           "would leave it out",
-          selection_line(primary_shows_it) == f"SELECTED {SUITE}: it reads unread.txt, which "
-          f"differs", selection_line(primary_shows_it))
+          selection_line(primary_shows_it) == f"SELECTED {SUITE}: none of its 1 recordings "
+          f"matches the checkout; the newest: it read another copy of unread.txt than the "
+          f"checkout holds", selection_line(primary_shows_it))
 
     for name, changes in (("of a run that failed", {"exit": 1}),
                           ("of a run that skipped a case without the mark", {"skipped_cases": 1}),
@@ -278,41 +356,72 @@ def head_test_runs_while_the_after_merge_test_run_runs():
         unsettled_store = runner.recordings_directory_for(scratch.root / "unsettled-store",
                                                           scratch.repo)
         unsettled_store.mkdir(parents=True, exist_ok=True)
-        runner.recording_file_for(unsettled_store, SUITE).write_text(
-            json.dumps({**matching, **changes}))
+        shutil.rmtree(runner.suite_recordings_directory(unsettled_store, SUITE),
+                      ignore_errors=True)
+        plant(unsettled_store, {**matching, **changes})
         result = scratch.run(a_checkout, since=m1, store="unsettled-store",
                              save_to="pr-a-recordings", read_only="after-merge")
         check(f"a suite whose store recording is {name} is left out by its matching recording "
               f"in the read-only directory, as the --help text says",
               selection_line(result).startswith(
-                  f"NOT SELECTED {SUITE}: its recording in {where}, which this run only reads, "
-                  f"leaves it out: none of the"), selection_line(result))
+                  f"NOT SELECTED {SUITE}: its recordings in {where}, which this run only reads, "
+                  f"leave it out: a passing recording of "), selection_line(result))
 
     store_recordings = runner.recordings_directory_for(scratch.root / "store", scratch.repo)
     store_recordings.mkdir(parents=True, exist_ok=True)
-    real_subprocess_run = runner.subprocess.run
+    real_blob_hashes = runner.blob_hashes
     hash_batches = []
 
-    def run_failing_the_second_hash_batch(command, *arguments, **options):
-        # The first batch hashes the store recordings' inputs, the second the read-only ones'.
-        if "--stdin-paths" in command:
-            hash_batches.append(command)
-            if len(hash_batches) == 2:
-                return subprocess.CompletedProcess(command, 128, "", "fatal: injected failure")
-        return real_subprocess_run(command, *arguments, **options)
+    def blob_hashes_counted(top, paths):
+        hash_batches.append(paths)
+        return real_blob_hashes(top, paths)
 
-    runner.subprocess.run = run_failing_the_second_hash_batch
+    # Each store's recording reads a file the other's does not: second.txt only the store's,
+    # unread.txt only the read-only directory's.
+    unreadable = a_checkout / "unread.txt"
+    shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
+    read_only_reads = {path: blob for path, blob in matching["reads"].items()
+                       if path != "second.txt"}
+    plant(where, {**matching, "reads": {**read_only_reads,
+                                        "unread.txt": git(a_checkout, "hash-object",
+                                                          "unread.txt")}})
+    store_suite_recordings = runner.recordings_of_suite_newest_first(store_recordings, SUITE)
+    read_only_suite_recordings = runner.recordings_of_suite_newest_first(where, SUITE)
+    both_stores_reads = {path for recording in store_suite_recordings
+                         + read_only_suite_recordings for path in recording["reads"]}
+    real_read_bytes = pathlib.Path.read_bytes
+    refused_reads = []
+
+    def read_bytes_refusing_unreadable(path):
+        if pathlib.Path(path) == unreadable:
+            refused_reads.append(str(path))
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_read_bytes(path)
+
+    pathlib.Path.read_bytes = read_bytes_refusing_unreadable
+    runner.blob_hashes = blob_hashes_counted
     try:
         selection = runner.suites_selected_since(
-            a_checkout, [SUITE], {SUITE: runner.load_recording(store_recordings, SUITE)}, m1,
+            a_checkout, [SUITE], {SUITE: store_suite_recordings}, m1,
             runner.files_that_differ_since(a_checkout, m1), {},
-            {SUITE: runner.load_recording(where, SUITE)}, where)
+            {SUITE: read_only_suite_recordings}, where)
     finally:
-        runner.subprocess.run = real_subprocess_run
-    check("when git cannot hash the read-only recordings' inputs, the suite stays selected "
-          "for the store's reason",
-          len(hash_batches) == 2 and selection == [(SUITE, True, store_reason[len(
-              f"SELECTED {SUITE}: "):])], (hash_batches, selection))
+        runner.blob_hashes = real_blob_hashes
+        pathlib.Path.read_bytes = real_read_bytes
+        shutil.rmtree(runner.suite_recordings_directory(where, SUITE))
+        plant(where, matching)
+    check("each store's recording reads a file the other's does not",
+          "second.txt" in {path for recording in store_suite_recordings
+                           for path in recording["reads"]}
+          and "second.txt" not in read_only_reads,
+          (store_suite_recordings, read_only_reads))
+    check("when the test runner cannot read an input only the read-only recording read, the "
+          "suite stays selected for the store's reason, and both stores' inputs are hashed in "
+          "one pass",
+          refused_reads == [str(unreadable)] and len(hash_batches) == 1
+          and set(hash_batches[0]) == both_stores_reads
+          and selection == [(SUITE, True, store_reason[len(f"SELECTED {SUITE}: "):])],
+          (refused_reads, hash_batches, both_stores_reads, selection))
 
     for name, read_only, save_to, extra in (
             ("where it saves recordings", "store", None, ()),
@@ -354,26 +463,26 @@ def head_test_runs_while_the_after_merge_test_run_runs():
             ("made on another tree", {"reads": {**matching["reads"], "second.txt": "0" * 40}}),
             ("of a run that failed", {"exit": 1}),
             ("of a run that skipped a case without the mark", {"skipped_cases": 1})):
-        runner.recording_file_for(not_matching, SUITE).write_text(
-            json.dumps({**matching, **changes}))
+        shutil.rmtree(runner.suite_recordings_directory(not_matching, SUITE),
+                      ignore_errors=True)
+        plant(not_matching, {**matching, **changes})
         result = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
                              read_only="not-matching")
         check(f"a recording in the read-only directory {name} leaves the suite selected, for "
               f"the store's reason",
               selection_line(result) == store_reason, selection_line(result))
 
-    for name, read_only, prepare, restore in (
-            ("missing", "no-such-directory", lambda: None, lambda: None),
-            ("unreadable", "after-merge", lambda: where.chmod(0o000), lambda: where.chmod(0o755))):
-        prepare()
-        try:
-            result = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
-                                 read_only=read_only)
-        finally:
-            restore()
+    for name, read_only, driver, refusal in (
+            ("missing", "no-such-directory", None, ""),
+            ("unreadable", "after-merge",
+             LISTING_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE.replace("UNREADABLE", repr(str(where))),
+             "injected listing refusal: ")):
+        result = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
+                             read_only=read_only, driver=driver)
         check(f"a read-only directory that is {name} leaves the selection as the store makes "
               f"it, and the run passes",
-              selection_line(result) == store_reason and result.returncode == 0,
+              selection_line(result) == store_reason and result.returncode == 0
+              and refusal in result.stderr,
               selection_line(result) + result.stderr)
     check("a missing read-only directory is not made",
           not (scratch.root / "no-such-directory").exists())
@@ -384,7 +493,7 @@ def head_test_runs_while_the_after_merge_test_run_runs():
                                     save_to="unread-recordings", read_only=read_only)
         check(f"a suite whose store recording matches is left out by the store's recording "
               f"when the read-only directory holds {holds}",
-              selection_line(store_matches).startswith(f"NOT SELECTED {SUITE}: none of the"),
+              selection_line(store_matches).startswith(f"NOT SELECTED {SUITE}: a passing recording of "),
               selection_line(store_matches))
 
 
@@ -490,17 +599,17 @@ def main():
     read_only_directory_overlap_is_judged_by_the_directory_and_by_what_this_run_writes()
 
     result, scratch, _ = x_merges_then_z_and_a_are_tested(save_apart=False)
-    check("reproduced: when every head test run saves into the store, a pull request built "
-          "on the older main replaces the merged pull request's recording, and the next run "
-          "on main selects the suite because its recording read another copy of a file",
-          selection_line(result) == (
-              f"SELECTED {SUITE}: its recording read another copy of first.txt and 1 more than the "
-              f"checkout holds, so what it reads here is unknown"), selection_line(result))
+    check("when every head test run saves into the store, a pull request built on the older "
+          "main adds its recording beside the merged pull request's, so the next run on main "
+          "leaves the suite out by the merged pull request's",
+          selection_line(result).startswith(f"NOT SELECTED {SUITE}: a passing recording of ")
+          and len(runner.recordings_of_suite_newest_first(
+              next((scratch.root / "store").glob("*/")), SUITE)) == 3, selection_line(result))
 
     result, scratch, adopted = x_merges_then_z_and_a_are_tested(save_apart=True)
     check("when head test runs save apart and the merge adopts the recordings that match "
           "it, the next run on main leaves the suite out",
-          selection_line(result).startswith(f"NOT SELECTED {SUITE}: none of the")
+          selection_line(result).startswith(f"NOT SELECTED {SUITE}: a passing recording of ")
           and result.returncode == 0, selection_line(result))
     check("the merge adopts the merged pull request's recording, from its own directory",
           adopted == [(SUITE, runner.recordings_directory_for(
@@ -527,20 +636,20 @@ def main():
     check("a suite whose recording where adoption saves already matches adopts none of the "
           "matching recordings under the other directories",
           adopted_again == [], adopted_again)
-    real_load_recording = runner.load_recording
+    real_load_recordings = runner.recordings_of_suite_newest_first
     loads = []
 
-    def load_recording_first_finding_none(directory, suite):
-        # As when another run saves the recording between adoption's two reads of one file.
+    def load_recordings_first_finding_none(directory, suite):
+        # As when another run saves a recording between adoption's two listings of one directory.
         loads.append(directory)
-        return None if len(loads) == 1 else real_load_recording(directory, suite)
+        return [] if len(loads) == 1 else real_load_recordings(directory, suite)
 
-    runner.load_recording = load_recording_first_finding_none
+    runner.recordings_of_suite_newest_first = load_recordings_first_finding_none
     try:
         adopted_from_itself = runner.adopt_passing_recordings_that_match_the_checkout(
             merge_commit_checkout, scratch.root / "store", [scratch.root / "store"])
     finally:
-        runner.load_recording = real_load_recording
+        runner.recordings_of_suite_newest_first = real_load_recordings
     check("a matching recording under a directory that names the one adoption saves into is "
           "not adopted into it from itself",
           adopted_from_itself == [] and len(loads) == 2, (adopted_from_itself, loads))
@@ -550,19 +659,20 @@ def main():
     check("reproduced: the after-merge test run, selecting since the tree X's head test run "
           "passed on, selects the suite because its own store's recording is stale",
           selection_line(before) == (
-              f"SELECTED {SUITE}: its recording read another copy of first.txt than the "
-              f"checkout holds, so what it reads here is unknown"), selection_line(before))
+              f"SELECTED {SUITE}: none of its 1 recordings matches the checkout; the newest: it "
+              f"read another copy of first.txt than the checkout holds"), selection_line(before))
     adopted = runner.adopt_passing_recordings_that_match_the_checkout(
         merge_commit_checkout, scratch.root / "after-merge-store", [scratch.root / "store"])
     after = scratch.run(merge_commit_checkout, since=x_head, store="after-merge-store")
     check("once the store's recording that matches the merge commit is adopted into the "
           "after-merge test run's store, that run leaves the suite out",
-          len(adopted) == 1 and selection_line(after).startswith(f"NOT SELECTED {SUITE}: none of the")
+          len(adopted) == 1 and selection_line(after).startswith(f"NOT SELECTED {SUITE}: a passing recording of ")
           and after.returncode == 0, (adopted, selection_line(after)))
     since_m0 = scratch.run(merge_commit_checkout, since=scratch.m0, store="after-merge-store")
-    check("a suite whose adopted recording matches the merge commit is still selected when a "
-          "file it reads differs since the commit the run selects since",
-          selection_line(since_m0) == f"SELECTED {SUITE}: it reads first.txt, which differs",
+    check("a suite whose adopted passing recording matches the merge commit is left out even "
+          "when a file it reads differs since the commit the run selects since, since that "
+          "recording read the merge commit's copy",
+          selection_line(since_m0).startswith(f"NOT SELECTED {SUITE}: a passing recording of "),
           selection_line(since_m0))
 
     scratch = Scratch()
@@ -589,7 +699,9 @@ def main():
     # One name sorts before "store" and one after, since the runner compares the two paths.
     for save_to in ("read-only-recordings", "unwritable-recordings"):
         scratch.run(main_checkout, save_to=save_to)
-        saved_apart = next((scratch.root / save_to).glob("*"))
+        saved_apart = runner.suite_recordings_directory(
+            next((scratch.root / save_to).glob("*")), SUITE)
+        earlier = next(saved_apart.glob("*.json"))
         store_before = scratch.recording("store")
         saved_apart.chmod(0o555)
         try:
@@ -599,16 +711,67 @@ def main():
         check(f"a recording that cannot be saved apart, in {save_to}, leaves the store as it "
               f"was, and says the earlier recording where saves go could not be removed either",
               f"inputs of {SUITE} not recorded: " in result.stdout
-              and f"Delete {saved_apart / (SUITE + '.json')} before the next run" in result.stdout
+              and f"Its earlier recordings on this checkout could not all be removed: {earlier} "
+                  f"could not be removed: " in result.stdout
+              and "Delete them before the next run" in result.stdout
               and scratch.recording("store") == store_before, result.stdout)
 
     result = scratch.run(main_checkout, save_to="store",
                          driver=SAVE_FAILS_AFTER_ANOTHER_RUN_SAVES_DRIVER)
     check("when the save directory given is the recordings directory, a failed save keeps the "
           "recording another run saved after this run read it",
-          f"inputs of {SUITE} not recorded: injected save failure. The recording another run "
-          f"saved while this one ran is kept" in result.stdout
+          f"inputs of {SUITE} not recorded: injected save failure. Another run saved over 1 of "
+          f"them while this one ran; those are kept" in result.stdout
           and scratch.recording("store") is not None, result.stdout + result.stderr)
+
+    result = scratch.run(main_checkout, save_to="store", driver=REMOVAL_AFTER_SAVE_FAILS_DRIVER)
+    check("a save whose removal of another recording fails reports it, and the inputs stay "
+          "recorded",
+          f"inputs of {SUITE} recorded, but injected: an older recording could not be removed."
+          in result.stdout and f"inputs of {SUITE} not recorded" not in result.stdout,
+          result.stdout + result.stderr)
+    result = scratch.run(main_checkout, save_to="store", driver=SAVE_AND_REMOVAL_FAIL_DRIVER)
+    check("a failed save whose removal of the recordings on its checkout cannot start says so "
+          "and that they must be deleted",
+          f"inputs of {SUITE} not recorded: injected save failure. Its earlier recordings on this "
+          f"checkout could not all be removed: its recordings in " in result.stdout
+          and "could not be checked: injected lock failure" in result.stdout,
+          result.stdout + result.stderr)
+
+    # Adoption copies the one recording that leaves the suite out, and saves it as a run does.
+    source = runner.recordings_directory_for(scratch.root / "source-store", scratch.repo)
+    into = runner.recordings_directory_for(scratch.root / "into-store", scratch.repo)
+    scratch.run(main_checkout, store="source-store")
+    newest_passing = scratch.recording("source-store")
+    older_passing = {**newest_passing, "recorded_at": "2026-01-01T00:00:00Z",
+                     "looked_for": {"never-there.txt": False}}
+    plant(source, older_passing)
+    plant(into, {**newest_passing, "exit": 1})
+    plant(into, {**newest_passing, "reads": {**newest_passing["reads"], "first.txt": "0" * 40}})
+    adopted = runner.adopt_passing_recordings_that_match_the_checkout(
+        main_checkout, scratch.root / "into-store", [scratch.root / "source-store"])
+    in_into = runner.recordings_of_suite_newest_first(into, SUITE)
+    check("adoption copies only the newest passing recording that leaves the suite out, which "
+          "replaces a matching recording of a failed run and keeps one on other inputs",
+          adopted == [(SUITE, source)] and len(in_into) == 2
+          and newest_passing in in_into and {**newest_passing, "exit": 1} not in in_into,
+          (adopted, in_into))
+    real_removal = runner.remove_other_recordings_matching_the_checkout_then_the_oldest
+    runner.remove_other_recordings_matching_the_checkout_then_the_oldest = (
+        lambda directory, saved, checkout: ["injected: could not be removed"])
+    try:
+        shutil.rmtree(runner.suite_recordings_directory(into, SUITE))
+        runner.adopt_passing_recordings_that_match_the_checkout(
+            main_checkout, scratch.root / "into-store", [scratch.root / "source-store"])
+        raised = None
+    except OSError as error:
+        raised = str(error)
+    finally:
+        runner.remove_other_recordings_matching_the_checkout_then_the_oldest = real_removal
+    check("adoption that cannot remove a recording after a copy raises once every suite is "
+          "done, naming what it adopted and what it could not remove",
+          raised == f"1 recordings were adopted into {into}, but injected: could not be removed"
+          and runner.recordings_of_suite_newest_first(into, SUITE) == [newest_passing], raised)
 
     no_suites = scratch.root / "no-suites"
     no_suites.mkdir()

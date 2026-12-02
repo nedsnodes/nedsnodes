@@ -8,7 +8,7 @@ Owner: agent-seat reboot-test. It wrote the Withdrawn-section skip in `item_unit
 
 ## What is wrong
 
-The walk-me-through skill's shared walk finder, `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`, splits a walk-document into item units: the line spans that each hold one item's text, or one shared heading's items. Every walk program that finds an item reads those units: `item_unit_spans` returns them, and `item_unit_starts` decides where each one starts.
+The walk-me-through skill's shared walk finder, `nn-systems/skills/walk-me-through/walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py`, splits a walk-document into item units: the line spans that each hold one item's text, or one shared heading's items. Every walk program that finds an item reads those units: `item_unit_spans` returns them, and `item_unit_starts` decides where each one starts.
 
 The module docstring says that a heading opening with `Withdrawn` ends the unit it falls in, and that a heading deeper than it, up to the next heading as high or higher, starts no unit. So a version the walk-document keeps after replacing it is never read for the item's recommendation, its `#new` lines or its parts.
 

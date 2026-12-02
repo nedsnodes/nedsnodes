@@ -16,7 +16,7 @@ reading that means the program is wrong.
 The case on two seats' records ships to a scratch store with the real
 nn-systems/cold-read/cold-read-record-ship.py, pointed there by
 COLD_READ_RECORD_SHIP_DESTINATION, the shipper's own test destination, and
-names each record with the real nn-systems/cold-read/cold-read-record-names-common.py,
+names each record with the real nn-systems/cold-read/cold_read_record_names__common.py,
 as the fast read does. Only the fast read itself is a stand-in.
 
 One case runs a copy of the real nn-systems/cold-read/cold-read-fast-read.py,
@@ -31,7 +31,7 @@ nn-systems/cold-read/cold-read-agy-cell.py, run with a PATH that holds no
 sandbox program, so the launcher refuses before agy starts and nothing is
 launched.
 
-The timeout case imports the program and lowers its timeout constant, because
+The timeout cases import the program and lower its timeout constant, because
 the real limit is nine minutes; the case runs the stand-in as a process that
 starts a child of its own, so the case sees whether the whole process group
 was stopped, not only the direct child. The child's output goes to
@@ -105,6 +105,23 @@ log.write_text(json.dumps({
     "target_text": target.read_text(),
     "target_directory": str(target.parent),
 }))
+if plan.get("start_session_child_stopped_on_sigterm_then_hang"):
+    # As the real fast read starts a cell launcher: in a session of its own,
+    # stopped only when the read itself gets SIGTERM.
+    child = subprocess.Popen(
+        [sys.executable, "-c", f"import time; time.sleep({plan['child_seconds']})"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    pathlib.Path(plan["child_pid_file"]).write_text(str(child.pid))
+    def stop_child(_signal_number, _frame):
+        child.terminate()
+        child.wait()
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, stop_child)
+    time.sleep(plan["hang_seconds"])
+if plan.get("ignore_sigterm_then_hang"):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    pathlib.Path(plan["stand_in_pid_file"]).write_text(str(os.getpid()))
+    time.sleep(plan["hang_seconds"])
 if plan.get("start_child_then_hang"):
     child = subprocess.Popen(
         [sys.executable, "-c", f"import time; time.sleep({plan['child_seconds']})"],
@@ -193,6 +210,31 @@ def process_is_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def wait_for_process_gone(pid: int) -> bool:
+    for _ in range(50):
+        if not process_is_alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def run_fast_read_past_timeout(module, scratch: pathlib.Path, draft: pathlib.Path, plan: dict):
+    """Run module.run_fast_read on a stand-in that hangs past the module's
+    timeout; return (exit code, seconds taken)."""
+    stand_in = write_stand_in(scratch)
+    saved_environment = dict(os.environ)
+    os.environ[OVERRIDE_VARIABLE] = str(stand_in)
+    os.environ["STAND_IN_PLAN"] = json.dumps(plan)
+    os.environ["STAND_IN_LOG"] = str(scratch / "timeout-log.json")
+    try:
+        started = time.monotonic()
+        exit_code, _, _ = module.run_fast_read(draft)
+        return exit_code, time.monotonic() - started
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_environment)
 
 
 def main() -> int:
@@ -371,7 +413,7 @@ def main() -> int:
         # and the second seat to ship was refused (2026-10-01, merge-lane-2's
         # review of the pull request that added the program).
         record_names = load_module("cold_read_record_names",
-                                   COLD_READ_DIRECTORY / "cold-read-record-names-common.py")
+                                   COLD_READ_DIRECTORY / "cold_read_record_names__common.py")
         store = scratch / "store" / "cold-read-records"
         store.mkdir(parents=True)
         today = datetime.datetime.now()
@@ -643,6 +685,41 @@ def main() -> int:
               f"child pid {child_pid}, stopped {child_stopped}")
         if child_pid is not None and not child_stopped:
             os.kill(child_pid, 9)
+
+        # Oracle: the child the stand-in started in a session of its own, as the
+        # real fast read starts a cell launcher. Red: that child still alive
+        # after the timeout returns, which a program that sends the read's group
+        # SIGKILL at once produces, since the read then never stops its child.
+        session_child_pid_file = scratch / "session-child.pid"
+        exit_code, elapsed = run_fast_read_past_timeout(
+            module, scratch, draft,
+            {"start_session_child_stopped_on_sigterm_then_hang": True,
+             "child_pid_file": str(session_child_pid_file),
+             "hang_seconds": 30, "child_seconds": 60})
+        session_child_pid = (int(session_child_pid_file.read_text())
+                             if session_child_pid_file.exists() else None)
+        session_child_stopped = (session_child_pid is not None
+                                 and wait_for_process_gone(session_child_pid))
+        check("the timeout sends SIGTERM first, so the fast read stops a launcher in its own session",
+              exit_code is None and session_child_stopped,
+              f"exit code {exit_code}, child pid {session_child_pid}, stopped {session_child_stopped}")
+        if session_child_pid is not None and not session_child_stopped:
+            os.kill(session_child_pid, 9)
+
+        # Oracle: the return value, the elapsed time and the stand-in's process.
+        # Red: a program that waits on a read ignoring SIGTERM until the read
+        # ends by itself, 30 s, or that leaves it running.
+        module.EXPLAIN_REPLY_COLD_READ_FAST_READ_STOP_GRACE_SECONDS_BEFORE_SIGKILL = 1
+        stand_in_pid_file = scratch / "stand-in.pid"
+        exit_code, elapsed = run_fast_read_past_timeout(
+            module, scratch, draft,
+            {"ignore_sigterm_then_hang": True, "stand_in_pid_file": str(stand_in_pid_file),
+             "hang_seconds": 30})
+        stand_in_pid = int(stand_in_pid_file.read_text()) if stand_in_pid_file.exists() else None
+        check("a fast read that outlasts the stop's grace is sent SIGKILL",
+              exit_code is None and elapsed < 20 and stand_in_pid is not None
+              and wait_for_process_gone(stand_in_pid),
+              f"exit code {exit_code}, {elapsed:.1f} s, stand-in pid {stand_in_pid}")
 
     print(f"{len(failures)} failed" if failures else "all cases pass")
     return 1 if failures else 0

@@ -1445,7 +1445,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
             return runner.selective_test_run_selection_without_no_sandbox_suites(
                 selection, applies=True,
                 differs=[{path: "M" for path in differ} for differ in differs],
-                recordings={"outside-test.py": recording},
+                recordings={"outside-test.py": [] if recording is None else [recording]},
                 files_only_strace_saw_by_suite={"outside-test.py": files_only_strace_saw})
 
         kept, left_out = kept_and_left_out(recording_reading("scripts/tested.py"))
@@ -1462,11 +1462,9 @@ with tempfile.TemporaryDirectory() as scratch_name:
         check("a no-sandbox suite selected while no file it read differs is left out",
               kept == [] and [suite for suite, _ in left_out] == ["outside-test.py"],
               (kept, left_out))
-        kept, left_out = kept_and_left_out(
-            dict(recording_reading("scripts/tested.py"),
-                 format=runner.RECORDED_INPUTS_FORMAT_VERSION - 1))
-        check("a no-sandbox suite whose recording is of an older format, whose reads may mean "
-              "something else, is left out", kept == [] and len(left_out) == 1, (kept, left_out))
+        kept, left_out = kept_and_left_out(None)
+        check("a no-sandbox suite with no recording, as when its only one is of an older format, "
+              "is left out", kept == [] and len(left_out) == 1, (kept, left_out))
         kept, left_out = kept_and_left_out(
             recording_reading("scripts/tested.py", "scripts/other.py"),
             differs=(("scripts/tested.py",), ("scripts/other.py",)))
@@ -1522,9 +1520,9 @@ with tempfile.TemporaryDirectory() as scratch_name:
             return ends_with(top, interpreter, suite, *arguments, **options)
 
         def recorded(label):
-            return runner.recording_file_for(runner.recordings_directory_for(
+            return bool(runner.recordings_of_suite_newest_first(runner.recordings_directory_for(
                 scratch / f"main-left-out-{label}" / "recorded", left_out_repository),
-                "outside-test.py").exists()
+                "outside-test.py"))
 
         # The list comes from the checkout under test, as in a pull request head test run, whose
         # runner is main's but whose checkout may have renamed the suite.

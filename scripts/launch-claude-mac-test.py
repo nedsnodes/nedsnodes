@@ -137,13 +137,15 @@ class MacLaunchSandbox:
         # new-session's pane-command argument is RUN, through a real sh: it
         # is the seat's actual first shell, and the exports the launcher put
         # at its head can only be observed in a process it starts.
-        # has-session still answers "no session", so socket selection stays
-        # on the per-seat socket and the refusal cases are unaffected —
+        # has-session answers "no session" until a new-session has run, so
+        # socket selection stays on the per-seat socket and a detached launch
+        # finds the session it started; the refusal cases are unaffected —
         # tmux is never reached there at all.
         write_stub(self.stubs, "tmux",
                    record +
                    'for argument in "$@"; do\n'
-                   '  case "$argument" in (has-session) exit 1;; esac\n'
+                   f'  case "$argument" in (has-session) [ -e "{self.captures}/tmux-session-created" ]; exit $?;; '
+                   f'(new-session) : > "{self.captures}/tmux-session-created";; esac\n'
                    'done\n'
                    f'printf \'%s\\n\' "$@" >> "{self.captures}/tmux-argv.txt"\n'
                    f'echo "GH_TOKEN=${{GH_TOKEN-<unset>}}" > "{self.captures}/tmux-environment.txt"\n'
@@ -242,7 +244,8 @@ class MacLaunchSandbox:
         """Make the tmux stub answer has-session with "exists"."""
         tmux = self.stubs / "tmux"
         tmux.write_text(tmux.read_text(encoding="utf-8").replace(
-            '(has-session) exit 1;;', '(has-session) exit 0;;', 1), encoding="utf-8")
+            f'(has-session) [ -e "{self.captures}/tmux-session-created" ]; exit $?;;',
+            '(has-session) exit 0;;', 1), encoding="utf-8")
 
     def tmux_lists_one_session_per_socket(self):
         """Make the tmux stub answer list-sessions with one session named
@@ -565,11 +568,17 @@ def main() -> int:
               and result.stderr == "Another claude update is running; this launch uses the claude already installed.\n",
               (result.returncode, result.stdout, result.stderr))
 
+        # The skipped launch above left its session marker and tmux argv; with
+        # them, this launch would stop at "session already exists" and the
+        # check would read the first launch's argv. A skipped launch that failed
+        # before tmux wrote neither, and its own check has already reported it.
+        (sandbox.captures / "tmux-session-created").unlink(missing_ok=True)
+        (sandbox.captures / "tmux-argv.txt").unlink(missing_ok=True)
         result = sandbox.run(str(root / "update-lock-bound-agents"),
                              update_timeout_seconds=30)
         check("update lock: a free lock runs the update and completes the launch",
               sandbox.claude_updates() == ["update"]
-              and result.returncode == 0 and sandbox.tmux_argv(),
+              and result.returncode == 0 and "new-session" in sandbox.tmux_argv(),
               (sandbox.claude_updates(), result.returncode, result.stderr))
 
         result = subprocess.run(
@@ -988,15 +997,55 @@ def main() -> int:
               result.returncode == 1 and "cannot create test socket" in result.stderr
               and "already exists" not in result.stdout, (result.returncode, result.stdout, result.stderr))
         sandbox = MacLaunchSandbox(root / "no-attach-tmux-option-fails")
+        created = sandbox.captures / "session-created"
+        write_stub(sandbox.stubs, "tmux",
+                   f'case " $* " in *" has-session "*) [ -e "{created}" ]; exit $?;; '
+                   f'*" new-session "*) touch "{created}"; exit 0;; '
+                   '*" copy-command "*) echo "unknown option: copy-command" >&2; exit 1;; '
+                   f'*" set-option "*) echo "$*" >> "{sandbox.captures}/options-set";; esac\n')
+        result = sandbox.run("~/agents")
+        options_set = ((sandbox.captures / "options-set").read_text(encoding="utf-8")
+                       if (sandbox.captures / "options-set").exists() else "")
+        check("a detached launch whose session starts but whose tmux option fails exits 0, "
+              "names only the option that failed, and still sets the others",
+              result.returncode == 0 and "unknown option: copy-command" in result.stderr
+              and "is running, but tmux could not set these options of its session" in result.stderr
+              and "above: copy-command. The launch exits 0." in result.stderr
+              and "If you are an agent that ran this launch: nothing more is needed" in result.stderr
+              and all(name in options_set for name in ("set-titles on", "set-titles-string", "mouse on")),
+              (result.returncode, result.stdout, result.stderr, options_set))
+        sandbox = MacLaunchSandbox(root / "no-attach-session-gone-before-its-options")
         write_stub(sandbox.stubs, "tmux",
                    'case " $* " in *" has-session "*) exit 1;; '
                    '*" new-session "*) exit 0;; '
-                   '*" set-option "*) echo "unknown option: copy-command" >&2; exit 1;; esac\n')
+                   '*" set-option "*) echo "no server running on /tmp/tmux-501/seat-t" >&2; exit 1;; esac\n')
         result = sandbox.run("~/agents")
-        check("a detached launch whose session starts but whose tmux option fails exits 0 and says so",
-              result.returncode == 0 and "unknown option: copy-command" in result.stderr
-              and "failed to set a tmux option" in result.stderr and "The launch exits 0" in result.stderr,
+        check("a detached launch whose session closes before its options are set exits 1 "
+              "and says the seat is not running, not that an option failed",
+              result.returncode == 1 and "no server running" in result.stderr
+              and "is not running: its tmux session closed right after it started" in result.stderr
+              and "is running, but" not in result.stderr
+              and "If you are an agent that ran this launch: tell the user" in result.stderr,
               (result.returncode, result.stdout, result.stderr))
+        # The options are global, so on a tmux server another session keeps
+        # alive they all succeed after the seat's session has closed. Only the
+        # seat's own target answers "no session": a probe that lost its target
+        # would find the other session and pass.
+        sandbox = MacLaunchSandbox(root / "no-attach-session-gone-every-option-set")
+        write_stub(sandbox.stubs, "tmux",
+                   'case " $* " in *" has-session -t =seat-t "*) exit 1;; '
+                   '*" has-session "*) exit 0;; '
+                   f'*" set-option "*) echo "$*" >> "{sandbox.captures}/options-set";; esac\n')
+        result = sandbox.run("~/agents")
+        options_set = ((sandbox.captures / "options-set").read_text(encoding="utf-8")
+                       if (sandbox.captures / "options-set").exists() else "")
+        check("a detached launch whose session closes while every option is set exits 1 "
+              "and says the seat is not running",
+              result.returncode == 1
+              and "is not running: its tmux session closed right after it started" in result.stderr
+              and "is running, but" not in result.stderr
+              and "mouse on" in options_set,
+              (result.returncode, result.stdout, result.stderr, options_set))
         sandbox = MacLaunchSandbox(root / "no-attach-another-launch-creates-the-session-first")
         created = sandbox.captures / "session-created"
         write_stub(sandbox.stubs, "tmux",

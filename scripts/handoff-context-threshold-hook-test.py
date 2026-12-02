@@ -908,7 +908,6 @@ with tempfile.TemporaryDirectory() as workspace:
             # A work kind's name is found past a line break and in any case.
             ("cd /home/nedlern/x\npython3 scripts/run-all-test-suites.py", 90),
             ("PYTHON3 SCRIPTS/RUN-ALL-TEST-SUITES.PY", 90),
-            ("python3 scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py --quick", 105),
             ("gh pr checks 3101 --watch --interval 30", 0),
             ("gh run watch 12345", 0),
             ("python3 -u scripts/merge-lane-open-prs-watch-and-reviewer-assign.py --exit-after-first-poll-with-events", 0),
@@ -1642,9 +1641,9 @@ with tempfile.TemporaryDirectory() as workspace:
             session = "handoff-threshold-hook-test-get-ready-while-deferred"
             get_ready_sessions.append(session)
             sent, asked, deferred = get_ready_files(session)
-            hook.handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_write(
+            hook.handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_write(
                 hook.HANDOFF_DIRECTORY, session,
-                hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+                hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
                     used_percentage=33.0, deferral_began_at=datetime.now(timezone.utc),
                     awaited_subagent_ids=[], awaited_background_task_ids=[],
                     awaited_work_is_unknown=False))
@@ -1690,7 +1689,7 @@ with tempfile.TemporaryDirectory() as workspace:
                   result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
                   f"code {result.returncode}, stderr {result.stderr!r}")
             result = get_ready_run(session, 31, extra_environment={
-                hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE: "scripts/ghi-guide-agent-ask.py"})
+                hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE: "scripts/ghi-guide-ask.py"})
             check("at 31% the hook stays silent when the caller reincarnates the session",
                   result.returncode == 0 and not result.stderr.strip() and not sent.exists(),
                   f"code {result.returncode}, stderr {result.stderr!r}")
@@ -1733,13 +1732,13 @@ with tempfile.TemporaryDirectory() as workspace:
                 hook.HANDOFF_DIRECTORY = saved_handoff_directory
 
         # --- A session its caller reincarnates is left alone ---------------
-        # 2026-09-16: ghi-guide-agent, run by scripts/ghi-guide-agent-ask.py as `claude -p`
+        # 2026-09-16: ghi-guide, run by scripts/ghi-guide-ask.py as `claude -p`
         # turns, crossed the threshold mid-answer, and the handoff notice came
         # back to the caller in place of the reading list.
         result = run_hook(
             {"session_id": CALLER_OWNED_PROBE_SESSION_ID, "transcript_path": str(loud)},
             extra_environment={hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE:
-                               "scripts/ghi-guide-agent-ask.py"})
+                               "scripts/ghi-guide-ask.py"})
         check("hook stays silent past the threshold when the caller reincarnates the session",
               result.returncode == 0 and not result.stderr.strip()
               and not caller_owned_marker_file.exists(),
@@ -2392,8 +2391,6 @@ with tempfile.TemporaryDirectory() as workspace:
         # wait-limit, and one millisecond less.
         boundary_clock = clock.replace(microsecond=clock.microsecond // 1000 * 1000)
         for kind_name, command, limit_minutes in (
-                ("nn-mutation-testing",
-                 "python3 scripts/mutation-testing-changed-lines-quick-or-full-pass-survivors.py", 105),
                 ("test-suite", "cd /tmp/x && python3 scripts/run-all-test-suites.py", 90),
                 ("a command no kind matches", "python3 nn-systems/cold-read/cold-read-grid.py", 75)):
             for age, holds in ((timedelta(minutes=limit_minutes), False),
@@ -2457,7 +2454,7 @@ with tempfile.TemporaryDirectory() as workspace:
         # With no saved list, only work launched before the deferral began holds the handoff,
         # so the list's entries must carry their launch times from the transcripts.
         list_unknown_began = clock - timedelta(minutes=30)
-        list_unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+        list_unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
             used_percentage=40.0, deferral_began_at=list_unknown_began, awaited_subagent_ids=[],
             awaited_background_task_ids=[], awaited_work_is_unknown=True)
         late_spawn = dict(subagent_spawn_record("alatespawn"), timestamp=ten_minutes_ago)
@@ -2780,7 +2777,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
 
     def markers_of(session_id):
         return (hook.handoff_asked_marker_path(session_id),
-                hook.handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_path(
+                hook.handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_path(
                     hook.HANDOFF_DIRECTORY, session_id))
 
     def clear(session_id):
@@ -2931,7 +2928,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
 
     # With no saved list, work launched at the very moment the deferral began still counts.
     began = datetime(2026, 10, 28, 20, 12, tzinfo=timezone.utc)
-    unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+    unknown_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
         used_percentage=40.0, deferral_began_at=began, awaited_subagent_ids=[],
         awaited_background_task_ids=[], awaited_work_is_unknown=True)
     check("with no saved list, work launched as the deferral began holds the handoff",
@@ -2943,7 +2940,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
     check("with no saved list, work launched after the deferral began does not hold it",
           not hook.awaited_work_still_in_flight(
               unknown_marker, hook.WorkInFlight(["a1"], [], launched_at_by_id={"a1": began + timedelta(seconds=1)})))
-    workflow_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.HandoffDeferredMarker(
+    workflow_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.HandoffDeferredMarker(
         used_percentage=40.0, deferral_began_at=began, awaited_subagent_ids=[],
         awaited_background_task_ids=[], awaited_work_is_unknown=False, awaited_workflow_ids=["w1"])
     check("an awaited workflow still running holds the handoff",
@@ -2973,7 +2970,7 @@ with tempfile.TemporaryDirectory() as wait_set_workspace:
                            hook.WorkInFlight([], ["T"], launching_subagent_id_by_task_id={"T": "A"}),
                            argparse.Namespace(ceiling_used_percentage=65.0),
                            now=began)
-            owner_marker = hook.handoff_deferred_marker_and_refused_commands_files_common.handoff_deferred_marker_read(
+            owner_marker = hook.handoff_deferred_marker_and_refused_commands_files__common.handoff_deferred_marker_read(
                 Path(owner_workspace), "owner-off-list")
         finally:
             hook.HANDOFF_DIRECTORY = saved_handoff_directory
