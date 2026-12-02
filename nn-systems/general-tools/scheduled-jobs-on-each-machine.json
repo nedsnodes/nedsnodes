@@ -250,7 +250,7 @@
       "name": "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job",
       "owner": "merge-lane-2",
       "program": "scripts/merge-lane-open-prs-watch-and-reviewer-assign.py",
-      "arguments": ["--poll-once"],
+      "arguments": ["--poll-once", "--waiting-pull-request-conflict-messages"],
       "output": ".claude/merge-lane-open-prs-watch-and-reviewer-assign-poll-once.log",
       "on": {
         "ned-box": {"scheduler": "cron", "schedule": "* * * * *"}
