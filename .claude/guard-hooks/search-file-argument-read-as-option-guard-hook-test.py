@@ -629,9 +629,10 @@ finally:
     shutil.rmtree(scratch, ignore_errors=True)
 
 # ---------------------------------------------------------------------------
-# The wiring. The dispatcher stops a guard at its timeout and, though it says so,
-# lets the call go ahead, so the timeout in bash-guard-hooks-dispatcher-guard-list.json
-# must stay above the guard's own expansion budget: the guard then always answers first.
+# The wiring. The dispatcher stops a guard at its timeout and says so, and the stopped
+# guard adds no permission decision, so the timeout in bash-guard-hooks-dispatcher-guard-list.json
+# must stay above the guard's own expansion budget. The guard checks its budget only every 256
+# glob matches, so a slow glob that yields few matches can still outrun the timeout.
 # ---------------------------------------------------------------------------
 SETTINGS_PATH = HOOK_SCRIPT.resolve().parents[2] / ".claude" / "settings.json"
 settings = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))

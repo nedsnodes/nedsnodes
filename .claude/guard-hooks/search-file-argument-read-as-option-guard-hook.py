@@ -51,7 +51,7 @@ MARKER_GLOB_CHARACTERS = {marker: character
 GLOB_OPENING_MARKERS = {GLOB_CHARACTER_MARKERS[c] for c in "*?["}
 
 # Stay below this guard's timeout in bash-guard-hooks-dispatcher-guard-list.json: past it, the
-# dispatcher says it stopped the guard, but lets the call go ahead.
+# dispatcher stops the guard and says so, and the guard adds no permission decision.
 EXPANSION_BUDGET_SECONDS = 5.0
 
 # Options whose value may stand as the next word; that word is the option's value, such as
