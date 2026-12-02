@@ -160,8 +160,10 @@ nn-head-commits; a message is sent again only after the check stopped calling fo
 again. Once the first of a pair merges, main has moved, so the next run checks the second against main.
 The author is the agent-seat named as the author of the first commit, when it has a task list and an
 agent-home on this machine, and the message is a task on that task list; else the message is a comment
-on the pull request. A failed check, or a message not sent, opens one task on --task-list-directory and
-is retried at the next run. The check runs after the merge batch start, so it never delays one.
+on the pull request. A pull request that already has a merge-lane verdict and whose author has no
+agent-seat here gets no comment, on purpose, since merge-gate.sh holds a merge while an issue comment
+is newer than its approval; that is not a failed delivery. A failed check, or a message not sent, opens
+one task on --task-list-directory and is retried at the next run. The check runs after the merge batch start, so it never delays one.
 A cron run, the loop watcher and the seed each hold a lock file
 beside the assignment file from reading it to replacing it.
 
@@ -1380,8 +1382,8 @@ def waiting_pull_request_merge_tree(checkout, ours, theirs):
 
 
 def waiting_pull_request_conflicts_after_first_merges(checkout, main_sha, first_head, second_head):
-    """The files in which second_head conflicts once first_head has merged into main; both merge
-    cleanly into main alone."""
+    """(conflicts, files) for second_head once first_head has merged into main; both merge cleanly
+    into main alone."""
     _, tree, _ = waiting_pull_request_merge_tree(checkout, main_sha, first_head)
     identity = {"GIT_AUTHOR_NAME": "open-pull-request watcher", "GIT_AUTHOR_EMAIL": "watcher@localhost",
                 "GIT_COMMITTER_NAME": "open-pull-request watcher", "GIT_COMMITTER_EMAIL": "watcher@localhost"}
@@ -1390,7 +1392,14 @@ def waiting_pull_request_conflicts_after_first_merges(checkout, main_sha, first_
         checkout, ["commit-tree", tree, "-p", main_sha, "-p", first_head, "-m", "conflict check"],
         {**os.environ, **identity}).strip()
     conflicts, _, files = waiting_pull_request_merge_tree(checkout, first_merged, second_head)
-    return files if conflicts else []
+    return conflicts, files if conflicts else []
+
+
+def waiting_pull_request_conflict_files_phrase(files):
+    # merge-tree can report a conflict, such as one from a directory rename, without naming a file.
+    if not files:
+        return "where git names no file, as for some directory renames"
+    return "in " + ", ".join(files[:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED])
 
 
 def waiting_pull_request_shares_commits(checkout, main_sha, head_a, head_b):
@@ -1462,10 +1471,12 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
     for number in sorted(waiting):
         head = ready[number]["head_sha"]
         entry = main_checked.get(str(number))
-        if entry is None or entry["head"] != head or entry["main"] != main_sha:
+        if (entry is None or entry["head"] != head or entry["main"] != main_sha
+                or "conflicts" not in entry):
             conflicts, _, files = waiting_pull_request_merge_tree(checkout, main_sha, head)
-            main_checked[str(number)] = {"head": head, "main": main_sha, "files": files if conflicts else []}
-    conflicts_main = {number for number in waiting if main_checked[str(number)]["files"]}
+            main_checked[str(number)] = {"head": head, "main": main_sha, "conflicts": conflicts,
+                                         "files": files if conflicts else []}
+    conflicts_main = {number for number in waiting if main_checked[str(number)]["conflicts"]}
     messages = []
     for number in sorted(conflicts_main):
         pull_request = ready[number]
@@ -1477,8 +1488,8 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             f"replace it with a new pull request",
             f"Your pull request #{number}, \"{one_line_snippet(pull_request['title'], TITLE_SNIPPET_CHARS)}\", "
             f"at its nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}, conflicts with main's commit "
-            f"{main_sha[:HEAD_SHA_PREFIX_CHARS]} in "
-            f"{', '.join(files[:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED])}. It is marked ready for review "
+            f"{main_sha[:HEAD_SHA_PREFIX_CHARS]} "
+            f"{waiting_pull_request_conflict_files_phrase(files)}. It is marked ready for review "
             f"and waits for a merge-lane agent-seat's review, so its nn-head-commit is a frozen-head: a new "
             f"commit cannot fix it, and a review of it as it stands would be wasted, since it could not merge.\n"
             f"Run `python3 scripts/branch-conflict-check.py --pull-request {number}` on ned-box in a "
@@ -1502,21 +1513,23 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
         if set(changed_files[a["head_sha"]]) & set(changed_files[b["head_sha"]]):
             key = f"{first} {second}"
             entry = previous_pairs.get(key)
-            if entry is None or entry["heads"] != [a["head_sha"], b["head_sha"]]:
+            if (entry is None or entry["heads"] != [a["head_sha"], b["head_sha"]]
+                    or "conflicts" not in entry):
                 entry = {"heads": [a["head_sha"], b["head_sha"]],
                          "shares_commits": waiting_pull_request_shares_commits(
                              checkout, main_sha, a["head_sha"], b["head_sha"]),
-                         "conflict_files": []}
+                         "conflicts": False, "conflict_files": []}
                 # One that conflicts with main has its own message, and is replaced before either merges.
                 if first not in conflicts_main and second not in conflicts_main:
-                    entry["conflict_files"] = waiting_pull_request_conflicts_after_first_merges(
-                        checkout, main_sha, a["head_sha"], b["head_sha"])
+                    entry["conflicts"], entry["conflict_files"] = (
+                        waiting_pull_request_conflicts_after_first_merges(
+                            checkout, main_sha, a["head_sha"], b["head_sha"]))
             pair_checked[key] = entry
             if entry["shares_commits"]:
                 relations.append("the two share commits")
-            if entry["conflict_files"]:
-                relations.insert(0, "they conflict once either merges first, in " + ", ".join(
-                    entry["conflict_files"][:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED]))
+            if entry["conflicts"]:
+                relations.insert(0, "they conflict once either merges first, "
+                                 + waiting_pull_request_conflict_files_phrase(entry["conflict_files"]))
         if not relations:
             continue
         for recipient, other in ((a, b), (b, a)):
@@ -1532,6 +1545,11 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             elif other_seat is not None:
                 agree = (f"agree with agent-seat {other_seat} which to keep, sending it a message with Claude "
                          f"Code's SendMessage tool addressed to {other_seat}")
+            elif other["number"] in replaced[recipient["number"]]:
+                agree = (f"keep yours, since its #replaces line names #{other['number']}, and ask "
+                         f"#{other['number']}'s author to close it, by a comment on #{other['number']}, since "
+                         f"that author has no agent-seat on ned-box; any comment holds #{other['number']}'s "
+                         f"merge until merge-lane-2 reviews it again")
             elif other["number"] in waiting:
                 agree = (f"agree with its author which to keep, by a comment on pull request #{other['number']}, "
                          f"since that author has no agent-seat on ned-box")

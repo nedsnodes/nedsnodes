@@ -3166,11 +3166,13 @@ def run_waiting_pull_request_conflict_message_cases():
         comments = world["comments"]
         tasks_b = seat_tasks(scratch, "seat-b")
         check("a pull request naming another in a #replaces line gets the message on its author's task list, "
-              "and the replaced one's author, no agent-seat here, gets it as a comment on the pull request "
-              "that names the other author's agent-seat",
+              "saying to keep it, since its #replaces line decides, and the replaced one's author, no "
+              "agent-seat here, gets it as a comment on the pull request that names the other author's "
+              "agent-seat",
               len(tasks_b) == 1 and "#replaces line" in tasks_b[0]["description"]
               and "GitHub account someone" in tasks_b[0]["description"]
-              and "agree with its author which to keep, by a comment on pull request #30" in tasks_b[0]["description"]
+              and "keep yours, since its #replaces line names #30, and ask #30's author to close it, by a "
+                  "comment on #30" in tasks_b[0]["description"]
               and len(comments) == 1 and comments[0][:3] == ["pr", "comment", "30"]
               and "by seat-b" in comments[0][comments[0].index("--body") + 1],
               f"{tasks_b} {comments}")
@@ -3179,12 +3181,14 @@ def run_waiting_pull_request_conflict_message_cases():
         scratch, repositories = Path(directory), world["repositories"]
         base = repositories.main()
         approved_head = repositories.commit_on("approved", base, "e.txt", "e\n")
-        waiting_head = repositories.commit_on("waiting", base, "f.txt", "f\n")
+        stacked_head = repositories.commit_on("stacked", approved_head, "f.txt", "f\n")
+        replacing_head = repositories.commit_on("replacing", base, "g.txt", "g\n")
         verdict = {"state": "APPROVED", "body": "", "commit": {"oid": approved_head}}
         replaces_line = f"#replaces https://github.com/{watcher_module.DEFAULT_REPO}/pull/40\n"
+        approved = conflict_pull_request(40, approved_head, None, author="mac-seat-login", reviews=[verdict],
+                                         head_branch="approved")
         failures = conflicts_sent(world, [
-            conflict_pull_request(40, approved_head, None, author="mac-seat-login", reviews=[verdict]),
-            conflict_pull_request(41, waiting_head, "seat-b", body=replaces_line)], {})
+            approved, conflict_pull_request(41, stacked_head, "seat-b", base_branch="approved")], {})
         tasks_b = seat_tasks(scratch, "seat-b")
         check("a pull request that already has a merge-lane verdict, by an author with no agent-seat here, gets "
               "no comment, since a comment would hold its merge, and the waiting one's author is told not to "
@@ -3192,6 +3196,16 @@ def run_waiting_pull_request_conflict_message_cases():
               failures == [] and world["comments"] == [] and len(tasks_b) == 1
               and "do not comment on it" in tasks_b[0]["description"]
               and "by a comment on pull request #40" not in tasks_b[0]["description"],
+              f"{failures} {world['comments']} {tasks_b}")
+        failures = conflicts_sent(world, [
+            approved, conflict_pull_request(42, replacing_head, "seat-b", body=replaces_line)], {})
+        tasks_b = seat_tasks(scratch, "seat-b")
+        check("a pull request whose #replaces line names one that already has a verdict, by an author with no "
+              "agent-seat here, tells its author to keep it and to tell the other author by a comment, which "
+              "holds the replaced one's merge; the watcher itself posts no comment there",
+              failures == [] and world["comments"] == [] and len(tasks_b) == 2
+              and "keep yours, since its #replaces line names #40" in tasks_b[1]["description"]
+              and "keep #40" not in tasks_b[1]["description"],
               f"{failures} {world['comments']} {tasks_b}")
 
     with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
@@ -3244,6 +3258,38 @@ def run_waiting_pull_request_conflict_message_cases():
             watcher_module.WAITING_PULL_REQUEST_CONFLICT_CHECK_GIT_TIMEOUT_SECONDS = original_timeout
         check("a git step that does not finish in time is a failure saying so",
               len(failures) == 1 and "did not finish" in failures[0], f"{failures}")
+
+        original_merge_tree = watcher_module.waiting_pull_request_merge_tree
+        watcher_module.waiting_pull_request_merge_tree = (
+            lambda checkout, ours, theirs: (True, "0" * 40, []))
+        old_format_cache = {"waiting_pull_request_conflicts": {"main_checked": {"7": {
+            "head": mine, "main": repositories.main(), "files": []}}}}
+        try:
+            failures = conflicts_sent(world, [conflict_pull_request(7, mine, "seat-b")], old_format_cache)
+        finally:
+            watcher_module.waiting_pull_request_merge_tree = original_merge_tree
+        newest = seat_tasks(scratch, "seat-b")[-1]
+        check("a merge-tree that reports a conflict with main but names no file, as for some directory "
+              "renames, still sends the conflict-with-main message, saying git named no file, and a cache "
+              "entry written before conflicts were kept apart from files is checked again",
+              failures == [] and newest["subject"].startswith("Pull request #7 ")
+              and "where git names no file" in newest["description"], f"{failures} {newest}")
+
+        first_head = repositories.commit_on("pr-8", base, "eight.txt", "8\n")
+        second_head = repositories.commit_on("pr-9", base, "eight.txt", "9\n")
+        original_after_first = watcher_module.waiting_pull_request_conflicts_after_first_merges
+        watcher_module.waiting_pull_request_conflicts_after_first_merges = (
+            lambda checkout, main_sha, first, second: (True, []))
+        try:
+            failures = conflicts_sent(world, [conflict_pull_request(8, first_head, "seat-a"),
+                                              conflict_pull_request(9, second_head, "seat-b")], {})
+        finally:
+            watcher_module.waiting_pull_request_conflicts_after_first_merges = original_after_first
+        newest = seat_tasks(scratch, "seat-b")[-1]
+        check("two pull requests whose merge, after the first merges, conflicts with no file named still get "
+              "the message about two pull requests, saying git named no file",
+              failures == [] and "they conflict once either merges first, where git names no file"
+              in newest["description"], f"{failures} {newest}")
 
         def merge_tree_fails(checkout, ours, theirs):
             raise watcher_module.WaitingPullRequestConflictCheckFailed("git merge-tree exited 128: bad object")
