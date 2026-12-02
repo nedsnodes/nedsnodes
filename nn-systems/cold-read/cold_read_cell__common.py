@@ -701,6 +701,32 @@ REVIEWER_PIPES_CLOSE_WAIT_SECONDS = 30.0
 REVIEWER_PIPES_STILL_OPEN_PHRASE = "were still held open by a process outside its process group"
 
 
+def process_group_sigkill_and_reap_repeated_until_pipe_reader_threads_end_or_deadline(
+    process: subprocess.Popen, pipe_readers: list, pipes_close_by: float,
+) -> None:
+    """SIGKILL the process group process leads and wait for process; repeat while a
+    thread in pipe_readers, each reading one of the group's pipes to its end, still
+    runs, until all have ended or time.monotonic() reaches pipes_close_by."""
+    # SIGKILL, because agy ignores SIGTERM; also ends children left behind by an exited leader.
+    # Repeated while the pipes stay open: a child whose fork was under way
+    # when the first SIGKILL landed survives it on macOS and holds them.
+    # killpg fails once the group is empty (macOS answers EPERM, not ESRCH),
+    # and is not sent again then, because a new group could take the same id.
+    group_may_have_members = True
+    while True:
+        if group_may_have_members:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                group_may_have_members = False
+        process.wait()
+        for reader in pipe_readers:
+            reader.join(REPORT_WAIT_POLL_SECONDS)
+        if (not any(reader.is_alive() for reader in pipe_readers)
+                or time.monotonic() >= pipes_close_by):
+            return
+
+
 def report_is_written(report) -> bool:
     try:
         return report is not None and report.stat().st_size > 0
@@ -843,25 +869,8 @@ def run_reviewer_program_until_its_result_line(
                and time.monotonic() < report_wait_ends):
             time.sleep(REPORT_WAIT_POLL_SECONDS)
         exited_by_itself = process.poll() is not None
-        # SIGKILL, because agy ignores SIGTERM; also ends children left behind by an exited leader.
-        # Repeated while the pipes stay open: a child whose fork was under way
-        # when the first SIGKILL landed survives it on macOS and holds them.
-        # killpg fails once the group is empty, and is not sent again then,
-        # because a new group could take the same id.
         pipes_close_by = time.monotonic() + REVIEWER_PIPES_CLOSE_WAIT_SECONDS
-        group_may_have_members = True
-        while True:
-            if group_may_have_members:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    group_may_have_members = False
-            process.wait()
-            for reader in readers:
-                reader.join(REPORT_WAIT_POLL_SECONDS)
-            if (not any(reader.is_alive() for reader in readers)
-                    or time.monotonic() >= pipes_close_by):
-                break
+        process_group_sigkill_and_reap_repeated_until_pipe_reader_threads_end_or_deadline(process, readers, pipes_close_by)
         if exited_by_itself:
             return completed(subprocess.CompletedProcess, process.returncode, response_text,
                              pipes_close_by)
