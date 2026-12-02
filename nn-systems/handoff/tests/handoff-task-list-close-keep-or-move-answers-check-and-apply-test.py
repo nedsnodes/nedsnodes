@@ -158,7 +158,7 @@ def run_answer_parsing_cases(workspace: Path):
         answers, problems, _ignored = program.parse_answers(f"5 {move}\n", tasks, ["5"])
         check(f"a restored branch's task is never answered {move}, since only the task list's copy is closed by code",
               "5" not in answers and any("restored branch's task" in p and "answer it KEEP" in p
-                                         for p in problems)
+                                         and "CLOSE done" not in p for p in problems)
               and not any(p.startswith("task 5 has no answer") for p in problems), problems)
     answers, problems, _ignored = program.parse_answers("5 KEEP\n", tasks, ["5"])
     check("a restored branch's task may be answered KEEP", not problems and answers["5"].word == "KEEP", problems)

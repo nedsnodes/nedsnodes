@@ -26,7 +26,8 @@ A task that is a question waiting on the user, a commitment to him, or a user-ru
 carried out is answered CLOSE only when its work is done. The program refuses `CLOSE
 not-needed` for a task whose subject marks it as an approval-walk's unanswered question, and
 refuses MOVE for a task `uncommitted-work-snapshots.py restore` opened, because
-scripts/clean-worktrees.py closes that task on the task list and would never close a GHI.
+scripts/clean-worktrees.py closes that task on the task list and would never close a GHI;
+answer that task KEEP. A refused answer counts as malformed.
 
 WHAT EACH ANSWER DOES. CLOSE marks the task completed, recording the answer in its metadata, so
 the writer's prune copies it to the log-store and removes it. KEEP changes nothing. MOVE groups
@@ -52,8 +53,9 @@ Usage:
 Without --answers-file it lists the tasks that need an answer and changes nothing. With it, it
 carries the answers out, or, when an answer is missing or malformed, changes nothing.
 
-Exit codes: 0 answers carried out, or none needed; 3 an answer is missing or malformed, and
-nothing was changed; 1 the review could not run.
+Exit codes: 0 the answers were carried out, a failed move included, or no task needs an answer,
+or, without --answers-file, the tasks that need one were listed; 3 an answer is missing or
+malformed, and nothing was changed; 1 no task list was found.
 """
 
 import argparse
@@ -260,9 +262,9 @@ def parse_answers(text: str, tasks: dict, needing: list) -> "tuple[dict, list, l
                 work_snapshots.RESTORED_BRANCH_TASK_SUBJECT_PREFIX)):
             problems.append(f"line {line_number} of the answers file was refused, because task {task_id} "
                             "is a restored branch's task, which scripts/clean-worktrees.py closes on "
-                            "this task list once its restore commit is on main or on no branch, and a "
-                            "GHI it would never close: answer it KEEP, or CLOSE done if its branch is "
-                            "already merged or deleted")
+                            "this task list once its restore commit is on origin/main or held by no ref, "
+                            "and a GHI it would never close: answer it KEEP, and leave the closing to "
+                            "scripts/clean-worktrees.py")
             refused_ids.add(task_id)
             continue
         answers[task_id] = parsed
