@@ -113,6 +113,7 @@ TEST_RUNNER_STOP_GRACE_SECONDS = 1.0
 TEST_RUNNER_ENDED = "ended"
 TEST_RUNNER_KILLED = "killed"
 TEST_RUNNER_NOT_CONFIRMED_ENDED = "not confirmed ended"
+TEST_RUNNER_KILLED_FROM_OUTSIDE = "killed from outside"
 GIT_MERGE_BASE_IS_ANCESTOR_NO = 1
 # --untracked-files=normal overrides a status.showUntrackedFiles=no setting, which would hide
 # untracked files from the check.
@@ -161,13 +162,21 @@ def run_or_failure_cause(argv, runner, timeout, ok_codes):
                   + (f": {line}" if line else ", printing no error"))
 
 
-def run_command(argv, runner, timeout, what, instructions):
-    """Run argv for its output; raise StepFailed, ending with instructions, when it cannot run
-    or exits nonzero."""
+def run_command(argv, runner, timeout, what, instructions, output_needed=True):
+    """Run argv for its output; raise StepFailed, ending with instructions, when it cannot run,
+    exits nonzero, or, when output_needed, prints output that is not UTF-8."""
     completed, cause = run_or_failure_cause(argv, runner, timeout, (0,))
     if cause:
         raise StepFailed(f"{what} failed: {cause}.\n{instructions}")
-    return completed.stdout or ""
+    text = completed.stdout or ""
+    if not output_needed:
+        return text
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        raise StepFailed(f"{what} failed: {' '.join(argv[:3])} printed output that is not "
+                         f"UTF-8.\n{instructions}") from None
+    return text
 
 
 def process_ended_within(process, seconds):
@@ -193,8 +202,9 @@ def process_ended_within(process, seconds):
 def command_run_reaped_without_popen_wait(argv, timeout):
     """subprocess.run for this program's git and gh steps, which reaps the process itself, as
     process_ended_within says why: subprocess.run, unwinding from a stop signal, waits on its
-    Popen again. Output goes to files, not pipes, so no thread reads it and a failed decode
-    reaches the caller."""
+    Popen again. Output goes to files, not pipes, so no thread reads it. Bytes that are not
+    UTF-8 are kept in stdout as surrogate escapes, for run_command to refuse when it needs the
+    output, and replaced in stderr, which is only quoted in messages."""
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         process = None
         try:
@@ -210,53 +220,75 @@ def command_run_reaped_without_popen_wait(argv, timeout):
             raise
         stdout.seek(0)
         stderr.seek(0)
-        return subprocess.CompletedProcess(argv, process.returncode, stdout.read().decode(),
-                                           stderr.read().decode())
+        return subprocess.CompletedProcess(
+            argv, process.returncode, stdout.read().decode(errors="surrogateescape"),
+            stderr.read().decode(errors="replace"))
 
 
 def test_runner_stop_outcome(process):
     """SIGTERM the test runner, reading and dropping its output meanwhile; SIGKILL it after
     TEST_RUNNER_STOP_GRACE_SECONDS. Return TEST_RUNNER_KILLED only when the grace ran out and its
     exit status says the SIGKILL ended it, since it can end of SIGTERM between the grace running
-    out and the SIGKILL, or of a SIGKILL sent from outside within the grace; and
+    out and the SIGKILL; TEST_RUNNER_KILLED_FROM_OUTSIDE when a SIGKILL this command did not send
+    ended it within the grace, before it could stop its suites; and
     TEST_RUNNER_NOT_CONFIRMED_ENDED when it is not reaped within a grace after the SIGKILL, as
-    for a process stuck in an uninterruptible disk wait."""
+    for a process stuck in an uninterruptible disk wait. Its stdout is closed only once read to
+    its end: closing it waits for the reader, which a runner still alive keeps reading."""
     process.terminate()
     # A runner whose report fills the pipe would block writing it, and be killed.
     reader = threading.Thread(target=collections.deque, args=(process.stdout, 0), daemon=True)
     reader.start()
-    outcome = TEST_RUNNER_ENDED
-    if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
+    if process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
+        outcome = (TEST_RUNNER_KILLED_FROM_OUTSIDE if process.returncode == -signal.SIGKILL
+                   else TEST_RUNNER_ENDED)
+    else:
         process.kill()
         if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
             outcome = TEST_RUNNER_NOT_CONFIRMED_ENDED
         elif process.returncode == -signal.SIGKILL:
             outcome = TEST_RUNNER_KILLED
+        else:
+            outcome = TEST_RUNNER_ENDED
     reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
+    if not reader.is_alive():
+        process.stdout.close()
     return outcome
 
 
 def test_runner_stop_report(outcome, pid, cwd):
-    """The stderr report of a test runner's stop that did not end of its SIGTERM, or ''."""
+    """The stderr report of a test runner's stop that may have left its suites' process groups
+    behind, or ''."""
     stopped = (MESSAGE_PREFIX + "the test run was stopped, so the pull request was not marked "
-               f"ready. The test runner, pid {pid}, did not end within "
-               f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM ")
-    find = ("run ps -eo pid,pgid,stat,args and look for a process {} whose current directory, "
+               f"ready. The test runner, pid {pid}, ")
+    late = f"did not end within {TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM "
+    confirm = ("Then repeat this search. If a process group is still there: tell the user its "
+               "pgid, and do not run this command again until it is gone.\n")
+    find = ("run ps -eo pid,pgid,stat,args and look for a process {}whose current directory, "
             f"which lsof -a -d cwd -p <pid> prints, is under {cwd}.\n")
+    kill_groups = ("For each process group found: run kill -KILL -- -<its pgid> once.\n"
+                   + confirm)
+    again = (f"Then, to mark the pull request ready: run python3 scripts/{Path(__file__).name} "
+             "<the pull request number> again, from the pull request's checkout.\n")
     if outcome == TEST_RUNNER_KILLED:
-        return (stopped + "and was killed, so one of its suites' process groups may be left "
+        return (stopped + late + "and was killed, so one of its suites' process groups may be "
+                "left suspended.\n"
+                "To find one: " + find.format("whose STAT begins with T and ") + kill_groups
+                + again)
+    if outcome == TEST_RUNNER_KILLED_FROM_OUTSIDE:
+        return (stopped + "was ended by a SIGKILL this ready command did not send, before it "
+                "could stop its suites, so their process groups may still be running or "
                 "suspended.\n"
-                "To find one: " + find.format("whose STAT begins with T and")
-                + "For each process group found: run kill -KILL -<its pgid> once.\n")
+                "To find them: " + find.format("") + kill_groups + again)
     if outcome == TEST_RUNNER_NOT_CONFIRMED_ENDED:
-        return (stopped + f"and was not seen to end within {TEST_RUNNER_STOP_GRACE_SECONDS:g} s "
-                "of the SIGKILL that followed, so it and its suites' process groups may still be "
-                "running.\n"
+        return (stopped + late + "and was not seen to end within "
+                f"{TEST_RUNNER_STOP_GRACE_SECONDS:g} s of the SIGKILL that followed, so it and "
+                "its suites' process groups may still be running.\n"
                 f"To find them: look for pid {pid} with ps -p {pid}, then "
-                + find.format("of another process group")
+                + find.format("of another process group ")
                 + f"If pid {pid} is still there: run kill -KILL {pid}; kill it by its pid, since "
-                "its process group is this command's own.\n"
-                "For each other process group found: run kill -KILL -<its pgid> once.\n")
+                "its process group is this ready command's own.\n"
+                "For each other process group found: run kill -KILL -- -<its pgid> once.\n"
+                + confirm + again)
     return ""
 
 
@@ -276,8 +308,7 @@ def run_passing_on_each_output_line(command, cwd, line_received):
         sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process), process.pid,
                                                  cwd))
         raise
-    finally:
-        process.stdout.close()
+    process.stdout.close()
     return process.returncode
 
 
@@ -291,7 +322,8 @@ def test_run_status_and_log_directory_in_scratch_worktree(commit, merge_base, ru
         checkout = str(Path(scratch) / "checkout")
         run_command(["git", "worktree", "add", "--quiet", "--detach", checkout, commit], runner,
                     SCRATCH_WORKTREE_GIT_TIMEOUT_SECONDS,
-                    "making the scratch worktree the test suites run in", retry)
+                    "making the scratch worktree the test suites run in", retry,
+                    output_needed=False)
         try:
             command = [*selective_test_run_command(checkout, merge_base),
                        *TEST_RUNNER_MACHINE_LOCK_WAIT_ARGUMENTS]
@@ -655,7 +687,7 @@ def check_and_mark_ready(number, runner, lines_runner, output):
         "The test suites passed, but GitHub may or may not have marked it ready for review. "
         "Running this command again finds out: it says so when the pull request is already "
         "ready for review, and otherwise runs the test suites again before gh pr ready.\n"
-        + RETRY_THEN_USER_INSTRUCTION.format(number=number))
+        + RETRY_THEN_USER_INSTRUCTION.format(number=number), output_needed=False)
     output.write(MESSAGE_PREFIX + f"{name} is marked ready for review.\n")
     if log_dir:
         try:

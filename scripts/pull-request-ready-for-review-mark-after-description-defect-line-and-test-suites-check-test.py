@@ -558,7 +558,7 @@ def main():
         check("a test run killed after the grace is said on stderr, naming how to find a suite's "
               "process group it left stopped",
               "did not end within 1 s of SIGTERM and was killed" in errors
-              and f"is under {scratch}." in errors and "kill -KILL -<its pgid>" in errors, errors)
+              and f"is under {scratch}." in errors and "kill -KILL -- -<its pgid>" in errors, errors)
         check("the kill report says the pull request was not marked ready, and finds a stopped "
               "group with lsof, which the Mac has, not /proc, which it lacks",
               "the pull request was not marked ready" in errors
@@ -653,12 +653,75 @@ def main():
         os.kill(outside_killed.pid, signal.SIGKILL)
         outcome = program.test_runner_stop_outcome(outside_killed)
         outside_killed.stdout.close()
+        outside_report = program.test_runner_stop_report(outcome, outside_killed.pid, scratch)
         check("a runner killed from outside before the grace ran out is not reported as killed "
-              "by this command",
-              outcome == program.TEST_RUNNER_ENDED
+              "by this command, and its suites' process groups are still reported as possibly "
+              "left behind",
+              outcome == program.TEST_RUNNER_KILLED_FROM_OUTSIDE
               and outside_killed.returncode == -signal.SIGKILL
-              and program.test_runner_stop_report(outcome, outside_killed.pid, scratch) == "",
-              (outcome, outside_killed.returncode))
+              and "a SIGKILL this ready command did not send" in outside_report
+              and "and was killed" not in outside_report
+              and "did not end within" not in outside_report
+              and f"is under {scratch}." in outside_report
+              and "kill -KILL -- -<its pgid> once" in outside_report
+              and "Then repeat this search." in outside_report
+              and "run python3 scripts/pull-request-ready-for-review-mark-" in outside_report,
+              (outcome, outside_killed.returncode, outside_report))
+
+        # A runner still alive after SIGKILL keeps its stdout open, so the reader thread never
+        # reaches its end; the stop must not wait for it before the scratch worktree's cleanup.
+        held_read, held_write = os.pipe()
+
+        class StuckRunnerHoldingItsPipe:
+            pid = 424243
+            returncode = None
+
+            def __init__(self, *arguments, **keywords):
+                os.write(held_write, b"first line\n")
+                self.stdout = os.fdopen(held_read, encoding="utf-8")
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+
+            def wait(self, timeout=None):
+                raise AssertionError("waited through Popen")
+
+        def stop_at_first_line(line):
+            raise RuntimeError("stopped")
+
+        saved_popen, saved_waitpid = program.subprocess.Popen, program.os.waitpid
+        saved_stderr = sys.stderr
+        program.subprocess.Popen = StuckRunnerHoldingItsPipe
+        program.os.waitpid = lambda pid, options: (0, 0)
+        program.TEST_RUNNER_STOP_GRACE_SECONDS = 0.2
+        sys.stderr = io.StringIO()
+        stop_result = []
+
+        def run_and_record():
+            try:
+                program.run_passing_on_each_output_line(["runner"], scratch, stop_at_first_line)
+            except RuntimeError as error:
+                stop_result.append(str(error))
+
+        try:
+            stopping = threading.Thread(target=run_and_record, daemon=True)
+            stopping.start()
+            stopping.join(timeout=10)
+            stopped_in_time = not stopping.is_alive()
+            held_report = sys.stderr.getvalue()
+        finally:
+            program.subprocess.Popen, program.os.waitpid = saved_popen, saved_waitpid
+            program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
+            sys.stderr = saved_stderr
+            os.close(held_write)
+        check("a stop whose runner is not reaped after SIGKILL and keeps its stdout open still "
+              "ends, after its report, without waiting for the pipe's end",
+              stopped_in_time and stop_result == ["stopped"]
+              and "was not seen to end" in held_report,
+              (stopped_in_time, stop_result, held_report))
 
         # A runner stuck in an uninterruptible disk wait is not reaped even after SIGKILL;
         # a process waitpid never reaps stands in for it.
@@ -689,8 +752,8 @@ def main():
               outcome == program.TEST_RUNNER_NOT_CONFIRMED_ENDED
               and f"The test runner, pid {stuck.pid}, did not end within" in report
               and "was not seen to end" in report and "may still be running" in report
-              and f"run kill -KILL {stuck.pid};" in report and "this command's own" in report
-              and f"is under {scratch}." in report and "kill -KILL -<its pgid> once" in report
+              and f"run kill -KILL {stuck.pid};" in report and "this ready command's own" in report
+              and f"is under {scratch}." in report and "kill -KILL -- -<its pgid> once" in report
               and "the pull request was not marked ready" in report
               and stuck.signals == ["SIGTERM", "SIGKILL"],
               (outcome, report, stuck.signals))
@@ -734,16 +797,33 @@ def main():
               (finished, timed_out, stop_raised, stop_seconds))
 
     # Output that cannot be decoded, such as a git status path in invalid UTF-8 with
-    # core.quotePath false, must fail the step, not read as empty output.
+    # core.quotePath false, must fail the step that needs it, not read as empty output, and must
+    # not fail a step whose output is not needed, such as git worktree add with a hook that
+    # prints it.
+    not_utf8 = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'?? \\xff\\n')"]
     try:
-        program.run_command([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'?? \\xff\\n')"],
-                            program.command_run_reaped_without_popen_wait, 30, "git status",
-                            "Retry.")
+        program.run_command(not_utf8, program.command_run_reaped_without_popen_wait, 30,
+                            "git status", "Retry.")
         undecodable = "no error"
-    except UnicodeDecodeError:
-        undecodable = "UnicodeDecodeError"
-    check("a git or gh step whose output cannot be decoded fails, rather than reading as empty output",
-          undecodable == "UnicodeDecodeError", undecodable)
+    except program.StepFailed as refusal:
+        undecodable = str(refusal)
+    check("a git or gh step whose needed output cannot be decoded fails as a named step, rather "
+          "than reading as empty output",
+          undecodable.startswith("git status failed: ") and "not UTF-8" in undecodable
+          and undecodable.endswith("\nRetry."), undecodable)
+    try:
+        program.run_command(not_utf8, program.command_run_reaped_without_popen_wait, 30,
+                            "git worktree add", "Retry.", output_needed=False)
+        unneeded = "succeeded"
+    except Exception as error:  # pylint: disable=broad-except
+        unneeded = repr(error)
+    check("a step whose output is not needed succeeds though its output is not UTF-8",
+          unneeded == "succeeded", unneeded)
+    errors_not_utf8 = program.command_run_reaped_without_popen_wait(
+        [sys.executable, "-c", "import sys; sys.stderr.buffer.write(b'bad \\xff'); sys.exit(1)"],
+        30)
+    check("a step's stderr that is not UTF-8 is still quoted, with the bad bytes replaced",
+          errors_not_utf8.stderr == "bad \ufffd", errors_not_utf8.stderr)
 
     # A stop signal landing just after the child starts must still kill it, so a gh pr ready
     # cannot go on after this command has exited. A SystemExit raised at the first step after
