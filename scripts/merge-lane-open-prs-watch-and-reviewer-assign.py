@@ -87,7 +87,7 @@ the last poll's.
 makes the file once, and --merge-lane-pr-review-assignments-list-for lists
 one agent-seat's pull requests, then a line PR #<number> SKIPPED: <why> for each
 pull request skipped, and last a NEXT: line naming the pull request the lane
-reviews next, as in NEXT: PR #5221, or NEXT: none, chosen as
+reviews next, as in NEXT: PR #<number>, or NEXT: none, chosen as
 scripts/merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py
 says. It reads which pull requests conflict with main from the state file in
 --poll-once-directory, the default one for the default --repo, and none for
