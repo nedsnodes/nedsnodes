@@ -1425,9 +1425,9 @@ class Sweep:
         events_task = open_pull_request_events_task(seat, self.paths.tasks_root)
         due_wake = self.pull_request_events_task_due_a_wake(seat, verdict) if wait and TELL_USER in wait else None
         if due_wake and not self.headless_usage_limit_pause_holds():
-            # The user already has that wait's alert, so it has no step left to hold the wake back.
-            # With no wait open, nudge sends the wake.
-            self.end_wait(seat, "a new pull-request events task opened after the user was told")
+            # The wait has run its last step, so no step of it is left to raise the new task.
+            self.end_wait(seat, "a new pull-request events task opened after the step that follows "
+                                "the escalation")
             self.wake_for_pull_request_events_task(seat, verdict, stretch, due_wake)
             return
         # The task may be completed by a subagent, whose calls the main transcript lacks. Rule 2

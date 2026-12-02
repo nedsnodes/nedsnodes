@@ -4346,10 +4346,10 @@ told = [event["step"] for event in machine.events("wait_step")] == ["nudge", "es
 events_task(machine)
 machine.script(sent_ok(EVENTS_SEAT))
 machine.run(34)
-check("an events task opened after an unrelated wait's user-alert ends that wait and wakes "
-      "merge-lane-2 in code",
+check("an events task opened after the step that follows an unrelated wait's escalation ends "
+      "that wait and wakes merge-lane-2 in code",
       told and machine.events("wait_ended")[-1]["why"]
-      == "a new pull-request events task opened after the user was told"
+      == "a new pull-request events task opened after the step that follows the escalation"
       and machine.events("message_sent")[-1]["text"].startswith("Task 1 on your task list"),
       (machine.events("wait_step"), machine.events("wait_ended"), machine.events("message_sent")))
 
@@ -4369,10 +4369,10 @@ told = [event["step"] for event in machine.events("wait_step")] == ["nudge", "es
 events_task(machine)
 machine.script(sent_ok(EVENTS_SEAT))
 machine.run(34)
-check("an events task opened after the user-alert of a wait a deferred handoff opened ends that "
-      "wait and wakes merge-lane-2 in code, though the deferred handoff is still there",
+check("an events task opened after the step that follows the escalation of a wait a deferred "
+      "handoff opened ends that wait and wakes merge-lane-2 in code, though the deferred handoff is still there",
       told and [event["why"] for event in machine.events("wait_ended")][-1:]
-      == ["a new pull-request events task opened after the user was told"]
+      == ["a new pull-request events task opened after the step that follows the escalation"]
       and machine.events("message_sent")[-1]["text"].startswith("Task 1 on your task list"),
       (machine.events("wait_step"), machine.events("wait_ended"), machine.events("message_sent")))
 
@@ -4467,7 +4467,7 @@ check("an events task opened after the step that follows the escalation of a def
       "wait whose nudge failed to send: the wait ends and the events task's wake is sent, not the "
       "handoff text again",
       told and [event["why"] for event in machine.events("wait_ended")][-1:]
-      == ["a new pull-request events task opened after the user was told"]
+      == ["a new pull-request events task opened after the step that follows the escalation"]
       and machine.events("message_sent")[-1]["text"].startswith("Task 1 on your task list"),
       (machine.events("wait_step"), machine.events("wait_ended"), machine.events("message_sent")))
 
@@ -4490,11 +4490,11 @@ events_task(machine, task_id="2")
 machine.handoff_put_off()
 machine.script(sent_ok(EVENTS_SEAT))
 machine.run(34)
-check("an events task's wait past its user-alert, the task completed and a new events task open, "
+check("an events task's wait past the step that follows its escalation, the task completed and a new events task open, "
       "with a deferred handoff not yet reminded of: the new task's wake is sent, not the handoff "
       "text",
       told and [event["why"] for event in machine.events("wait_ended")][-1:]
-      == ["a new pull-request events task opened after the user was told"]
+      == ["a new pull-request events task opened after the step that follows the escalation"]
       and machine.events("message_sent")[-1]["text"].startswith("Task 2 on your task list"),
       (machine.events("wait_step"), machine.events("wait_ended"), machine.events("message_sent")))
 
