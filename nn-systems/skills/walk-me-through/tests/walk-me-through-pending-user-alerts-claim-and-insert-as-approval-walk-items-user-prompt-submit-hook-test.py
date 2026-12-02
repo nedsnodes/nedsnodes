@@ -338,7 +338,8 @@ def run_not_typed_cases(root):
     check("a background-task notice claims nothing when the transcript's newest turn is the user's previous one",
           case.names("pending") == ["alert-a"], repr(case.names("claimed")))
 
-    read_error_opening = "The user-alerts hook could not read this agent-session's transcript"
+    hook_in_checkout = HOOK.relative_to(Path(__file__).resolve().parents[4])
+    read_error_opening = f"The user-alerts hook {hook_in_checkout} could not read this agent-session's transcript"
     for pending in (True, False):
         case = Case(root, f"string-message-record-{'alert' if pending else 'none'}-pending")
         if pending:
@@ -355,6 +356,8 @@ def run_not_typed_cases(root):
               and read_error_opening in context and "not an object" in context.splitlines()[0]
               and context.startswith(read_error_opening)
               and context.startswith(f"{read_error_opening} {case.transcript}:") != pending
+              and (not pending or context.splitlines()[0].startswith(f"{read_error_opening} {case.transcript} (")
+                   and "claimed his pending user-alerts anyway" in context.splitlines()[0])
               and (not pending or context.index("#user_alert alert-a")
                    < context.index(f"{read_error_opening} {case.transcript}:"))
               and str(case.transcript) in context and "counted it as his" in context
@@ -385,6 +388,7 @@ def run_not_typed_cases(root):
           "first, then the claim failure, then the read error's full message, which points back to it, and the "
           "user's systemMessage is the claim failure's",
           result.returncode == 0 and context.startswith(read_error_opening)
+          and "tried to claim his pending user-alerts, but that failed" in context.splitlines()[0]
           and context.index("failed while claiming alerts")
           < context.index(f"{read_error_opening} {case.transcript}:")
           and "failed while claiming alerts, as the lines above say" in context
@@ -401,7 +405,7 @@ def run_not_typed_cases(root):
           "still shows the read error and where its full message is",
           result.returncode == 0 and len(case.names("claimed")) == 70 and len(context) > 2000
           and read_error_opening in preview and "not an object" in preview
-          and "follow the claim's lines below" in preview
+          and "what to do come last, after those lines" in preview
           and f"{read_error_opening} {case.transcript}:" in context[2000:],
           result.stderr + result.stdout)
 
