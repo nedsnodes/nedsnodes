@@ -70,7 +70,9 @@ SCHEDULE. Installed on ned-box alone by
 nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py, from the table beside
 it, scheduled-jobs-on-each-machine.json, at minutes 5, 15, ... 55: five minutes off
 scripts/no-sandbox-test-suites-run-on-main-in-a-quiet-gap.py's minutes, so the two do not
-both find ned-box quiet at the same moment and start together.
+both find ned-box quiet at the same moment and start together:
+
+    5-59/10 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs.py >> /home/nedlern/.claude/merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs.log 2>&1
 """
 
 import argparse

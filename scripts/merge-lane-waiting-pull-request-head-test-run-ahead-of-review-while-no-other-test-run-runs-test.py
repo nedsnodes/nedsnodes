@@ -187,7 +187,7 @@ def scratch_case():
              program.watcher.run_gh, program.RUNNER_TIMEOUT_SECONDS,
              program.RUNNER_STOP_GRACE_SECONDS, program.git, program.test_runs_running)
     with tempfile.TemporaryDirectory() as directory:
-        scratch = Scratch(Path(directory))
+        scratch = Scratch(Path(directory).resolve())
         github = GitHubStandIn(scratch)
         program.common.read_merge_account_token = github.token
         program.watcher.fetch_open_pull_requests = github.fetch
