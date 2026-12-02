@@ -9,19 +9,12 @@ checked whatever the tool call's working directory. At
 each run the hook compares each checked file's stat data with what it stored at its previous
 run, hashes only a file whose stat data differs, logs each new version in this machine's
 directory of the log-store kind guarded-file-versions-and-approvals/, copies it there unless
-<<<<<<< ours
 the file's checkout is on a branch whose HEAD commit holds it or the checkout's local origin/main
 holds it at the same path, and, when the version is not in its path's
-approved set, tells the agent to show the user the change and run this program with --approve
-or --restore; for a file whose path has no approved version and that origin/main does not hold,
-when the store keeps its copy, it also offers the rm that deletes it. A version that the checkout's local origin/main holds at the same path enters the
-=======
-the file's checkout is on a branch whose HEAD commit holds it, and, when the version is not in its path's
 approved set, tells the agent to record an approval the change already has, or to ask the user
 and run this program with --approve or --restore; for a file whose path has no approved version
 and that origin/main does not hold, when the store keeps its copy, it also offers the rm that
 deletes it. A version that the checkout's local origin/main holds at the same path enters the
->>>>>>> theirs
 approved set without asking, since main's versions came through reviewed pull requests; when
 git cannot read origin/main, the run reports that failure and settles nothing. A deletion of a
 guarded file enters the approved set without asking, wherever it came from; a rename's new path
