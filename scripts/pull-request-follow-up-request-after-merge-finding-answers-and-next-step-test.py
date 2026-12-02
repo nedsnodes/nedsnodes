@@ -51,6 +51,7 @@ SUBAGENT_END = '"\nIf you are a subagent, pass that sentence to the agent that d
 DESCRIPTION = "Keep code span padding\n\nKeeps the padding.\n\n#no_defect_fixed\n"
 FAKE_GH = """#!/bin/sh
 printf '%s\\036' "$*" >> "$FAKE_GH_LOG"
+[ -n "$FAKE_GH_HANGS" ] && exec sleep 3600
 [ -n "$FAKE_GH_KILLED" ] && kill -"$FAKE_GH_KILLED" $$
 if [ "$1 $2" = "pr edit" ]; then
     [ -n "$FAKE_GH_EDIT_FAILS" ] && { echo "HTTP 502: edit" >&2; exit 1; }
@@ -88,7 +89,6 @@ fi
 # A marker file path: the first pr create made while it is missing makes it and fails.
 if [ -n "$FAKE_GH_CREATE_FAILS_FIRST" ] && [ ! -e "$FAKE_GH_CREATE_FAILS_FIRST" ]; then
     : > "$FAKE_GH_CREATE_FAILS_FIRST"
-    [ -n "$FAKE_GH_FIRST_SLEEPS" ] && sleep 5
     echo "GraphQL: first try failed" >&2
     exit 1
 fi
@@ -887,7 +887,7 @@ def test_open_failures():
               and "again once" not in err
               and fails_line("open-pull-request", FOLLOWED_UP_LINK_ALONE) + "could not start gh" in err
               and err.endswith(SUBAGENT_END), err)
-        (case.bin / "gh").write_text("#!/bin/sh\nsleep 5\n")
+        (case.bin / "gh").write_text("#!/bin/sh\nexec sleep 3600\n")
         original_timeout = program.GH_TIMEOUT_SECONDS
         program.GH_TIMEOUT_SECONDS = 0.5
         saved_path = os.environ["PATH"]
@@ -944,19 +944,35 @@ def test_open_gh_pr_create_second_try_and_gh_pr_list():
     finally:
         case.close()
     case, worktree = ready_case()
-    original_timeout = program.GH_TIMEOUT_SECONDS
-    program.GH_TIMEOUT_SECONDS = 0.5
+    real_gh = program.gh
+    pr_creates = []
+
+    def gh_where_the_first_pr_create_hangs(arguments, timeout_seconds=None):
+        # Only the call meant to time out gets the short time limit, and it never finishes, so neither call's outcome
+        # depends on how loaded the machine is.
+        if arguments[:2] != ["pr", "create"]:
+            return real_gh(arguments, timeout_seconds)
+        pr_creates.append(arguments)
+        if len(pr_creates) > 1:
+            return real_gh(arguments, timeout_seconds)
+        os.environ["FAKE_GH_HANGS"] = "1"
+        try:
+            return real_gh(arguments, 0.5)
+        finally:
+            del os.environ["FAKE_GH_HANGS"]
+
+    program.gh = gh_where_the_first_pr_create_hangs
     try:
-        with case.in_process(worktree, FAKE_GH_CREATE_FAILS_FIRST=str(case.root / "failed-once"), FAKE_GH_FIRST_SLEEPS="1"), \
+        with case.in_process(worktree), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             program.open_pull_request(NUMBER, None, confirm_dispatching_agent_checked_new_shared_names=True)
         check("gh pr create that does not finish in time once and passes on the second try is recorded, with the notice",
-              len(case.gh_pr_create_calls()) == 2
+              len(pr_creates) == 2
               and out.getvalue().startswith("Notice: gh pr create failed once (gh pr create did not finish within "
                                             "0.5 s) and passed on the second try.\n" + ready_program_printed() + "Opened ")
               and case.answers()["answers"]["1"]["link"] == LINK, out.getvalue())
     finally:
-        program.GH_TIMEOUT_SECONDS = original_timeout
+        program.gh = real_gh
         case.close()
     case, worktree = ready_case()
     try:
