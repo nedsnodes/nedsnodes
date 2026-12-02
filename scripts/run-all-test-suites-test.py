@@ -1303,7 +1303,7 @@ with tempfile.TemporaryDirectory() as scratch:
     try:
         answer = module.suites_selected_since_every_commit(
             pathlib.Path("/nowhere"), ["a-test.py"], {}, ["first-commit", "second-commit"],
-            [{module.PROGRAM: "M"}, {}], {}, {}, None)
+            [{module.PROGRAM: "M"}, {}], {}, [])
         refused = None
     except module.CouldNotRun as refusal:
         answer, refused = None, str(refusal)

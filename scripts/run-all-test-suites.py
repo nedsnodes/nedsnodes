@@ -10,6 +10,7 @@ Usage:
                                  [--recorded-inputs-directory DIR]
                                  [--save-recorded-inputs-to-directory DIR]
                                  [--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout DIR]
+                                 [--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout]
                                  [--record-inputs-with-strace]
                                  [--suite-files-only-strace-saw-lists-directory DIR]
                                  [--leave-recorded-inputs-and-failure-history-unchanged]
@@ -116,6 +117,14 @@ Usage:
                 where the after-merge test run saves each suite's recording
                 as the suite passes, before the merge program adopts them
                 into the head test runs' store when the after-merge test run ends
+  --also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout
+                with --save-recorded-inputs-to-directory, also leaves out a
+                suite by the recordings already in that directory when the
+                run starts, as a DIR given to the flag above would, after
+                that DIR. merge-lane-2's head test runs give it, so a
+                suite that passed in an earlier head test run of the same
+                pull request, on files that all still match, is not run
+                again
   --record-inputs-with-strace
                 on Linux, record with strace as well as the audit hook; see
                 RECORDED INPUTS below. scripts/scheduled-full-test-run-of-main.py
@@ -5168,15 +5177,17 @@ def first_differing_path_that_runs_every_suite_or_none(differ):
 
 
 def suites_selected_since(top, suites, recordings, commit, differ, files_only_strace_saw_by_suite,
-                          read_only_recordings, read_only_directory, differ_can_run_every_suite=True):
+                          read_only_stores, differ_can_run_every_suite=True):
     """[(suite, selected, why)] for every suite, in order; differ is files_that_differ_since's,
-    and recordings and read_only_recordings map each suite to its recordings, newest first.
+    recordings maps each suite to its recordings, newest first, and read_only_stores is a list
+    of (directory, recordings read from it, mapped the same way, the words after the directory
+    in a NOT SELECTED line).
 
-    A suite its recordings in recordings select is left out when its recordings in
-    read_only_recordings, read from read_only_directory, would leave it out, unless one of its
-    recordings in recordings shows an input the change differs in; read_only_recordings never
-    select a suite. Without differ_can_run_every_suite, a path in
-    EVERY_SUITE_RUNS_WHEN_THESE_CHANGE is compared as any other input."""
+    A suite its recordings in recordings select is left out when its recordings in one of
+    read_only_stores, the first in order, would leave it out, unless one of its recordings in
+    recordings shows an input the change differs in; read_only_stores never select a suite.
+    Without differ_can_run_every_suite, a path in EVERY_SUITE_RUNS_WHEN_THESE_CHANGE is
+    compared as any other input."""
     everything = first_differing_path_that_runs_every_suite_or_none(differ) if differ_can_run_every_suite else None
     if everything is not None:
         return [(suite, True, f"{everything} differs, and every suite runs under it")
@@ -5184,29 +5195,30 @@ def suites_selected_since(top, suites, recordings, commit, differ, files_only_st
     checkout = CheckoutComparedWithCommit(
         top, commit, differ,
         [recordings.get(suite) for suite in suites]
-        + [(read_only_recordings or {}).get(suite) for suite in suites])
+        + [store.get(suite) for _, store, _ in read_only_stores for suite in suites])
     selection = []
     for suite in suites:
         suite_recordings = recordings.get(suite)
         files_only_strace_saw = files_only_strace_saw_by_suite.get(suite)
         selected, why = selection_reason(suite, suite_recordings, checkout, commit,
                                          files_only_strace_saw)
-        if selected and read_only_recordings and not any(
+        if selected and read_only_stores and not any(
                 changed_input_reason_or_none(suite, recording, checkout, files_only_strace_saw)
                 is not None for recording in suite_recordings or ()):
-            selected_by_read_only, why_read_only = selection_reason(
-                suite, read_only_recordings.get(suite), checkout, commit,
-                files_only_strace_saw)
-            if not selected_by_read_only:
-                selected, why = False, (f"its recordings in {read_only_directory}, which "
-                                        f"this run only reads, leave it out: {why_read_only}")
+            for directory, store, how in read_only_stores:
+                selected_by_read_only, why_read_only = selection_reason(
+                    suite, store.get(suite), checkout, commit, files_only_strace_saw)
+                if not selected_by_read_only:
+                    selected, why = False, (f"its recordings in {directory}, {how}, leave it "
+                                            f"out: {why_read_only}")
+                    break
         selection.append((suite, selected, why))
     return selection
 
 
 def suites_selected_since_every_commit(top, suites, recordings, commits, differs,
-                                       files_only_strace_saw_by_suite, read_only_recordings,
-                                       read_only_directory, every_suite_runs_judged_since=None):
+                                       files_only_strace_saw_by_suite, read_only_stores,
+                                       every_suite_runs_judged_since=None):
     """[(suite, selected, why)] for every suite, in order: suites_selected_since's answer for
     each of commits, with differs[i] for commits[i], and a suite selected only when the
     comparison with every commit selects it, except that every suite is selected when this
@@ -5228,8 +5240,7 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
 
     def selected_since(commit, differ):
         return suites_selected_since(top, suites, recordings, commit, differ,
-                                     files_only_strace_saw_by_suite, read_only_recordings,
-                                     read_only_directory,
+                                     files_only_strace_saw_by_suite, read_only_stores,
                                      differ_can_run_every_suite=every_suite_runs_judged_since is None)
 
     first = selected_since(commits[0], differs[0])
@@ -5564,6 +5575,8 @@ def parse_arguments(argv):
     parser.add_argument("--save-recorded-inputs-to-directory")
     parser.add_argument("--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout",
                         dest="read_only_recorded_inputs_directory", metavar="DIR")
+    parser.add_argument("--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout",
+                        dest="also_leave_out_by_save_directory", action="store_true")
     parser.add_argument("--record-inputs-with-strace", action="store_true")
     parser.add_argument("--suite-files-only-strace-saw-lists-directory",
                         default=str(DEFAULT_RECORDED_INPUTS_DIRECTORY))
@@ -5578,6 +5591,11 @@ def parse_arguments(argv):
     arguments = parser.parse_args(argv)
     if arguments.jobs is not None and arguments.jobs < 1:
         parser.error("-j takes a whole number of at least 1")
+    if (arguments.also_leave_out_by_save_directory
+            and arguments.save_recorded_inputs_to_directory is None):
+        parser.error("--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-"
+                     "checkout reads the directory --save-recorded-inputs-to-directory names; "
+                     "give that flag too")
     if arguments.wait_for_lock_seconds < 0:
         parser.error("--wait-for-lock-seconds takes a number of seconds of at least 0")
     if arguments.run_time_limit_seconds is not None and arguments.run_time_limit_seconds <= 0:
@@ -5718,7 +5736,14 @@ def main(argv=None, platform=None):
         # Each recording is read once, so selection, starting order and time limits see the
         # same ones even while runs in other checkouts save them.
         recordings, read_at_start, files_only_strace_saw_by_suite = {}, {}, {}
-        read_only_recordings = {}
+        read_only_store, save_directory_store = {}, {}
+        read_only_stores = (
+            ([(read_only_recordings_dir, read_only_store, "which this run only reads")]
+             if read_only_recordings_dir is not None else [])
+            + ([(saved_recordings_dir, save_directory_store,
+                 "saved there before this run started")]
+               if arguments.also_leave_out_by_save_directory
+               and saved_recordings_dir != recordings_dir else []))
         for suite in suites:
             read_at_start[suite] = recordings_of_suite_newest_first_with_files_and_identities(
                 recordings_dir, suite)
@@ -5732,8 +5757,11 @@ def main(argv=None, platform=None):
                 files_only_strace_saw_dir, suite)
             if read_only_recordings_dir is not None:
                 # A directory that is missing or cannot be read holds no recording.
-                read_only_recordings[suite] = recordings_of_suite_newest_first(
+                read_only_store[suite] = recordings_of_suite_newest_first(
                     read_only_recordings_dir, suite)
+            if saved_recordings_dir != recordings_dir:
+                save_directory_store[suite] = [recording for recording, _, _
+                                               in read_at_start[suite]]
         newest_recordings = {suite: found[0] if found else None
                              for suite, found in recordings.items()}
         try:
@@ -5753,8 +5781,8 @@ def main(argv=None, platform=None):
                         judged_since, files_that_differ_since(top, judged_since))
                 selection = suites_selected_since_every_commit(
                     top, suites, recordings, changed_since, differs,
-                    files_only_strace_saw_by_suite, read_only_recordings,
-                    read_only_recordings_dir, every_suite_runs_judged_since)
+                    files_only_strace_saw_by_suite, read_only_stores,
+                    every_suite_runs_judged_since)
             else:
                 selection = [(suite, True, "every suite runs without "
                               "--only-suites-whose-recorded-inputs-changed-since")
