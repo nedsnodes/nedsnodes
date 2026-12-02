@@ -221,7 +221,9 @@ issue's title, so the matching rule renames most issues the first time
 anybody edits one. An issue with several filed GHI-MDs is left alone even
 when the heading did change — issue 3 has four files with four headings, and
 nothing in the pairing says which one names it — and the tool says so
-rather than guessing.
+rather than guessing. Making the title match the heading is a separate,
+explicit request, `edit --title-from-heading`, which touches nothing else
+(`set_issue_title_to_ghi_md_first_heading_on_main`).
 
 The change is measured against the document as main holds it before the
 edit, which on a moved file is main's copy at the path it moved from.
@@ -350,7 +352,9 @@ Exit codes:
       create wants it unfiled or unfiled when edit wants it filed,
       already on main under an issue, a filing of the same heading already
       in flight, a heading about to become a title that carries a date,
-      a path this tool does not write, a design with a line under
+      a path this tool does not write, an issue without exactly one
+      GHI-MD on main or whose copy there has no heading
+      (--title-from-heading), a design with a line under
       `Deferred-decisions` or `Rejected-decisions` not in that section's
       form, a name carrying a number
       that names no issue — one no issue has, or one a pull request has, or
@@ -3234,6 +3238,61 @@ def sync_title_on_heading_change(repo: str, number: int,
     report(f"title is now: {title}")
 
 
+def set_issue_title_to_ghi_md_first_heading_on_main(
+        path: Path, repo: str, repository_root: Path, runner, report):
+    """`edit --title-from-heading`: the issue's title becomes the first
+    heading of its one GHI-MD as main holds it, whether or not any edit
+    changed that heading. For an issue whose heading was changed by a pull
+    request that did not go through `edit`, which step 4 never renames. It
+    lands nothing and leaves the body alone; the checkout's copy only names
+    the issue."""
+    _, _, number, relative = validate_edit(path, repository_root)
+    issue = read_issue(repo, number, relative, runner,
+                       number_from_issue_line=landed_design_relative_path(
+                           relative))
+    runner(["git", "fetch", "origin", "main"], cwd=str(repository_root))
+    main_commit = origin_main_commit_hash(repository_root, runner)
+    paths = ghi_md_paths_for_issue(number, repository_root, runner,
+                                   main_commit)
+    if len(paths) != 1:
+        raise Refused(
+            f"Refused: issue {number} has {len(paths)} filed GHI-MDs on main"
+            + (f" ({', '.join(paths)})" if paths else "")
+            + ", and --title-from-heading takes the title from the one "
+            "GHI-MD of an issue that has exactly one, so the title was not "
+            "changed.\n"
+            "If the issue has no GHI-MD on main yet: rerun once its pull "
+            "request merges.\n"
+            "If it has two or more: stop and tell the user which heading "
+            "should name the issue.", 64)
+    shown = runner(["git", "show", f"{main_commit}:{paths[0]}"],
+                   cwd=str(repository_root))
+    heading = first_heading(shown.stdout)
+    if not heading:
+        raise Refused(
+            f"Refused: main's copy of {paths[0]} has no heading, so there is "
+            "no title to take from it, and the title was not changed.\n"
+            f"Give it a first heading with `{ghi_issue_write_command('edit', repo, paths[0])}`, "
+            "and once that merges rerun this command.", 64)
+    if issue.get("title") == heading:
+        report(f"title already matches main's heading of {paths[0]}: "
+               f"{heading}")
+        return
+    date = ISO_DATE_IN_HEADING.search(heading)
+    if date:
+        raise Refused(
+            f"Refused: main's first heading of {paths[0]} carries the date "
+            f"{date.group()}, and a title carries no date, so the title was "
+            "not changed.\n"
+            f"Remove {date.group()} from that heading with "
+            f"`{ghi_issue_write_command('edit', repo, paths[0])}`; that edit "
+            "sets the title to the new heading.", 64)
+    runner(["gh", "issue", "edit", str(number), "--repo", repo,
+            "--title", heading])
+    report(f"title was: {issue.get('title')}")
+    report(f"title is now: {heading}")
+
+
 def relink_body_from_main(repo: str, number: int, relative: str, on_main,
                           paths, issue, runner, report) -> bool:
     """Step 5, which is create's step 5 for a file that already exists: the
@@ -3615,6 +3674,11 @@ def main_with_stop_signals_raising_system_exit(argv):
         "--why",
         help="what the edit fixes and why, written into the commit message; "
              "an obvious-error-fix must give it")
+    editor.add_argument(
+        "--title-from-heading", action="store_true",
+        help="set only the issue's title, to the first heading of the "
+             "issue's one GHI-MD as main holds it, even when no edit changed "
+             "that heading; lands nothing and leaves the body alone")
     closer = sub.add_parser(
         "close", help="record the outcome through edit, then, once that "
                       "edit has merged, close the issue with its reason")
@@ -3625,6 +3689,10 @@ def main_with_stop_signals_raising_system_exit(argv):
              'number>')
     closer.add_argument("--repo", default=DEFAULT_REPO)
     arguments = parser.parse_args(argv)
+    if (arguments.operation == "edit" and arguments.title_from_heading
+            and (arguments.dry_run or arguments.why is not None)):
+        parser.error("--title-from-heading lands nothing, so it takes "
+                     "neither --dry-run nor --why")
 
     path = Path(arguments.path).resolve()
 
@@ -3692,7 +3760,13 @@ def main_with_stop_signals_raising_system_exit(argv):
             report(f"would edit issue {number} from {relative}")
             report(f"the file's heading is: {title}")
             report("the issue's title changes only if this edit changed "
-                   "that heading and the issue has one filed GHI-MD")
+                   "that heading and the issue has one filed GHI-MD; "
+                   "--title-from-heading sets it from main's heading "
+                   "without an edit")
+            return 0
+        if arguments.title_from_heading:
+            set_issue_title_to_ghi_md_first_heading_on_main(
+                path, arguments.repo, root, run, report)
             return 0
         edit(path, arguments.repo, root, run, report, why=arguments.why)
         return 0
