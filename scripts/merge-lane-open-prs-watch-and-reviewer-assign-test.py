@@ -911,8 +911,8 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
         _, lines, _ = watch([two_new])
         check("the next poll deals every pull request the failed write dealt",
               [line.split(" ")[:4] for line in lines if " REVIEW-ASSIGNED " in line]
-              == [["PR", "#40", "REVIEW-ASSIGNED", "merge-lane-3"],
-                  ["PR", "#41", "REVIEW-ASSIGNED", "merge-lane-1"]]
+              == [["PR", "#40", "REVIEW-ASSIGNED", "reviewer-2"],
+                  ["PR", "#41", "REVIEW-ASSIGNED", "reviewer-1"]]
               and assignments.read_text(encoding="utf-8")
               == "1 merge-lane-1\n40 merge-lane-3\n41 merge-lane-1\n",
               "\n".join(lines))
@@ -1051,7 +1051,7 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
               [number for number, _, _ in dealt_after_seed] == ["#4100", "#4103", "#4104"]
               and dict((number, lane) for number, _, lane in dealt_after_seed)["#4100"]
               == dict((number, lane) for number, _, lane in dealt_after_seed)["#4104"]
-              and all(lane in ("merge-lane-1", "merge-lane-3") for _, _, lane in dealt_after_seed),
+              and all(lane in ("reviewer-1", "reviewer-2") for _, _, lane in dealt_after_seed),
               "\n".join(lines))
         exit_code, lines, errors = seed_with([open_at_seed])
         check("the seed leaves an assignment file that exists as it is, exits 0 and says it reads "
@@ -1206,10 +1206,10 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
               exit_code == 1 and "HTTP 503" in errors and not lines, errors)
         exit_code, lines, errors = look_up("merge-lane-1", [open_at_lookup],
                                            path=scratch / "absent.txt")
-        check("the lookup exits 1 when the assignment file is missing, giving merge-lane-2 the "
+        check("the lookup exits 1 when the assignment file is missing, giving merge-lane the "
               "step that makes it",
               exit_code == 1 and "does not exist" in errors
-              and "If you are merge-lane-2, repair the file" in errors
+              and "If you are merge-lane, repair the file" in errors
               and "--merge-lane-pr-review-assignments-file-write-from-seed-and-reviewed-prs-then-exit"
               in errors, errors)
 

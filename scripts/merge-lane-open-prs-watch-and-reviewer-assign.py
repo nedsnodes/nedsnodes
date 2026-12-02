@@ -847,7 +847,7 @@ def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, 
                         + ("held" if read_back else "may hold")
                         + " after the failed append: " + "; ".join(line for _, line in kept)
                         + ". Those lines may not survive a crash, because the append failed. For "
-                        "each one the event file does not hold, forward the line to its merge-lane "
+                        "each one the event file does not hold, forward the line to its reviewer "
                         "agent-seat as you forward REVIEW-ASSIGNED lines")
                 if put_back:
                     try:

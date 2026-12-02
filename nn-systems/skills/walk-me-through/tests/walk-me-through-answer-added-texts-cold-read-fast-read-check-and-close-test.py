@@ -9376,14 +9376,14 @@ def test_a_lookup_that_fails_leaves_the_answer_recorded_and_prints_the_commands_
               in case.minutes.read_text()
               and marker(case) == f"#next_to_present item 6 of {WALK_DOCUMENT_COUNTED_M}"
               and lines[-3].startswith("The minutes record the answer to item 4, but the open pull requests "
-                                       "merge-lane-2 holds until that item is answered could not be looked up, so none "
+                                       "merge-lane holds until that item is answered could not be looked up, so none "
                                        f"of them carries the ruling: `gh pr list` {error}")
               and lines[-2].startswith(f"Run `cd {top} && gh pr list --state open --limit 1000 --json number,reviews "
                                        "--jq ")
               and f'. == "{HELD_ON_ITEM_4}"' in lines[-2]
               and f"run `cd {top} && gh pr comment <number> --body '#ruling_given {WALK_NAME} item 4 approved'`"
               in lines[-2]
-              and lines[-1].startswith("If that fails too, tell the user: \"merge-lane-2 was not told that item 4 of "
+              and lines[-1].startswith("If that fails too, tell the user: \"merge-lane was not told that item 4 of "
                                        f"{WALK_NAME} is approved,")
               and case.gh_comments() == [],
               described(closed))
@@ -9442,12 +9442,12 @@ def test_a_comment_that_fails_is_reported_with_its_command_and_the_others_are_st
           "gets its comment, the answer stays recorded, and close exits 2",
           closed.returncode == 2 and [number for number, _ in case.gh_comments()] == ["401", "402"]
           and lines[-4:] == [
-              "The minutes record the answer to item 4, but pull request 401, which merge-lane-2 holds until that "
+              "The minutes record the answer to item 4, but pull request 401, which merge-lane holds until that "
               "item is answered, did not get the ruling's comment: `gh pr comment` exited 1: GraphQL: Could not add "
               "comment.",
-              f"Run `cd {top} && gh pr comment 401 --body {shlex.quote(body)}` once, because merge-lane-2 releases or "
+              f"Run `cd {top} && gh pr comment 401 --body {shlex.quote(body)}` once, because merge-lane releases or "
               "answers the hold only when it reads that comment.",
-              f"If that fails too, tell the user: \"merge-lane-2 was not told that item 4 of {WALK_NAME} is approved, "
+              f"If that fails too, tell the user: \"merge-lane was not told that item 4 of {WALK_NAME} is approved, "
               "so pull request 401 stays held; gh failed.\" A subagent passes this to the agent that dispatched it.",
               f"The ruling on item 4 is posted as `#ruling_given {WALK_NAME} item 4 approved` on pull request 402, "
               "held on it."]

@@ -2960,12 +2960,12 @@ with tempfile.TemporaryDirectory() as scratch:
                                                                        "pr16-head"),
               removal.stdout)
         check("a merge-lane review checkout of a pull request merged an hour ago is kept, while "
-              "merge-lane-2's merge program may still be testing main in it",
+              "merge-lane's merge program may still be testing main in it",
               recently_merged_checkout.exists()
               and review_line(removal.stdout, "pr17-merge-commit-on-main-worktree")
               == "pr17-merge-commit-on-main-worktree: kept — it is a merge-lane review checkout of "
                  "pull request #17 (merged), finished less than 24 hours ago; the cleaner waits that "
-                 "long because merge-lane-2's merge program may still be using it, unseen by the "
+                 "long because merge-lane's merge program may still be using it, unseen by the "
                  "vacancy check", removal.stdout)
         check("a merge-lane review checkout whose pull request gh gives no closing time for is kept",
               no_closing_time_checkout.exists()
