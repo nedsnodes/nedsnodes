@@ -1353,20 +1353,15 @@ def follow_up_program_subcommand_name_cases():
           completed.returncode == 0, completed.stdout[-500:] + completed.stderr)
 
 
-def waiting_with_places_cases(scratch):
-    queue_file = scratch / "waiting-with-places-queue"
-    queue_file.write_text("")
+def merge_queue_waiting_approved_lines_with_places_cases(scratch):
     runner = program.MergeQueuePullRequestMergeBatchRunner(program.parse_arguments(
-        ["--merge-queue-file", str(queue_file), "merge-batch-list-waiting"]))
+        ["--merge-queue-file", str(scratch / "waiting-lines-queue"), "merge-batch-list-waiting"]))
     lines = [approved(1, "a" * 40), approved(2, "b" * 40), approved(2, "b" * 40, hold="HOLD-conflict "),
-             approved(3, "c" * 40), approved(1, "a" * 40)]
-    found = runner.waiting_with_places(lines)
-    check("waiting_with_places gives each waiting line with the place last_line gives, in "
-          "waiting's order, leaving out a held one",
-          [line.string for line, _ in found] == [line.string for line in runner.waiting(lines)]
-          and [place for _, place in found]
-          == [runner.last_line(lines, int(line["pr"]))[0] for line, _ in found]
-          and [int(line["pr"]) for line, _ in found] == [3, 1],
+             approved(3, "c" * 40), approved(1, "d" * 40)]
+    found = runner.merge_queue_waiting_approved_lines_with_places(lines)
+    check("merge_queue_waiting_approved_lines_with_places gives each waiting pull request's latest "
+          "approved line with its place, in the order of those places, leaving out a held one",
+          [(line.string, place) for line, place in found] == [(lines[3], 3), (lines[4], 4)],
           repr([(line.string, place) for line, place in found]))
 
 
@@ -1386,7 +1381,7 @@ def main():
         next_merge_decision_cases(scratch)
         starting_cases(scratch)
         follow_up_program_subcommand_name_cases()
-        waiting_with_places_cases(scratch)
+        merge_queue_waiting_approved_lines_with_places_cases(scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if failures:
