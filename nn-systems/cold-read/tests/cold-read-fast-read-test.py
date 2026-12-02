@@ -649,6 +649,26 @@ with tempfile.TemporaryDirectory() as scratch:
           == name_module.REPO_ROOT / "docs" / "walk" / "some-item-cold-read-fast-read.md",
           str(name_module.fast_read_report_path_for_target(walk_target, clock_at_1042)))
 
+    legacy_checkout = scratch / "legacy-draft-checkout"
+    legacy_walks = legacy_checkout / "docs" / "walk"
+    legacy_walks.mkdir(parents=True)
+    legacy_draft = legacy_walks / "old-walk-draft.md"
+    legacy_draft.write_text("# draft\n", encoding="utf-8")
+    suggestions_of = name_module.walk_draft_suggestions_file_path_for_target_in_worktree_or_none
+    check("a walk started before the __draft name has its <name>-draft.md read beside it",
+          suggestions_of(legacy_draft, legacy_checkout) == legacy_walks / "old-walk-cold-read-fast-read.md",
+          repr(suggestions_of(legacy_draft, legacy_checkout)))
+    (legacy_walks / "old-walk__draft.md").write_text("# draft\n", encoding="utf-8")
+    check("beside <name>__draft.md, <name>-draft.md is not taken for the walk's draft",
+          suggestions_of(legacy_draft, legacy_checkout) is None,
+          repr(suggestions_of(legacy_draft, legacy_checkout)))
+    other_walk_text = legacy_walks / "another-draft.md"
+    other_walk_text.write_text("# walk\n", encoding="utf-8")
+    (legacy_walks / "another-draft-minutes.md").write_text("# minutes\n", encoding="utf-8")
+    check("walk <name>-draft's own text, named by its minutes, is not walk <name>'s draft",
+          suggestions_of(other_walk_text, legacy_checkout) is None,
+          repr(suggestions_of(other_walk_text, legacy_checkout)))
+
     # --- The report-path rule: a walk draft ------------------------------
     repository = build_scratch_repository(scratch)
     walk_draft_relative = "docs/walk/a-walk-item__draft.md"
