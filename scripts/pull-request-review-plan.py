@@ -286,9 +286,19 @@ class ReviewPlanRefusal(Exception):
 class BashGuardHooksDispatcherGuardListUnreadableAtRevision(ReviewPlanRefusal):
     """A revision that runs the Bash guard hooks dispatcher has a guard list the dispatcher cannot read."""
 
-    def __init__(self, message, problem):
-        super().__init__(message)
-        self.problem = problem
+    def __init__(self, repository, revision, problem):
+        self.repository, self.revision, self.problem = repository, revision, problem
+        list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+        self.reason = (
+            f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
+            "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
+            "computed.")
+        # A program that imports the planner shows this text, so its next step names the planner, never
+        # the importing program's own command line.
+        super().__init__(
+            f"{self.reason}\nTo learn who fixes it, and to try again once it is fixed: run "
+            f"`{shlex.join(['python3', str(Path(__file__).resolve()), '--pull-request'])} <the pull request's number> "
+            f"--repository {shlex.quote(str(Path(repository).resolve()))}`.")
 
 
 class RefusingArgumentParser(argparse.ArgumentParser):
@@ -663,10 +673,17 @@ def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
     guard_paths, problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(repository, revision)
     if guard_paths is not None:
         return guard_paths
+    raise BashGuardHooksDispatcherGuardListUnreadableAtRevision(repository, revision, problem)
+
+
+def pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dispatcher_guard_list(error, rerun):
+    """The planner's refusal for `error`: its reason, then who fixes the list, by whether origin/main's copy reads."""
     list_path = bash_guard_hooks_dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
-    rerun = shlex.join([sys.executable, *sys.argv])
-    _, main_problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(
-        repository, "refs/remotes/origin/main")
+    try:
+        _, main_problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(
+            error.repository, "refs/remotes/origin/main")
+    except ReviewPlanRefusal as main_read_failure:
+        main_problem = str(main_read_failure)
     if main_problem is not None:
         next_step = (
             f"origin/main's copy of {list_path} cannot be read either ({main_problem}), so no Bash guard runs.\n"
@@ -678,10 +695,7 @@ def bash_guard_hooks_dispatcher_guard_paths_at_revision(repository, revision):
             "Send the pull request's author an agent message holding this whole message; the author fixes that file, "
             "or merges main on the pull request's branch.\n"
             f"Once the author has pushed the new head: run `{rerun}` again.")
-    raise BashGuardHooksDispatcherGuardListUnreadableAtRevision(
-        f"{list_path} at revision {revision} could not be read ({problem}), and .claude/settings.json there runs "
-        "the Bash guard hooks dispatcher, so which files are registered hooks is not known and no plan can be "
-        f"computed.\n{next_step}", problem)
+    return f"{error.reason}\n{next_step}"
 
 
 def hook_path_rule_reason(path, registered_paths):
@@ -1062,6 +1076,12 @@ def plan_entries_missing_fast_read_command(plan):
     return missing
 
 
+def review_plan_rerun_command_line(arguments):
+    """This run's command line for its one pull request, as json_rerun_command_line's docstring says, keeping --json."""
+    words = shlex.split(json_rerun_command_line(arguments))
+    return shlex.join(words if arguments.json else [word for word in words if word != "--json"])
+
+
 def json_rerun_command_line(arguments):
     """This run's command line with --json and without --brief-skeleton: a
     skeleton file this run wrote already exists, and a run naming it is refused.
@@ -1429,6 +1449,11 @@ def compute_pull_request_review_plan(arguments):
             rewritten = not commit_is_ancestor_of(repository, earlier, head)
             earlier_merge_base = (required_git_output(repository, "merge-base", diff_base, earlier)
                                   if merge_commits or rewritten else None)
+            reasons = plan["delta_only_review_reasons"]
+            if merge_commits:
+                reasons.append("the delta holds merge commit(s): " + ", ".join(commit[:12] for commit in merge_commits))
+            if rewritten:
+                reasons.append("the branch's history was rewritten")
             try:
                 delta_files = changed_files_with_classes_and_tiers(
                     repository, earlier, head, hook_registration_old_revision=diff_base,
@@ -1439,9 +1464,9 @@ def compute_pull_request_review_plan(arguments):
             # The head and the base were read above, so only the earlier head's side can be unreadable here, and
             # no fix on the branch changes a commit already reviewed; the whole pull request is reviewed instead.
             except BashGuardHooksDispatcherGuardListUnreadableAtRevision as error:
-                plan["delta_only_review_reasons"] = [
-                    f"the Bash guard hooks dispatcher's guard list on the earlier reviewed head's side ({earlier}) "
-                    f"could not be read ({error.problem}), so which files were registered hooks there is not known"]
+                reasons.append(
+                    f"the Bash guard hooks dispatcher's guard list at {error.revision}, on the earlier reviewed head's "
+                    f"side, could not be read ({error.problem}), so which files were registered hooks there is not known")
                 return plan
             if merge_commits or rewritten:
                 own_paths = {entry["path"] for entry in changed_files + earlier_files}
@@ -1451,11 +1476,6 @@ def compute_pull_request_review_plan(arguments):
             plan["tool_message_to_agent_text_delta"] = entries_with_fast_read_commands(
                 changed_tool_message_to_agent_text_entries(repository, earlier, head, delta_files), named_records)
             plan["delta_tier"], plan["delta_tier_decided_by"] = review_tier_and_deciding_reason(delta_files)
-            reasons = plan["delta_only_review_reasons"]
-            if merge_commits:
-                reasons.append("the delta holds merge commit(s): " + ", ".join(commit[:12] for commit in merge_commits))
-            if rewritten:
-                reasons.append("the branch's history was rewritten")
             plan["delta_only_review_applies"] = not reasons
     return plan
 
@@ -1646,6 +1666,10 @@ def review_plan_of_one_pull_request_print(arguments, number):
                 missing, None if arguments.json else json_rerun_command_line(arguments)), file=sys.stderr)
             return PLAN_PRINTED_WITH_MESSAGES_MISSING_FAST_READ_COMMAND_EXIT_STATUS
         return 0
+    except BashGuardHooksDispatcherGuardListUnreadableAtRevision as refusal:
+        print("pull-request-review-plan: " + pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dispatcher_guard_list(
+            refusal, review_plan_rerun_command_line(arguments)), file=sys.stderr)
+        return 1
     except ReviewPlanRefusal as refusal:
         print(f"pull-request-review-plan: {refusal}", file=sys.stderr)
         return 1
