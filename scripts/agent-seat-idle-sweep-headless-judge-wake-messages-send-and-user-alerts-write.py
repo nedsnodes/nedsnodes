@@ -1818,7 +1818,9 @@ class Sweep:
         the delivery check looks for, compared as that check compares. Only the entries are
         compared, not the rest of the text: a sender that rewords the judge's words, or drops the
         closing sentence, still counts for every entry it keeps, and one that drops or changes an
-        entry counts for that task alone, so a later rule 5 message may name it again."""
+        entry loses the credit for that task alone, so a later rule 5 message may name it again.
+        Not handled: a subject that holds another task's whole entry, `#<id> "<subject>"`, also
+        counts that other task as reminded when only this one is sent."""
         if not sent:
             return
         sent_text = " ".join(sent["text"].split())
@@ -2111,9 +2113,11 @@ def open_tasks_raised_listing(tasks):
 def open_tasks_listing_entries(text, task_ids):
     """Each listed task's entry as text holds it, by task id: the listing is found by its opening
     and its first task's entry, each entry runs to the next task's, and the last to its closing
-    quote and full stop. An entry text does not hold is left out. A subject that holds the next
-    task's entry opening, or a quote and full stop, cuts an entry short, which still matches a
-    send that kept it."""
+    quote and full stop. An entry text does not hold is left out. Not handled: a subject that
+    holds the listing's delimiters, the next task's entry opening or a quote and full stop, cuts
+    its entry short, so a send that drops the rest of that subject still counts it as reminded;
+    and the first listing in text is taken, so when the judge's prose quotes an earlier listing
+    for the same task, that one is read in place of the listing code appended."""
     if not task_ids:
         return {}
     start = text.find(f'{OPEN_TASKS_LISTING_OPENING}#{task_ids[0]} "')
