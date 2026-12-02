@@ -142,11 +142,20 @@ with tempfile.TemporaryDirectory() as scratch:
         read_only.chmod(0o444)
         error = raised_by(copy, read_only)
         quoted = shlex.quote(str(read_only))
-        check("a read-only file at a path holding a space raises PermissionError, says how to make it "
-              "writable and then read-only again with the path quoted for the shell, and is left as it was",
-              isinstance(error, PermissionError) and "chmod u+w %s," % quoted in str(error)
-              and "chmod u-w %s " % quoted in str(error) and quoted != str(read_only)
+        lines = str(error).splitlines()
+        check("a read-only file at a path holding a space raises PermissionError, gives the commands that "
+              "make it writable and read-only again each alone on its own line, with the path quoted for "
+              "the shell so that a pasted line names the file, and is left as it was",
+              isinstance(error, PermissionError) and quoted != str(read_only)
+              and [shlex.split(line) for line in lines[-2:]]
+              == [["chmod", "u+w", str(read_only)], ["chmod", "u-w", str(read_only)]]
               and read_only.read_bytes() == b"kept\n", error)
+        error = raised_by(copy, os.fsencode(read_only))
+        check("a read-only file given as a bytes path raises the same PermissionError with its commands, "
+              "not a TypeError",
+              isinstance(error, PermissionError)
+              and [shlex.split(line) for line in str(error).splitlines()[-2:]]
+              == [["chmod", "u+w", str(read_only)], ["chmod", "u-w", str(read_only)]], error)
 
     long_name = "n" * 250 + ".md"
     long_path = scratch / "long" / long_name
