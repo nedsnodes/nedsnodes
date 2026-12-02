@@ -791,7 +791,7 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
         check("the baseline poll assigns a pull request with no line, prints one REVIEW-ASSIGNED "
               "line naming the agent-seat, and writes it to the file",
               [line for line in lines if not line.startswith("WATCH: ")]
-              == [f"PR #40 REVIEW-ASSIGNED merge-lane-3 {'a' * 8} nedlern: title 40"]
+              == [f"PR #40 REVIEW-ASSIGNED reviewer-2 {'a' * 8} nedlern: title 40"]
               and assignments.read_text(encoding="utf-8") == "1 merge-lane-1\n40 merge-lane-3\n",
               "\n".join(lines))
 
@@ -858,7 +858,7 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
         _, lines, _ = watch([open_now])
         check("a write to a file whose last line has no newline puts the new line on a line of its own",
               assignments.read_text(encoding="utf-8") == "1 merge-lane-1\n40 merge-lane-3\n"
-              and any("PR #40 REVIEW-ASSIGNED merge-lane-3" in line for line in lines),
+              and any("PR #40 REVIEW-ASSIGNED reviewer-2" in line for line in lines),
               "\n".join(lines))
 
         assignments.unlink()
@@ -2222,7 +2222,7 @@ def run_poll_once_cases(scratch_root, token_file):
     check("when the append writes every line and then fsync fails, the failure task names each "
           "kept pull request and its lane, and says its line may not survive a crash",
           "PR #1 REVIEW-ASSIGNED" in description and "may not survive a crash" in description
-          and "forward the line to its merge-lane agent-seat" in description,
+          and "forward the line to its reviewer agent-seat" in description,
           description)
 
     machine = machine_for("append-stops-after-the-first-review-assigned-line")
@@ -2512,7 +2512,7 @@ def run_poll_once_cases(scratch_root, token_file):
           code == 0 and machine.assignments.read_text(encoding="utf-8")
           == "1 merge-lane-1\n2 merge-lane-3\n"
           and len(machine.event_lines()) == 2 and "PR #2 OPENED" in machine.event_lines()[0]
-          and "PR #2 REVIEW-ASSIGNED merge-lane-3" in machine.event_lines()[1],
+          and "PR #2 REVIEW-ASSIGNED reviewer-2" in machine.event_lines()[1],
           f"{code} {machine.event_lines()} {machine.errors}")
     machine.now += 60
     machine.poll = "GitHub is down"
@@ -2559,7 +2559,7 @@ def run_poll_once_cases(scratch_root, token_file):
     machine.run()
     check("once the file exists, the next run assigns the pull request",
           machine.assignments.read_text(encoding="utf-8") == "1 merge-lane-1\n"
-          and "REVIEW-ASSIGNED merge-lane-1" in machine.event_lines()[-1], machine.event_lines())
+          and "REVIEW-ASSIGNED reviewer-1" in machine.event_lines()[-1], machine.event_lines())
 
     machine = machine_for("directory-unusable")
     machine.directory.write_text("a file", encoding="utf-8")

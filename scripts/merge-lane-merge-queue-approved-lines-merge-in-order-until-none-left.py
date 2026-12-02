@@ -11,7 +11,7 @@ Usage:
   are given together or not at all, and when given are both other than their defaults, since
   each one's default belongs with the other's.
 
-merge-lane-2 runs merge-batch-start, which starts merge-batch-run-in-queue-order as a
+merge-lane runs merge-batch-start, which starts merge-batch-run-in-queue-order as a
 process in its own session, so the merge batch outlives the command that started it, and
 prints one line opening with its outcome state, checked in this order:
   STOPPED            the stop file exists, with no in-progress file a dead batch left beside
@@ -29,7 +29,7 @@ the stop file too, which merge-batch-start reports as STOPPED before this check,
 quotes it and leaves it as it is. A merge batch given --merge-only that finds the lock held
 writes the stop file and a stopped notice saying its merge did not run, and exits 1.
 
-The merge queue file is read as merge-lane-2's lanes write it: the last line for a pull
+The merge queue file is read as merge-lane's lanes write it: the last line for a pull
 request decides its state. "<pr> <nn-head-commit> <review commissioned at> <author> (...)"
 makes it waiting; the same line opening with "HOLD-<reason> " holds it for its lane;
 "MERGED <pr> ..." and "DROPPED-<reason> <pr> ..." mean done; "HELD <pr> ..." means it waits
@@ -104,14 +104,14 @@ after-merge test run when that is not run in the background; and while 2 merges 
 made after the merge whose after-merge test run is the oldest one still going in the
 background.
 
-Each outcome writes one notice file for merge-lane-2 in the notice directory, whose first
+Each outcome writes one notice file for merge-lane in the notice directory, whose first
 line opens with its outcome state: MERGED <pr> <merge commit> <author>, with what the follow-up
 program's TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND printed after ticking the fix-later findings issue boxes the merge
 answers: the follow-up request and its fix-later findings issue's link; HELD <pr> <author>, with the queue line written;
 STOPPED, with the reason and the merge program's STOP, FAIL and SUMMARY lines, and, when
 GitHub shows the pull request merged, its merge commit, author and follow-up request. A
 stop file written outside the merge batch ends it with a STOPPED notice quoting that file;
-the stop file itself is left as it is. merge-lane-2
+the stop file itself is left as it is. merge-lane
 sends the merge notices, handles each notice, moves it into handled/, and runs
 merge-batch-resume once a stopped merge batch is handled.
 
@@ -499,7 +499,7 @@ class MergeQueuePullRequestMergeBatchRunner:
                     f"cannot be chosen. Write {count} into that file, then run: {self.resume_command()}")
         return None
 
-    # Files for merge-lane-2
+    # Files for merge-lane
 
     def log(self, text):
         print(f"{now()} {text}", flush=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""Approve and merge each open GHI-MD edit pull request that only adds provisional-additions, and tell merge-lane-2 about each other one.
+r"""Approve and merge each open GHI-MD edit pull request that only adds provisional-additions, and tell merge-lane about each other one.
 
 Usage:
   scripts/merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.py
@@ -59,18 +59,18 @@ from the checkout this program is in. That merge program runs scripts/merge-gate
 program's own review tools worktree, by default
 ~/.cache/merge-lane-review-worktrees/merge-lane-ghi-md-edit-pull-requests-check-approve-and-merge-review-tools-worktree-at-main, which is
 made when missing and moved to origin/main before each merge, so no review
-merge-lane-2 is running uses it.
+merge-lane is running uses it.
 
 Every other pull request, and every one whose approval or merge fails, gets
-one message for merge-lane-2: a file
+one message for merge-lane: a file
 needs-a-look/pr<number>-<first 12 characters of the nn-head-commit>.txt under
 the state directory, <merge-lane-worktrees-and-outputs-directory>/merge-lane-ghi-md-edit-pull-requests-check-approve-and-merge-hold-list-reported-heads-and-needs-a-look-messages,
 by default /home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-helpers/merge-lane-ghi-md-edit-pull-requests-check-approve-and-merge-hold-list-reported-heads-and-needs-a-look-messages.
-merge-lane-2's watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, reports one
+merge-lane's watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, reports one
 event line for each file in needs-a-look/: at every start until the file is
 moved, or, run from cron with --poll-once, once per version of the file, in
 its event file; the watcher loads this program by its path and calls its function
-needs_a_look_directory() for the directory. merge-lane-2 moves the file into
+needs_a_look_directory() for the directory. merge-lane moves the file into
 needs-a-look/handled/ as soon as it has read it, and handles the pull
 request after. Whether a pull
 request was reported is read from reported-nc-head-commits.json alone, never
@@ -81,11 +81,11 @@ reported pull request is left alone, never approved, merged or reported
 again, until its nn-head-commit changes. A pull request that is no longer
 open is dropped from that record. The program has no command that makes it
 check a reported pull request again at the same nn-head-commit: such a pull
-request is merged or closed by merge-lane-2, or gets a new nn-head-commit
+request is merged or closed by merge-lane, or gets a new nn-head-commit
 from its author.
 
 The held list is held-pull-requests.txt in the state directory, which
-merge-lane-2 edits: one pull request number to a line, with blank lines and
+merge-lane edits: one pull request number to a line, with blank lines and
 lines starting "#" ignored. A held pull request is neither merged nor
 reported. The program reads no project-wide merge pause, because the
 repository has none; removing its cron line stops it altogether.
@@ -93,7 +93,7 @@ repository has none; removing its cron line stops it altogether.
 An invocation that stops, exit 2 below, also writes its reason and the time
 it stopped to needs-a-look/invocation-stopped.txt, which each later stop
 replaces. A later invocation that does not stop leaves the file where it is,
-so merge-lane-2 checks whether the cause is still there before fixing it.
+so merge-lane checks whether the cause is still there before fixing it.
 
 Two invocations never overlap: each takes an exclusive flock on .lock in the
 state directory without waiting, and an invocation that finds it held prints
@@ -101,7 +101,7 @@ so and exits 0, because a merge and its after-merge test run can outlast 5
 minutes.
 
 What it does not handle: it does not retry a failed approval or merge at the
-same nn-head-commit; merge-lane-2 handles that pull request by hand. A
+same nn-head-commit; merge-lane handles that pull request by hand. A
 failed approval or merge is reported and the invocation goes on to the next
 pull request. An
 approval whose merge then fails stays on the pull request.
@@ -111,7 +111,7 @@ failure; nothing when there is nothing to do. Cron appends the output to
 ~/.claude/merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.log.
 
 Exit codes: 0 every pull request was merged, skipped or reported; 1 one or
-more approvals or merges failed, each reported to merge-lane-2; 2 the
+more approvals or merges failed, each reported to merge-lane; 2 the
 invocation stopped before handling every pull request, and the pull request
 it was handling, if any, and those after it wait for the next invocation,
 because the lock file could
@@ -177,7 +177,7 @@ EXIT_STOPPED = 2
 
 def needs_a_look_directory(
         merge_lane_worktrees_and_outputs_directory=common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY):
-    """Return the directory of merge-lane-2's messages, which merge-lane-open-prs-watch-and-reviewer-assign.py lists too."""
+    """Return the directory of merge-lane's messages, which merge-lane-open-prs-watch-and-reviewer-assign.py lists too."""
     return (Path(merge_lane_worktrees_and_outputs_directory) / STATE_DIRECTORY_NAME
             / MESSAGES_DIRECTORY_NAME)
 
@@ -413,7 +413,7 @@ def approval_body(path, section_is_new):
         section = f"adding lines to its existing \"{PROVISIONAL_HEADING[3:]}\" section"
     # scripts/merge-gate.sh refuses an approval by the merge account whose body does not open with the line
     # APPROVE, the verdict line scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py writes.
-    return (f"APPROVE\n\nApproved by merge-lane-2's scheduled job {PROGRAM}. Prose tier: the pull request "
+    return (f"APPROVE\n\nApproved by merge-lane's scheduled job {PROGRAM}. Prose tier: the pull request "
             f"changes only {path} (checked against the file at the merge base and at the "
             f"nn-head-commit with a CommonMark parser: one file, no other text, heading or link "
             f"reference definition changed, the section not moved), {section}, the form the "
@@ -461,7 +461,7 @@ class Invocation:
         return self._parser
 
     def report(self, pull_request, why, details=""):
-        """Write the needs-a-look notice for merge-lane-2 for this nn-head-commit, then record it."""
+        """Write the needs-a-look notice for merge-lane for this nn-head-commit, then record it."""
         number, head = pull_request["number"], pull_request["headRefOid"]
         messages = needs_a_look_directory(self.arguments.merge_lane_worktrees_and_outputs_directory)
         message = messages / f"pr{number}-{head[:12]}.txt"
@@ -480,12 +480,12 @@ class Invocation:
             messages.mkdir(parents=True, exist_ok=True)
             message.write_text(text, encoding="utf-8")
         except OSError as error:
-            raise Stopped(f"could not write the needs-a-look notice for merge-lane-2 about pull "
+            raise Stopped(f"could not write the needs-a-look notice for merge-lane about pull "
                           f"request {number} at {message}: {error}") from error
         self.record[number] = head
         write_record(self.record_path, self.record)
         say(f"pull request {number} needs a look ({why}); the needs-a-look notice for "
-            f"merge-lane-2 is at {message}")
+            f"merge-lane is at {message}")
 
     def handle(self, pull_request):
         number, head = pull_request["number"], pull_request["headRefOid"]
@@ -562,7 +562,7 @@ class Invocation:
 
 
 def stopped_message_write(merge_lane_worktrees_and_outputs_directory, error):
-    """Tell merge-lane-2 why the latest invocation stopped, in one file each stop replaces."""
+    """Tell merge-lane why the latest invocation stopped, in one file each stop replaces."""
     message = (needs_a_look_directory(merge_lane_worktrees_and_outputs_directory)
                / STOPPED_MESSAGE_NAME)
     try:
@@ -574,7 +574,7 @@ def stopped_message_write(merge_lane_worktrees_and_outputs_directory, error):
             f"{message.parent / HANDLED_MESSAGES_DIRECTORY_NAME} as soon as you have read it, "
             f"then fix the cause.\n", encoding="utf-8")
     except OSError as write_error:
-        say(f"could not write the needs-a-look notice for merge-lane-2 at {message}: {write_error}")
+        say(f"could not write the needs-a-look notice for merge-lane at {message}: {write_error}")
 
 
 def main(argv=None):

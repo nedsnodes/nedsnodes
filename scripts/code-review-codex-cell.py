@@ -848,8 +848,8 @@ def main(argv=None) -> int:
                   "If it prints this message a second time, give each finding of the text codex "
                   "wrote, below, its own comment in your review of this commit, written as you write "
                   "a finding of your own.\n"
-                  "Then, if you are merge-lane-2, add a task to your task list to change the cell to "
-                  "convert this form; otherwise send merge-lane-2 this whole message with the "
+                  "Then, if you are merge-lane, add a task to your task list to change the cell to "
+                  "convert this form; otherwise send merge-lane this whole message with the "
                   "SendMessage tool, so that it does.\n"
                   "The text codex wrote:\n" + report, file=sys.stderr)
             return 1

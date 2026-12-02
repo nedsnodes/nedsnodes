@@ -13,7 +13,7 @@ WHAT IS LISTED.
   names this agent-seat. Three such worktrees are left out: the directory the
   agent-session starts in; a worktree whose owning agent-session's `claude`
   process still runs; and a worktree with any open pull request, which
-  merge-lane-2 reviews.
+  merge-lane reviews.
   A worktree with no owner file, or one that cannot be read, is not listed;
   scripts/clean-worktrees.py reports those in its daily count line.
 - A local branch, when no worktree has it checked out, its tip commit is not

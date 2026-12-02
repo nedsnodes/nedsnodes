@@ -159,7 +159,7 @@ a machine has installed with the table.
   2026-10-01T04:38:17Z in Mac session 8db2e753, item 11 of the walk
   open-questions-concerns-and-recommendations-2026-09-30).
 
-WHO READS THE RECORD. The seat merge-lane-2 reads ned-box's newest record at
+WHO READS THE RECORD. The seat merge-lane reads ned-box's newest record at
 each session start, and no other channel carries a failed or missing record
 to the user (user-ruled, his "y" at 2026-10-01T04:43:20Z in the same Mac
 session, item 12 of the same walk).

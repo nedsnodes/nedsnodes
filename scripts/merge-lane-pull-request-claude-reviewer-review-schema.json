@@ -39,7 +39,7 @@
       }
     },
     "note": {
-      "description": "What merge-lane-2 needs to know that does not belong in the review, such as a design concern, one sentence for each thing; an empty string when there is nothing. The note goes to merge-lane-2 alone and is never posted.",
+      "description": "What merge-lane needs to know that does not belong in the review, such as a design concern, one sentence for each thing; an empty string when there is nothing. The note goes to merge-lane alone and is never posted.",
       "type": "string"
     }
   }

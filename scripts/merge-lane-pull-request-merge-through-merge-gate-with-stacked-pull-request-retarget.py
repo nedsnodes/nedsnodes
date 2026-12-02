@@ -188,7 +188,7 @@ Last, once the pull request has merged, the program runs
 merge-lane-open-prs-not-changes-requested-count-then-next-agent-seat-go-ahead-to-open-surviving-mutant-test-prs.py,
 beside it, with the merge account's GH_TOKEN, and prints what it printed:
 `RELEASED <agent-seat>` when it sent that agent-seat the release message, what
-failed when it could not, or the count of pull requests waiting for merge-lane-2. When it exits 2 or another code it does
+failed when it could not, or the count of pull requests waiting for merge-lane. When it exits 2 or another code it does
 not document, the program prints that too; the exit code below never depends
 on it.
 
@@ -1021,8 +1021,8 @@ def failed_suites_kept_in_view(arguments, merge_commit, worktree, log_dir, envir
         print(f"STOP: merged, but {names} still fail(s), the repair task on {seat}'s task list is "
               f"closed, and no new one could be opened: {why_none}.\n"
               f"Ask the user: \"Main still fails {names}, and no new repair task could go to "
-              f"{seat}. I recommend that merge-lane-2 fixes it. Should it?\" If the user says "
-              f"yes, merge-lane-2 opens a pull request that fixes it; otherwise do what the user "
+              f"{seat}. I recommend that merge-lane fixes it. Should it?\" If the user says "
+              f"yes, merge-lane opens a pull request that fixes it; otherwise do what the user "
               f"says. Merges go on meanwhile. If you are a subagent, ask the agent that "
               f"dispatched you instead.")
         kept["complete"] = False
@@ -1199,8 +1199,8 @@ def after_merge_test_run_closing_message_printed_returning_whether_stop(argument
             print(f"No repair task was opened: {kept['why_none']}. Nobody is assigned to fix main.\n"
                   f"Ask the user: \"Main fails {tests_named} after pull request "
                   f"{arguments.pull_request}, and no repair task could go to its author. I "
-                  f"recommend that merge-lane-2 fixes it. Should it?\" If the user says yes, "
-                  f"merge-lane-2 opens a pull request that fixes it; otherwise do what the user "
+                  f"recommend that merge-lane fixes it. Should it?\" If the user says yes, "
+                  f"merge-lane opens a pull request that fixes it; otherwise do what the user "
                   f"says. Merges go on meanwhile. If you are a subagent, ask the agent that "
                   f"dispatched you instead.")
         return True
@@ -1749,10 +1749,10 @@ def merge_lane_2_next_step(outputs, pull_request):
                  f"two directories that started the merge batch: its "
                  f"--merge-batches-directory, and --merge-program-outputs-directory "
                  f"{shlex.quote(str(outputs))};\n")
-    return (f"No merge may start until merge-lane-2 resumes the merge queue. If you are "
-            f"merge-lane-2, {start}"
+    return (f"No merge may start until merge-lane resumes the merge queue. If you are "
+            f"merge-lane, {start}"
             f"and do what its STOPPED line says, which covers a stop with or without a "
-            f"stopped notice. Otherwise tell merge-lane-2 this message, with Claude Code's "
+            f"stopped notice. Otherwise tell merge-lane this message, with Claude Code's "
             f"SendMessage tool, naming pull request {pull_request}.")
 
 
@@ -1821,9 +1821,9 @@ def merge_queue_stopped(stop_file, pull_request, exit_code):
     except OSError as error:
         print(f"could not write {stop_file}, so the merge queue does not stop for this outcome: "
               f"{error}\n"
-              f"Until main is handled, no merge may start: if you are merge-lane-2, append a "
+              f"Until main is handled, no merge may start: if you are merge-lane, append a "
               f"HOLD- line for each waiting pull request to the merge queue file; otherwise "
-              f"tell merge-lane-2 this, with Claude Code's SendMessage tool, naming pull "
+              f"tell merge-lane this, with Claude Code's SendMessage tool, naming pull "
               f"request {pull_request} and exit {exit_code}.")
         return
     print(f"merge queue stopped: {stop_file} says: {reason}")

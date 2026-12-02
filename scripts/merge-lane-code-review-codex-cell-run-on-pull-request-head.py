@@ -146,8 +146,8 @@ def main(argv=None):
                      f"Do not run the review program, scripts/"
                      f"merge-lane-pull-request-worktrees-reviewer-brief-codex-review-and-head-tests-run-without-"
                      f"merge.py, again for this round: that program's Claude review step may already have posted "
-                     f"a review of {commit_to_review}. Send merge-lane-2 this output, word for word, with the "
-                     f"SendMessage tool; merge-lane-2 decides how this round's Codex review is run again.\n")
+                     f"a review of {commit_to_review}. Send merge-lane this output, word for word, with the "
+                     f"SendMessage tool; merge-lane decides how this round's Codex review is run again.\n")
         print(f"PR {number}: the Codex review exited {exit_code}, but "
               f"{common.pull_request_head_worktree(arguments, number)} held commit {head.stdout.strip()} "
               f"when the review started and now {now_holds}, so the review may not be of "
@@ -160,7 +160,7 @@ def main(argv=None):
               f"A newer head is reviewed as a new round, by scripts/"
               f"merge-lane-pull-request-worktrees-reviewer-brief-codex-review-and-head-tests-run-without-merge.py, "
               f"which works out its base again.\n"
-              f"If the review fails this way a second time, do not retry: send merge-lane-2 this message and the "
+              f"If the review fails this way a second time, do not retry: send merge-lane this message and the "
               f"second run's, with the SendMessage tool.")
         exit_code = 2
     temporary = record.with_name(f"{record.name}.{os.getpid()}.tmp")
