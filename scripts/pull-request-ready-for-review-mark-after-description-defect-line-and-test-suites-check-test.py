@@ -49,8 +49,8 @@ program = importlib.util.module_from_spec(_specification)
 _specification.loader.exec_module(program)
 
 _stop_signal_driver_spec = importlib.util.spec_from_file_location(
-    "stop_signal_sent_just_before_the_second_test_runner_output_read_driver__common",
-    Path(__file__).with_name("stop_signal_sent_just_before_the_second_test_runner_output_read_driver__common.py"))
+    "stop_signal_sent_just_before_the_second_test_runner_output_read_test_driver",
+    Path(__file__).with_name("stop-signal-sent-just-before-the-second-test-runner-output-read-test-driver.py"))
 stop_signal_driver = importlib.util.module_from_spec(_stop_signal_driver_spec)
 _stop_signal_driver_spec.loader.exec_module(stop_signal_driver)
 
