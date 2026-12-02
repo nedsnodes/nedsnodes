@@ -1901,8 +1901,9 @@ def run_merge_into_main_conflict_check_result_cases(fixture):
         result = fixture.run_review_plan_with_git_failing_on("merge-tree")
         plan = json.loads(result.stdout) if result.returncode == 0 else {}
         check(f"a pull request into another base branch whose git merge-tree fails gets UNREADABLE, not CLEAN, "
-              f"with GitHub answering {mergeable} about that branch",
-              plan.get("merged_tree", {}).get(result_field) == "UNREADABLE",
+              f"with GitHub answering {mergeable} about that branch, and git_merge_tree_failed as its cause",
+              plan.get("merged_tree", {}).get(result_field) == "UNREADABLE"
+              and plan["merged_tree"].get("merge_into_main_unreadable_cause") == "git_merge_tree_failed",
               f"exit {result.returncode}\n{result.stdout}\n{result.stderr}")
     fixture.git_command("update-ref", "-d", "refs/remotes/origin/topic-base")
 
@@ -1934,17 +1935,18 @@ def run_merge_into_main_conflict_check_result_cases(fixture):
 
     def read_again(mergeable, head=fixture.base_head, base_branch="main"):
         return 0, json.dumps({"mergeable": mergeable, "headRefOid": head, "baseRefName": base_branch})
-    for case, answers, expected_result, expected_reads in (
-            ("UNKNOWN, then MERGEABLE, gets CLEAN", [read_again("MERGEABLE")], "CLEAN", 2),
+    for case, answers, expected_result, expected_reads, expected_cause in (
+            ("UNKNOWN, then MERGEABLE, gets CLEAN", [read_again("MERGEABLE")], "CLEAN", 2, None),
             ("UNKNOWN that stays UNKNOWN gets UNKNOWN after github_mergeable's reads",
-             [read_again("UNKNOWN")] * unknown_reads, "UNKNOWN", unknown_reads),
-            ("UNKNOWN, then a failing gh, gets UNREADABLE", [(1, "")], "UNREADABLE", 2),
+             [read_again("UNKNOWN")] * unknown_reads, "UNKNOWN", unknown_reads, None),
+            ("UNKNOWN, then a failing gh, gets UNREADABLE", [(1, "")], "UNREADABLE", 2, "github_read_failed"),
             ("UNKNOWN, then CONFLICTING after a retarget to another base, gets UNREADABLE, "
              "since GitHub's answer about that base is not main's",
-             [read_again("CONFLICTING", base_branch="topic-base")], "UNREADABLE", 2),
+             [read_again("CONFLICTING", base_branch="topic-base")], "UNREADABLE", 2,
+             "pull_request_changed_between_reads"),
             ("UNKNOWN, then MERGEABLE for a newer head, gets UNREADABLE, "
              "since the answer is about a head the plan does not review",
-             [read_again("MERGEABLE", head="f" * 40)], "UNREADABLE", 2)):
+             [read_again("MERGEABLE", head="f" * 40)], "UNREADABLE", 2, "pull_request_changed_between_reads")):
         remaining = list(answers)
         reads_again, sleeps = [], []
 
@@ -1953,8 +1955,11 @@ def run_merge_into_main_conflict_check_result_cases(fixture):
             return remaining.pop(0)
         merged_tree = review_plan_module.merged_tree_against_origin_main(
             fixture.repository, open_unknown, read_mergeable_again, sleep=sleeps.append)
-        check("an open pull request git merges cleanly whose first read is " + case,
-              merged_tree[result_field] == expected_result and len(reads_again) + 1 == expected_reads
+        check("an open pull request git merges cleanly whose first read is " + case
+              + ", with " + str(expected_cause) + " as the UNREADABLE cause",
+              merged_tree[result_field] == expected_result
+              and merged_tree["merge_into_main_unreadable_cause"] == expected_cause
+              and len(reads_again) + 1 == expected_reads
               and len(sleeps) == expected_reads - 1, f"{merged_tree} reads again {len(reads_again)} sleeps {sleeps}")
 
     with unittest.mock.patch.dict(os.environ, fixture.environment):
