@@ -738,6 +738,7 @@ LINE_OPENING_MARKERS = rf"^\s*{load_walk_finder().MARKDOWN_LINE_OPENING_LIST_OR_
 CASE_AGAINST_LINE = re.compile(rf"{LINE_OPENING_MARKERS}#case_against{MARKER_END}[*_`]*[:\s]*(.*)$")
 CASE_AGAINST_RATING = re.compile(r"(very strong|none|weak|medium|strong)\b", re.I)
 CASE_AGAINST_HASHTAG = " #case_against_{rating}"
+OLD_LINE = re.compile(rf"{LINE_OPENING_MARKERS}#old{MARKER_END}[*_`]*[:\s]*(.*)$")
 NOT_ASKED_RATINGS = ("none", "weak")
 NOT_ASKED_WEAK_CASE_AGAINST_THAT_SETTLES = ("weak with a case against that names only cost, or only that the change "
                                             "alters text the user approved word for word on an earlier date")
@@ -745,7 +746,35 @@ NOT_ASKED_RATED_NONE = "none"
 NOT_ASKED_RATED_WEAK = "weak"
 NOT_ASKED_COST_GROUND = "cost"
 NOT_ASKED_EARLIER_APPROVAL_GROUND = "the user's earlier word-for-word approval of the text the change alters"
-NOT_ASKED_EITHER_GROUND = f"one of these two alone: {NOT_ASKED_COST_GROUND}, or {NOT_ASKED_EARLIER_APPROVAL_GROUND}"
+# What a weak case against an item of a kind may say for the item to settle, each with the phrases that say it; the
+# phrases are the weakest-cases survey's, nedlern@ned-box:/home/nedlern/nedsnodes-logs/analysis/
+# 2026-10-27-weakest-cases-against-survey/report.md, section 2.
+KIND_WEAK_CASE_FAMILIES = {
+    "that the change is long": r"\blong(?:er)?\b|\bgrows?\b|\badds (?:a line|lines|words)\b|\bmore (?:detail|text|words)\b",
+    "that it takes code, work or time to build": r"\bcode\b|\bwork\b|\btime\b|\bcosts?\b|\bhours?\b|\bminutes?\b"
+                                                 r"|\bslow(?:er)?\b|\bfast reads?\b|\bto build\b|\bbuilding\b"
+                                                 r"|\bone more (?:hook|job|call)\b|\badds up\b",
+    "that it delays something": r"\bdelay(?:s|ed|ing)?\b",
+    "that it guards against what has not happened or is rare": r"\bnot (?:yet )?happened\b|\bnever happened\b"
+                                                               r"|\bon record\b|\bnot known\b|\bmay never\b"
+                                                               r"|\brare(?:ly)?\b|\bonly once\b|\bfew cases\b"
+                                                               r"|\bdormant\b",
+    "that it repeats what is already covered": r"\balready\b|\brepeats?\b|\bredundant\b|\btwo places\b|\bcovered\b"
+                                               r"|\bonly adds a pointer\b",
+    "that it could wait": r"\bcould wait\b|\bcan wait\b|\bbetter place\b|\bbelongs (?:in|elsewhere)\b",
+    "that the change alters text the user approved word for word on an earlier date": r"\bapproved\b",
+}
+KIND_WEAK_CASE_FAMILY = re.compile("|".join(f"(?:{pattern})" for pattern in KIND_WEAK_CASE_FAMILIES.values()), re.I)
+# A loss, a break or a silent failure, as the survey's words that void every family.
+KIND_CASE_VOIDING_WORDS = re.compile(
+    r"\blos(?:e|es|ing|s|t)\b|\brecover|\baccounts?\b|\bsuspend|\bmoney\b|\bquota\b"
+    r"|\bbr(?:eak|eaks|eaking|oke|oken)\b|\bsilent(?:ly)?\b|\bunnoticed\b|\bblocks every\b|\bholds back\b"
+    r"|\bsecurity\b|\bwrong\b|\bfalse\b", re.I)
+KIND_LIMIT_WORDS = ("only", "every", "never", "always", "must")
+NOT_ASKED_KIND_WEAK_CASE_AGAINST_THAT_SETTLES = (
+    "weak with a case against that says only " + ", or ".join(KIND_WEAK_CASE_FAMILIES)
+    + ", and names no loss, break or silent failure")
+NOT_ASKED_EITHER_GROUND = "one of these alone: " + "; ".join(KIND_WEAK_CASE_FAMILIES)
 INSTRUCTION_FILE_GUARD_FILE = REPOSITORY_TOP / ".claude" / "guard-hooks" / "instruction-file-guard.py"
 SYSTEM_GLOSSARIES_LISTED_FILE = REPOSITORY_TOP / "scripts" / "system-glossaries-listed-on-the-project-glossary-test.py"
 OPTION_NUMBERS = (2, 3)
@@ -774,10 +803,30 @@ class MalformedEvidenceLine(str):
 def rating_and_needed_lines_problems(found):
     rating, case = found.rating, no_answer_case(found.value)
     problems = [] if rating in NOT_ASKED_RATINGS else [NOT_ASKED_RATING_PROBLEM.format(rating=rating)]
+    problems += case_against_words_problems(found)
     for marker in case.needed:
         if not words(found.found[marker]):
             problems.append(MissingEvidenceLine(NOT_ASKED_NO_LINE_PROBLEM.format(marker=marker,
                                                                                  why=NOT_ASKED_WHY[marker])))
+    return problems
+
+
+def case_against_words_problems(found):
+    """Return why the words of an item of a kind keep it from settling: a weak case against that says none of
+    KIND_WEAK_CASE_FAMILIES, or names a KIND_CASE_VOIDING_WORDS word, or a `#new` text that adds a KIND_LIMIT_WORDS
+    word no `#old` line or `#not_asked_source` line of the item holds."""
+    problems = []
+    case = next((match[1] for match in map(CASE_AGAINST_LINE.match, found.lines) if match), "")
+    if found.rating == NOT_ASKED_RATED_WEAK:
+        if not KIND_WEAK_CASE_FAMILY.search(case):
+            problems.append(NOT_ASKED_NO_FAMILY_PROBLEM.format(families="; ".join(KIND_WEAK_CASE_FAMILIES)))
+        voiding = KIND_CASE_VOIDING_WORDS.search(case)
+        if voiding:
+            problems.append(NOT_ASKED_VOIDING_PROBLEM.format(word=voiding[0]))
+    source = " ".join([match[1] for match in map(OLD_LINE.match, found.lines) if match] + found.found.get(SOURCE, []))
+    added = " ".join(text for _, text, _ in proposed_texts(found.marks, {NEW_MARK}))
+    problems += [NOT_ASKED_LIMIT_WORD_PROBLEM.format(word=word) for word in KIND_LIMIT_WORDS
+                 if re.search(rf"\b{word}\b", added, re.I) and not re.search(rf"\b{word}\b", source, re.I)]
     return problems
 
 
