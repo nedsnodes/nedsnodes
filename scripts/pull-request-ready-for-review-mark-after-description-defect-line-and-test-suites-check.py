@@ -226,12 +226,16 @@ def test_runner_stop_outcome(process, reader):
     TEST_RUNNER_NOT_CONFIRMED_ENDED when it is not reaped within a grace after the SIGKILL, as
     for a process stuck in an uninterruptible disk wait. A stop that came before reader started,
     or with no reader yet, gets a new reader, so that the runner is not blocked writing to a full
-    pipe while it stops."""
+    pipe while it stops. SIGTERM goes first, so that a new reader that cannot start, as when no
+    thread can be made, leaves the runner to the SIGKILL that follows, not running."""
+    process.terminate()
     if reader is None or reader.ident is None:
         reader = threading.Thread(target=output_lines_put_on_queue_then_end,
                                   args=(process.stdout, queue.SimpleQueue()), daemon=True)
-        reader.start()
-    process.terminate()
+        try:
+            reader.start()
+        except Exception:
+            reader = None
     outcome = TEST_RUNNER_ENDED
     if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
         process.kill()
@@ -240,7 +244,8 @@ def test_runner_stop_outcome(process, reader):
         elif process.returncode == -signal.SIGKILL:
             outcome = TEST_RUNNER_KILLED
     try:
-        reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
+        if reader is not None:
+            reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
     except RuntimeError:
         # A stop that interrupted reader.start() can leave the reader running but not yet
         # marked started, and join refuses such a thread.
@@ -296,7 +301,7 @@ def run_passing_on_each_output_line(command, cwd, line_received):
     nothing."""
     process = reader = None
     try:
-        # First in the try, so that a stop signal landing after the runner starts stops it.
+        # First in the try, so that a stop signal landing once Popen has returned stops the runner.
         process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, text=True)
         lines = queue.SimpleQueue()
