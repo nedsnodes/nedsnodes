@@ -3035,15 +3035,23 @@ def conflict_pull_request(number, head, seat=None, author="nedlern", body="", ba
 @contextlib.contextmanager
 def conflict_check_world(scratch, seats=("seat-a", "seat-b")):
     """HOME with a task list and an agent-home for each seat, and a fake run_gh that answers main's
-    nn-head-commit from repositories.main() and records each comment."""
+    nn-head-commit from repositories.main(), a pull request's state as open unless world["closed"]
+    holds its number, and records each comment."""
     home = scratch / "home"
     for seat in seats:
         (home / ".claude" / "tasks" / f"nedsnodes-{seat}-tasks").mkdir(parents=True)
         (home / "agents" / seat).mkdir(parents=True)
     repositories = ConflictRepositories(scratch)
-    world = {"repositories": repositories, "comments": [], "main_answer": None, "comment_exit": 0}
+    world = {"repositories": repositories, "comments": [], "main_answer": None, "comment_exit": 0,
+             "closed": set(), "state_answer": None, "state_reads": []}
 
     def fake_run_gh(arguments, token, timeout=None):
+        if arguments[0] == "api" and "/pulls/" in arguments[1]:
+            number = int(arguments[1].rsplit("/", 1)[1])
+            world["state_reads"].append(number)
+            answer = world["state_answer"] or (
+                0, "closed\n" if number in world["closed"] else "open\n", "")
+            return subprocess.CompletedProcess(arguments, answer[0], answer[1], answer[2])
         if arguments[0] == "api":
             answer = world["main_answer"] or (0, repositories.main() + "\n", "")
             return subprocess.CompletedProcess(arguments, answer[0], answer[1], answer[2])
@@ -3157,9 +3165,10 @@ def run_waiting_pull_request_conflict_message_cases():
                          conflict_pull_request(31, replacing, "seat-b", body=replaces_line)]
         failures = conflicts_sent(world, pull_requests, {})
         descriptions = [task["description"] for task in seat_tasks(scratch, "seat-a")]
-        check("a stacked pair that shares commits gets the message about two pull requests, both to the one "
-              "agent-seat that wrote both, saying how the two overlap",
-              failures == [] and len(descriptions) == 2
+        check("a stacked pair that shares commits gets the message about two pull requests once, not once "
+              "for each, when one agent-seat wrote both, saying how the two overlap",
+              failures == [] and len(descriptions) == 1
+              and seat_tasks(scratch, "seat-a")[0]["subject"].startswith("Pull requests #10 ")
               and all("one is stacked on the other; the two share commits" in text
                       and "you wrote both, so decide which to keep" in text for text in descriptions),
               f"{failures} {descriptions}")
@@ -3176,6 +3185,45 @@ def run_waiting_pull_request_conflict_message_cases():
               and len(comments) == 1 and comments[0][:3] == ["pr", "comment", "30"]
               and "by seat-b" in comments[0][comments[0].index("--body") + 1],
               f"{tasks_b} {comments}")
+
+    with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
+        scratch, repositories = Path(directory), world["repositories"]
+        base = repositories.main()
+        old_head = repositories.commit_on("old-same", base, "h.txt", "h\n")
+        new_head = repositories.commit_on("new-same", base, "h.txt", "H\n")
+        both_keys_sent = {"waiting_pull_request_conflicts": {"sent": [
+            f"pair 20 {old_head} 21 {new_head} to 20", f"pair 20 {old_head} 21 {new_head} to 21"]}}
+        same_seat_pair = [conflict_pull_request(20, old_head, "seat-a"), conflict_pull_request(21, new_head, "seat-a")]
+        failures = conflicts_sent(world, same_seat_pair, both_keys_sent)
+        check("a pair one agent-seat wrote, whose two messages a run before this change sent, gets no new task",
+              failures == [] and seat_tasks(scratch, "seat-a") == []
+              and both_keys_sent["waiting_pull_request_conflicts"]["sent"] == [
+                  f"pair 20 {old_head} 21 {new_head} to 20"],
+              f"{failures} {seat_tasks(scratch, 'seat-a')} {both_keys_sent}")
+
+        replaces_line = f"#replaces https://github.com/{watcher_module.DEFAULT_REPO}/pull/22\n"
+        racing_pair = [conflict_pull_request(22, old_head, "seat-a"),
+                       conflict_pull_request(23, new_head, "seat-b", body=replaces_line)]
+        world["closed"] = {22}
+        state = {}
+        failures = conflicts_sent(world, racing_pair, state)
+        check("a pair the poll saw open, one of which GitHub says is closed when the message is due to be "
+              "sent, as when its author closes it on marking its replacement ready, gets no message and is "
+              "not recorded as sent",
+              failures == [] and seat_tasks(scratch, "seat-a") == [] and seat_tasks(scratch, "seat-b") == []
+              and world["comments"] == [] and state["waiting_pull_request_conflicts"]["sent"] == [],
+              f"{failures} {seat_tasks(scratch, 'seat-a')} {seat_tasks(scratch, 'seat-b')} {state}")
+        world["closed"] = set()
+
+        world["state_answer"] = (1, "", "HTTP 502")
+        failures = conflicts_sent(world, racing_pair, state)
+        world["state_answer"] = None
+        check("a pull request state that cannot be read is a failure naming gh's error, and the message is "
+              "neither sent nor recorded as sent, so the next run tries again",
+              len(failures) == 2 and all("#22's state could not be read" in failure and "HTTP 502" in failure
+                                         for failure in failures)
+              and seat_tasks(scratch, "seat-a") == []
+              and state["waiting_pull_request_conflicts"]["sent"] == [], f"{failures} {state}")
 
     with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
         scratch, repositories = Path(directory), world["repositories"]

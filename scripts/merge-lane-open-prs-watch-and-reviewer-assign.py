@@ -150,7 +150,8 @@ other open pull request that is not a draft, at a new nn-head-commit of either. 
 the nn-head-commits the checkout lacks, and writes only unreferenced commit objects there. It sends:
 - to the author of a waiting pull request that conflicts with main, the conflict-with-main message,
   which says to run scripts/branch-conflict-check.py --pull-request <number> and do what it prints;
-- to both authors of two pull requests, one of them waiting, that conflict once either merges first,
+- to both authors, or once to an agent-seat that wrote both, of two pull requests, one of them
+  waiting, that conflict once either merges first,
   that are stacked one on the other, that share a commit main lacks, or one of which names the other in
   a #replaces line of its description, the message about two pull requests, each naming the other pull
   request and its author. A pair with a side that conflicts with main is not checked for the conflict
@@ -158,6 +159,8 @@ the nn-head-commits the checkout lacks, and writes only unreferenced commit obje
 Each message is sent once for its pull request's nn-head-commit, and a pair's once for the two
 nn-head-commits; a message is sent again only after the check stopped calling for it and calls for it
 again. Once the first of a pair merges, main has moved, so the next run checks the second against main.
+A message is not sent when GitHub, asked just before sending, says a pull request it names is no longer
+open; a check calls for it only while both stay open.
 The author is the agent-seat named as the author of the first commit, when it has a task list and an
 agent-home on this machine, and the message is a task on that task list; else the message is a comment
 on the pull request. A pull request that already has a merge-lane verdict and whose author has no
@@ -1450,7 +1453,8 @@ def waiting_pull_request_author_name(pull_request):
 
 def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_requests, cache):
     """Check the waiting pull requests against main and against the other open pull requests that are
-    not drafts; return [(key, recipient pull request, subject, text)] for every message the check
+    not drafts; return [(key, recipient pull request, subject, text, numbers of the pull requests it
+    names)] for every message the check
     calls for, sent before or not. cache keeps the results by nn-head-commit, so a pair is checked
     again only at a new nn-head-commit of either, and the check against main also when main moves."""
     ready = {pull_request["number"]: pull_request for pull_request in pull_requests
@@ -1499,7 +1503,8 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             f"close #{number}.\n"
             f"If it prints REFUSED or FAILED, or gives no answer: do what that message says.\n"
             f"If it finds no conflict, because main moved since this check: nothing more is needed.\n"
-            f"Complete this task once #{number} is closed and replaced, or the check found no conflict."))
+            f"Complete this task once #{number} is closed and replaced, or the check found no conflict.",
+            (number,)))
     replaced = {number: waiting_pull_request_replaced_numbers(pull_request, repo)
                 for number, pull_request in ready.items()}
     for first, second in sorted((a, b) for a in ready for b in ready
@@ -1532,7 +1537,13 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
                                  + waiting_pull_request_conflict_files_phrase(entry["conflict_files"]))
         if not relations:
             continue
-        for recipient, other in ((a, b), (b, a)):
+        seat = waiting_pull_request_author_agent_seat(a)
+        # One task for a pair whose two pull requests one agent-seat wrote, keyed as the first's message.
+        if seat is not None and seat == waiting_pull_request_author_agent_seat(b):
+            recipients = ((a, b),)
+        else:
+            recipients = ((a, b), (b, a))
+        for recipient, other in recipients:
             # merge-gate.sh refuses a merge while an issue comment is newer than the approval, so a pull
             # request with a verdict gets no comment; only one waiting for review is about to take one.
             if (waiting_pull_request_author_agent_seat(recipient) is None
@@ -1581,7 +1592,8 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
                 f"When the other author does not answer: keep both; nothing is lost, since the conflict-with-main "
                 f"message reaches whichever of the two then conflicts.\n"
                 f"Complete this task once one of the two is closed, or you have found that they do different "
-                f"work, or the other author has not answered."))
+                f"work, or the other author has not answered.",
+                (first, second)))
     cache["changed_files"] = changed_files
     cache["main_checked"] = main_checked
     cache["pairs"] = pair_checked
@@ -1606,6 +1618,16 @@ def waiting_pull_request_conflict_message_deliver(repo, token, pull_request, sub
         raise WaitingPullRequestConflictCheckFailed(
             f"gh pr comment on pull request #{pull_request['number']} exited {result.returncode}: "
             f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
+
+
+def waiting_pull_request_is_open(repo, token, number):
+    result = run_gh(["api", f"repos/{repo}/pulls/{number}", "--jq", ".state"], token)
+    state = result.stdout.strip()
+    if result.returncode != 0 or state not in ("open", "closed"):
+        raise WaitingPullRequestConflictCheckFailed(
+            f"pull request #{number}'s state could not be read: gh exited {result.returncode}: "
+            f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
+    return state == "open"
 
 
 def waiting_pull_request_conflict_messages_sent(checkout, repo, token, pull_requests, state,
@@ -1636,10 +1658,18 @@ def waiting_pull_request_conflict_messages_sent(checkout, repo, token, pull_requ
     # Only keys still due are kept, so the state does not grow with pull requests closed or moved on.
     sent = [key for key in cache.get("sent", []) if key in due]
     failures = []
-    for key, recipient, subject, text in messages:
+    open_now = {}
+    for key, recipient, subject, text, numbers in messages:
         if key in sent:
             continue
         try:
+            # The poll reads its pages over seconds, so a pull request it saw open may have closed since,
+            # as when its author closes it on marking its replacement ready.
+            for number in numbers:
+                if number not in open_now:
+                    open_now[number] = waiting_pull_request_is_open(repo, token, number)
+            if not all(open_now[number] for number in numbers):
+                continue
             deliver(repo, token, recipient, subject, text)
         except WaitingPullRequestConflictCheckFailed as error:
             failures.append(f"the message titled {subject!r} was not sent: {error}")
