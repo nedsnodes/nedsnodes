@@ -120,4 +120,4 @@ check("the test runner loads and is listed first, with the modules it loads",
       listed[0] == "scripts/run-all-test-suites.py" and len(listed) > 1
       and all((REPO_ROOT / relative).is_file() for relative in listed), listed)
 
-verdict.test_suite_verdict_line_print_and_exit(len(passed), len(failed))
+verdict.nn_test_suite_verdict_line_print_and_exit(len(passed), len(failed))

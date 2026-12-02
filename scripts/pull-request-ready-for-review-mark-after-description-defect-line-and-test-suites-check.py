@@ -452,18 +452,20 @@ def failing_test_cases_already_failing_on_main_and_why_not_all_are(log_dir, head
     no_verdict_line = sorted(
         f"{suite} (log {log})" for suite, verdict in failing.items()
         for log in [next(iter(verdict["failed"].values()))]
-        if not test_suite_runner.does_test_suite_log_end_with_its_failed_verdict_line(
+        if not test_suite_runner.does_nn_test_suite_log_end_with_its_failed_verdict_line(
             log, len(verdict["failed"])))
     if no_verdict_line:
+        verdict_line_module = (
+            test_suite_runner.load_nn_test_suite_verdict_line_print_and_exit_common_module())
         return [], (f"the log of {', '.join(no_verdict_line)} does not end with a whole failed "
                     "verdict line whose failed count is the number of the suite's failing cases in "
                     "junit.xml, such as \"END <UTC time> passed=12 failed=1 "
-                    f"{test_suite_runner.test_suite_verdict_line_module().TEST_SUITE_FAILED_VERDICT_HASHTAG}\", which a suite "
+                    f"{verdict_line_module.NN_TEST_SUITE_FAILED_VERDICT_HASHTAG}\", which a suite "
                     "prints last, once it has run every case, so a failure may be unnamed or its "
                     "later cases may not have run. "
                     "The log holds the suite's standard error too, so a standard error line after "
                     "the verdict line also ends it. A suite prints the line by ending with "
-                    "test_suite_verdict_line_print_and_exit of "
+                    "nn_test_suite_verdict_line_print_and_exit of "
                     "nn-systems/general-tools/nn_test_suite_verdict_line_print_and_exit__common.py; "
                     "if this suite does not, its recorded failure cannot count as main's until a "
                     "pull request of its own makes it")
