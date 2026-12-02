@@ -128,13 +128,14 @@ Codex cold read on Linux can leave empty `.codex` and `.agents` directories
 at the checkout's root (seen once, in the scratch repository, not in the
 checkout); git ignores empty directories, and nothing reads them.
 
-CODEX GETS NO GITHUB TOKEN FROM ITS CALLER. This program removes GH_TOKEN
-and GITHUB_TOKEN from the environment it starts codex with; an agent-seat's
-supervisor sets GH_TOKEN to the agent-seat's own GitHub token. On ned-box,
-with both gone and the gh login file denied, the reviewer reaches GitHub as an
-anonymous visitor: it can read public pages, within GitHub's limits on
-unauthenticated requests, and cannot read a private repository. How gh behaves
-inside the Mac sandbox is said once, beside CREDENTIAL_DIRECTORIES in
+CODEX GETS NO GITHUB TOKEN. This program removes every name in
+AGENT_SEAT_GITHUB_TOKEN_ENVIRONMENT_VARIABLES of cold_read_cell__common.py,
+GH_TOKEN and GITHUB_TOKEN among them, from the environment it starts codex
+with; an agent-seat's supervisor sets GH_TOKEN to the agent-seat's own GitHub
+token. Unlike the task programs, it puts no read-only token in their place.
+With the gh login file denied, the reviewer reaches GitHub on ned-box as an anonymous visitor: it can
+read public pages, within GitHub's limits on unauthenticated requests, and
+cannot read a private repository. How gh behaves inside the Mac sandbox is said once, beside CREDENTIAL_DIRECTORIES in
 nn-systems/cold-read/cold_read_cell__common.py. This program has no fallback for
 either machine.
 
@@ -227,11 +228,8 @@ RECOGNISED_FAILURE_TEXTS = (
 
 
 def main() -> int:
-    environment_without_github_tokens = {
-        name: value for name, value in os.environ.items()
-        if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES}
     with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
-            PROGRAM, environment_without_github_tokens) as environment:
+            PROGRAM, common.process_environment_copy_without_agent_seat_github_tokens(os.environ)) as environment:
         return common.run_cell(
             program=PROGRAM, runtime="codex", description=__doc__,
             model_help="explicit Codex model id; overrides the tier mapping",

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mirror this machine's Claude Code transcripts, handoffs, task lists, seat-briefs,
-global CLAUDE.md and, on the Mac, the Remote Control reconnect watcher's log
-and the reminder-cooldown's events into the log-store on ned-box.
+global CLAUDE.md and, on the Mac, the Remote Control reconnect watcher's log,
+the reminder-cooldown's events and the Codex and Gemini task run reports into
+the log-store on ned-box.
 
 Usage:
   scripts/transcript-mirror-to-log-store.py                   # one pass, one line per source
@@ -20,7 +21,11 @@ as a worktree; `~/.claude/CLAUDE.md`, the machine's global instructions;
 captures, which nn-systems/handoff/agent_seat_terminal_captures__common.py
 places there on the Mac only: on ned-box the handoff-supervisor writes them
 straight into the store's ned-box/agent-seat-terminal-captures/, so on
-ned-box this source is absent and has nothing to mirror; and
+ned-box this source is absent and has nothing to mirror;
+`~/.claude/codex-or-gemini-task-run-reports/`, where, on the Mac only,
+scripts/run-codex-task-from-brief.py and scripts/run-gemini-task-from-brief.py
+save a copy of each run's report in the run's numbered folder, so on ned-box
+this source too is absent; and
 the Remote Control reconnect watcher's log directory on the Mac,
 `~/.local/state/claude/<REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>/`, its
 <REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>-decisions.jsonl and notices, which ned-box has nowhere else. ned-box has no
@@ -46,6 +51,7 @@ subagent definitions:
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/<REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>/<REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM>-decisions.jsonl
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/agent-seat-terminal-captures/<seat>/<file>
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/reminder-cooldown-events/reminder-cooldown-showings-held-back-triggers-and-replies.jsonl
+  /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/mac/codex-or-gemini-task-run-reports/<agent-seat>/<brief>/<number>/report.md
   /home/nedlern/nedsnodes-logs/agent-session-files-by-machine/ned-box/projects/...
 
 `mac` and `ned-box` are the names CLAUDE.md uses for the two machines; this
@@ -201,6 +207,12 @@ GLOBAL_INSTRUCTIONS_FILE_NAME = "CLAUDE.md"
 # ~/.local/state/claude/<this>/, which only this mirror carries to ned-box.
 REMOTE_CONTROL_RECONNECT_WATCHER_PROGRAM = (
     "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher")
+# scripts/run-codex-task-from-brief.py and scripts/run-gemini-task-from-brief.py save a copy of
+# each run's report here, where this machine has no log-store; on ned-box a run without -o
+# writes its report into the store itself.
+CODEX_OR_GEMINI_TASK_RUN_REPORTS_DIRECTORY_NAME = "codex-or-gemini-task-run-reports"
+CODEX_OR_GEMINI_TASK_RUN_REPORTS_DIRECTORY_UNDER_HOME_ON_A_MACHINE_WITHOUT_THE_LOG_STORE = (
+    pathlib.Path(".claude") / CODEX_OR_GEMINI_TASK_RUN_REPORTS_DIRECTORY_NAME)
 
 
 def seat_briefs_in(agents: pathlib.Path) -> list:
@@ -231,6 +243,9 @@ SOURCES = (
     (reminder_cooldown.REMINDER_COOLDOWN_EVENTS_DIRECTORY_NAME,
      reminder_cooldown.REMINDER_COOLDOWN_EVENTS_DIRECTORY_UNDER_HOME_ON_A_MACHINE_WITHOUT_THE_LOG_STORE,
      reminder_cooldown.REMINDER_COOLDOWN_EVENTS_DIRECTORY_NAME, None),
+    (CODEX_OR_GEMINI_TASK_RUN_REPORTS_DIRECTORY_NAME,
+     CODEX_OR_GEMINI_TASK_RUN_REPORTS_DIRECTORY_UNDER_HOME_ON_A_MACHINE_WITHOUT_THE_LOG_STORE,
+     CODEX_OR_GEMINI_TASK_RUN_REPORTS_DIRECTORY_NAME, None),
 )
 # mirror_one's outcome for a source that is absent or has no files to take.
 NOTHING_TO_MIRROR = "nothing to mirror"

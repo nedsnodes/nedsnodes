@@ -118,6 +118,10 @@ def make_home(root: pathlib.Path) -> pathlib.Path:
     reminder_cooldown_events = home / ".local" / "state" / "claude" / "reminder-cooldown-events"
     reminder_cooldown_events.mkdir(parents=True)
     (reminder_cooldown_events / "reminder-cooldown-showings-held-back-triggers-and-replies.jsonl").write_text('{"event": "shown"}\n')
+    task_run_report = (home / ".claude" / "codex-or-gemini-task-run-reports" / "MD-skills"
+                       / "loose-ends-trawl" / "1")
+    task_run_report.mkdir(parents=True)
+    (task_run_report / "report.md").write_text("# trawl report\n")
     return home
 
 
@@ -189,7 +193,9 @@ with tempfile.TemporaryDirectory(prefix="transcript-mirror-test-") as scratch_na
           and lines[6].startswith("mirrored: agent-seat-terminal-captures")
           and "local 1 files, store 1 files" in lines[6]
           and lines[7].startswith("mirrored: reminder-cooldown-events")
-          and "local 1 files, store 1 files" in lines[7],
+          and "local 1 files, store 1 files" in lines[7]
+          and lines[8].startswith("mirrored: codex-or-gemini-task-run-reports")
+          and "local 1 files, store 1 files" in lines[8],
           result.stdout)
     check("the Mac's reminder-cooldown events land under agent-session-files-by-machine/<machine>/reminder-cooldown-events/",
           text_or_none(store / machine / "reminder-cooldown-events" / "reminder-cooldown-showings-held-back-triggers-and-replies.jsonl")
@@ -200,6 +206,9 @@ with tempfile.TemporaryDirectory(prefix="transcript-mirror-test-") as scratch_na
           text_or_none(store / machine / "agent-seat-terminal-captures" / "MD-skills"
                        / "20261105T140322Z-MD-skills-terminal-capture.log")
           == "\x1b[1mDo you trust this folder?\x1b[0m\n")
+    check("a Codex or Gemini task run's report lands under agent-session-files-by-machine/<machine>/codex-or-gemini-task-run-reports/<seat>/<brief>/<number>/",
+          text_or_none(store / machine / "codex-or-gemini-task-run-reports" / "MD-skills"
+                       / "loose-ends-trawl" / "1" / "report.md") == "# trawl report\n")
 
     # A transcript grows and a session's scratch directory disappears: the
     # grown file is re-sent, the vanished one stays in the store.
@@ -330,7 +339,8 @@ os.execv({shutil.which("rsync")!r}, ["rsync", *sys.argv[1:]])
     locked_machine = scratch / "store-locked" / machine
     (locked_machine / "projects").mkdir(parents=True)
     for store_directory in ("handoffs", "tasks", "seat-briefs", WATCHER_PROGRAM,
-                            "agent-seat-terminal-captures", "reminder-cooldown-events"):
+                            "agent-seat-terminal-captures", "reminder-cooldown-events",
+                            "codex-or-gemini-task-run-reports"):
         (locked_machine / store_directory).mkdir()
     locked_machine.chmod(0o555)
     try:
@@ -402,6 +412,8 @@ os.execv({shutil.which("rsync")!r}, ["rsync", *sys.argv[1:]])
          f"{machine}/agent-seat-terminal-captures/", False),
         (home / ".local" / "state" / "claude" / "reminder-cooldown-events",
          f"{machine}/reminder-cooldown-events/", False),
+        (home / ".claude" / "codex-or-gemini-task-run-reports",
+         f"{machine}/codex-or-gemini-task-run-reports/", False),
     ]
     check("eight rsync calls, -a, over batch-mode ssh, each source into its place under agent-session-files-by-machine/<machine>/ on ned-box, a file list only for the seat-briefs and CLAUDE.md",
           len(rsync_calls) == 8 and all(

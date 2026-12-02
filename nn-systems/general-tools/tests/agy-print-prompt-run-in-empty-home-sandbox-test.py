@@ -171,7 +171,7 @@ def real_sandbox_cases(root, home):
     result = run_program(home, f"{echoing}:{bwrap_directory}", "--model", "gemini-x", "say hi")
     check("agy succeeding under the real bwrap: run as the sandbox's agy with only "
           ".gemini in its home, in an empty working directory, with agy off PATH, "
-          "only the prompt's stream-json line on stdin and no GEMINI_API_KEY, exit 0",
+          "only the prompt's stream-json line on stdin and no GEMINI_API_KEY, GH_TOKEN or GITHUB_TOKEN, exit 0",
           result.returncode == 0 and result.stdout.split("|") == ECHOED_FIELDS
           and result.stderr == "",
           repr((result.returncode, result.stdout, result.stderr)))
