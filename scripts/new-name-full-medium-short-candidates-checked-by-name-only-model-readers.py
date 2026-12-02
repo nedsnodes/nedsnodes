@@ -202,8 +202,11 @@ def run_reader(runtime: str, model: str, effort, name: str) -> dict:
                     argv, cwd=folder, input=stdin_text, env=environment,
                     stdin=None if stdin_text is not None else subprocess.DEVNULL,
                     capture_output=True, text=True, timeout=READER_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            return {"account": None, "error": f"timed out after {READER_TIMEOUT_SECONDS} s", "seconds": None}
+        except subprocess.TimeoutExpired as expired:
+            # TimeoutExpired holds bytes even with text=True.
+            printed = last_line((expired.stderr or b"").decode("utf-8", "replace"))
+            return {"account": None, "seconds": None,
+                    "error": f"timed out after {READER_TIMEOUT_SECONDS} s" + (f"; its last line: {printed}" if printed else "")}
         except OSError as error:
             return {"account": None, "error": f"could not start {argv[0]}: {error}", "seconds": None}
         account = completed.stdout

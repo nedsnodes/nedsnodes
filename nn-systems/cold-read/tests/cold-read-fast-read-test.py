@@ -1187,6 +1187,36 @@ with tempfile.TemporaryDirectory() as scratch:
                  "COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 1\n"),
         encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    # Red: the launcher's lines reach the read's stderr only after the launcher
+    # ends, so a caller that stops the read at its own limit loses them. The
+    # launcher stands in for one that waits for an agy run slot.
+    streamed_launcher = scratch / "streamed-launcher.py"
+    streamed_seen = scratch / "streamed-seen"
+    streamed_launcher.write_text(
+        "import pathlib, sys, time\n"
+        "print('waiting for a slot', file=sys.stderr, flush=True)\n"
+        f"seen = pathlib.Path({str(streamed_seen)!r})\n"
+        "for _ in range(200):\n"
+        "    if seen.exists():\n"
+        "        sys.exit(3)\n"
+        "    time.sleep(0.1)\n"
+        "sys.exit(4)\n", encoding="utf-8")
+
+    class StderrThatTouchesSeen(io.StringIO):
+        def write(self, text):
+            if "waiting for a slot" in text:
+                streamed_seen.write_text("", encoding="utf-8")
+            return super().write(text)
+
+    streamed_stderr = StderrThatTouchesSeen()
+    with contextlib.redirect_stderr(streamed_stderr):
+        streamed_code, streamed_output = script_under_test_module().run_one_fast_clarify_cell(
+            streamed_launcher, scratch / "t.md", scratch / "r.md", scratch / "p.md")
+    check("the launcher's lines reach the read's stderr while the launcher still runs",
+          streamed_code == 3 and "waiting for a slot" in streamed_output
+          and "waiting for a slot" in streamed_stderr.getvalue(),
+          repr((streamed_code, streamed_output)))
+
     deadline_read_started_at = time.monotonic()
     result = run_fast_read(
         repository, stubs, {"*": {"hang": True}},
@@ -2879,6 +2909,10 @@ fi
 if [ "$STAND_IN_SSH_MODE" = hangs ]; then
     exec sleep 30
 fi
+if [ "$STAND_IN_SSH_MODE" = waits-for-a-slot-then-hangs ]; then
+    echo "cold-read-agy-cell: 12 agy runs; waiting for one to end in $STAND_IN_SSH_WAIT_LINE_PATH" >&2
+    exec sleep 30
+fi
 for last; do :; done
 exec env -u CLAUDE_CODE_SESSION_ID sh -c "$last"
 """
@@ -3080,6 +3114,20 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
               and "so this program stopped waiting and ended ssh, and" in stderr
               and f"report, which this Mac sees at {mac_suggestions}." in stderr
               and f"look for a report at {mac_suggestions}. The report is not written" in stderr,
+              f"exit {exit_code}; {stdout!r}; {stderr!r}")
+        # Red: the waiting line ssh had already captured is dropped with the timeout.
+        os.environ["STAND_IN_SSH_WAIT_LINE_PATH"] = str(ned_box_draft)
+        try:
+            exit_code, stdout, stderr = read_from_mac(
+                mac_draft, ssh_mode="waits-for-a-slot-then-hangs", timeout_seconds=0.5)
+        finally:
+            os.environ.pop("STAND_IN_SSH_WAIT_LINE_PATH", None)
+        check("when the read on ned-box outlasts the time limit, the lines ssh had "
+              "captured are relayed, in Mac mount paths, before the timeout message",
+              exit_code == 1
+              and f"cold-read-agy-cell: 12 agy runs; waiting for one to end in {mac_draft}\n"
+                  in stderr
+              and stderr.find("waiting for one to end") < stderr.find("did not finish within"),
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
         rerun_command = shlex.join(["python3", str(Path(warning_module.__file__).resolve()),
                                     "--target", str(mac_draft)])

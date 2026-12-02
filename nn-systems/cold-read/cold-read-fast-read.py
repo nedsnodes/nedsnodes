@@ -596,8 +596,9 @@ _cell_common_spec.loader.exec_module(cell_common)
 # at p99.
 COLD_READ_FAST_READ_SONNET_BACKUP_RUN_ALLOWANCE_SECONDS = 10 * 60
 # Each Gemini attempt of the read on ned-box is bounded by the time after
-# which the agy cell kills each model of the cold-read-tier's chain; the five
-# minutes more cover git, the shipper and the connect.
+# which the agy cell kills each model of the cold-read-tier's chain, not counting
+# its wait for an agy run slot; the five minutes more cover git, the shipper and
+# the connect.
 COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS = (
     FAST_READ_ATTEMPTS * len(agy_cell.TIER_TO_AGY_MODEL_CHAIN[FAST_READ_TIER])
     * agy_cell.COLD_READ_AGY_CELL_PER_MODEL_RUN_KILL_AFTER_SECONDS
@@ -712,13 +713,18 @@ def cold_read_fast_read_run_on_ned_box_over_ssh(ned_box_target: str, options: tu
             [SSH_PROGRAM, *SSH_OPTIONS, NED_BOX_SSH_TARGET, remote_command],
             capture_output=True, stdin=subprocess.DEVNULL, text=True, check=False,
             timeout=COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as timeout:
+        # run() hands ssh's stderr read so far to the exception as undecoded bytes.
+        captured_stderr = timeout.stderr or b""
+        if isinstance(captured_stderr, bytes):
+            captured_stderr = captured_stderr.decode("utf-8", errors="replace")
+        sys.stderr.write(text_with_ned_box_paths_rewritten_as_mac_mount_paths(captured_stderr))
         minutes = f"{COLD_READ_FAST_READ_RUN_ON_NED_BOX_OVER_SSH_TIMEOUT_SECONDS / 60:g}"
         report_place = cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(ned_box_target)
         print(f"{PROGRAM}: no cold-read-fast-read result: the cold-read-fast-read on "
               f"ned-box did not finish within {minutes} minutes, so this program "
-              f"stopped waiting and ended ssh, and the read's own lines were not "
-              f"relayed. The read on ned-box may still be running and may still "
+              f"stopped waiting and ended ssh, and the read's own lines up to then, "
+              f"if any, are above. The read on ned-box may still be running and may still "
               f"write its report, which this Mac sees at {report_place}.\n"
               f"Relay the message for the user printed at the end of this output, as "
               f"its introducing line says; then, subagent or not, take whichever one "
@@ -1548,9 +1554,11 @@ def run_one_fast_clarify_cell(
     """One attempt through `launcher`. Returns (the launcher's exit code,
     its stderr and stdout together).
 
-    Both of the launcher's streams are re-emitted on stderr: the launcher
-    itself prints nothing on stdout, and this program's stdout is reserved
-    for its one line.
+    Both of the launcher's streams are re-emitted on stderr as they come: the
+    launcher itself prints nothing on stdout, this program's stdout is reserved
+    for its one line, and a caller that stops this read at its own time limit
+    still gets what the launcher had printed, such as that it waits for an agy
+    run slot.
     """
     command = [
         sys.executable, str(launcher),
@@ -1558,22 +1566,23 @@ def run_one_fast_clarify_cell(
         "--target", str(target), "--report", str(report),
         "--prompt-file", str(prompt_file),
     ]
+    lines = []
     process = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True,
     )
     try:
-        stdout, stderr = process.communicate()
+        with process.stdout:
+            for line in process.stdout:
+                print(line, file=sys.stderr, end="", flush=True)
+                lines.append(line)
+        process.wait()
     except BaseException:
         # SIGTERM first, as subprocess.run's SIGKILL would leave the launcher no
         # chance to stop its reviewer, which runs in a session of its own.
         cell_common.stop_process_tree(process)
         raise
-    if stderr:
-        print(stderr, file=sys.stderr, end="")
-    if stdout:
-        print(stdout, file=sys.stderr, end="")
-    return process.returncode, stderr + stdout
+    return process.returncode, "".join(lines)
 
 
 def gemini_monthly_spending_cap_reached(launcher: pathlib.Path, output: str) -> bool:
