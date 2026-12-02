@@ -889,7 +889,14 @@ def main():
         def no_thread(*arguments, **options):
             raise MemoryError()
 
-        threading.Thread.start = no_thread
+        started = []
+        saved_popen = subprocess.Popen
+
+        def popen_kept(*arguments, **options):
+            started.append(saved_popen(*arguments, **options))
+            return started[-1]
+
+        threading.Thread.start, subprocess.Popen = no_thread, popen_kept
         errors = io.StringIO()
         saved_stderr, sys.stderr = sys.stderr, errors
         try:
@@ -899,13 +906,17 @@ def main():
         except BaseException as error:
             raised = type(error).__name__
         finally:
-            threading.Thread.start = saved_start
+            threading.Thread.start, subprocess.Popen = saved_start, saved_popen
             sys.stderr = saved_stderr
+        # Read before anything else waits on the runner, so only the program's cleanup can have
+        # collected its exit status.
+        reaped = [runner.returncode for runner in started]
         time.sleep(2)
-        check("the test runner's output reader failing to start stops the runner and raises "
-              "that failure",
-              raised == "MemoryError" and not marker.exists(),
-              (raised, marker.exists(), errors.getvalue()))
+        check("the test runner's output reader failing to start stops and reaps the runner and "
+              "raises that failure",
+              raised == "MemoryError" and not marker.exists() and len(reaped) == 1
+              and reaped[0] is not None,
+              (raised, marker.exists(), reaped, errors.getvalue()))
 
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
