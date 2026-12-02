@@ -139,6 +139,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("nn-systems/skills/walk-me-through/walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py", "INSERT_FAILED_LINES"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py", "NO_WALK_LINES"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py", "USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES"): HOOK_FAILED,
+    ("nn-systems/skills/walk-me-through/walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py", "USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_SUMMARY_LINE"): HOOK_FAILED,
     ("nn-systems/skills/walk-me-through/walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py", "USER_ALERT_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py", "WALK_OPEN_LINES"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py", "WALK_UNKNOWN_LINE"): LATER_PART,
