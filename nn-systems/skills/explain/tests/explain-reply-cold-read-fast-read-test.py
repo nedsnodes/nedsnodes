@@ -698,8 +698,12 @@ def main() -> int:
         check("a fast read stopped at the limit gives the last line it printed on standard error",
               stopped_exit_code == module.EXIT_FAST_READ_FAILED
               and "stopped after 2 seconds" in stopped_message
-              and "The last line it had printed on standard error: cold-read-agy-cell: 12 agy runs; "
-                  "waiting for one to end" in stopped_message, stopped_message)
+              and stopped_message.count("cold-read-agy-cell: 12 agy runs; waiting for one to end") == 1,
+              stopped_message)
+        # Red: a last line that is a cell launcher's line is printed twice.
+        check("a fast read stopped at the limit whose last line is a cell launcher's line prints that line once, "
+              "with the launcher lines",
+              "The last line it had printed on standard error:" not in stopped_message, stopped_message)
         # Red: the cleanup line printed after SIGTERM is given as the line the read stopped at.
         saved_environment = dict(os.environ)
         saved_streams = sys.stdin, sys.stdout, sys.argv
@@ -720,9 +724,27 @@ def main() -> int:
         check("a fast read stopped at the limit gives the line it printed before SIGTERM, "
               "not its cleanup line after it",
               cleanup_exit_code == module.EXIT_FAST_READ_FAILED
-              and "The last line it had printed on standard error: cold-read-agy-cell: 12 agy runs; "
-                  "waiting for one to end" in cleanup_message
+              and cleanup_message.count("cold-read-agy-cell: 12 agy runs; waiting for one to end") == 1
               and "rerun the read" not in cleanup_message, cleanup_message)
+        saved_environment = dict(os.environ)
+        saved_streams = sys.stdin, sys.stdout, sys.argv
+        os.environ[OVERRIDE_VARIABLE] = str(stand_in)
+        os.environ["STAND_IN_PLAN"] = json.dumps(
+            {"cleanup_line_on_sigterm_then_hang": "cold-read-fast-read: stopped; rerun the read",
+             "hang_seconds": 30, "stderr_before_hang": "cold-read-fast-read: reading sentence 12 of 40"})
+        os.environ["STAND_IN_LOG"] = str(scratch / "timeout-plain-line-log.json")
+        sys.stdin, sys.stdout, sys.argv = io.StringIO(GOOD_INPUT), io.StringIO(), [str(PROGRAM)]
+        try:
+            plain_exit_code = module.main()
+            plain_message = sys.stdout.getvalue()
+        finally:
+            sys.stdin, sys.stdout, sys.argv = saved_streams
+            os.environ.clear()
+            os.environ.update(saved_environment)
+        check("a fast read stopped at the limit whose last line is not a cell launcher's line gives that line",
+              plain_exit_code == module.EXIT_FAST_READ_FAILED
+              and "The last line it had printed on standard error: cold-read-fast-read: reading sentence 12 of 40"
+                  in plain_message, plain_message)
         check("a fast read past the timeout is reported as a timeout",
               exit_code is None, f"exit code {exit_code}")
         check("the timeout returns within seconds of the limit",
