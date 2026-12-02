@@ -8,9 +8,9 @@ A walk's files are `<name>__draft.md`, `<name>-cold-read-fast-read.md`, `<name>.
 that list is decided, and two programs carry a copy in code:
 nn-systems/cold-read/cold-read-fast-read.py, which puts a walk draft's report beside it,
 and nn-systems/skills/walk-me-through/walk-files-ship.py, which ships all five to the log-store. The
-shipper also ships an earlier walk's report under the ending the skill named
-before, `<name>-suggestions.md`; that one ending is held to the shipper's
-own constant here instead of to the skill.
+shipper also ships an earlier walk's draft and report under the endings the
+skill named before, `<name>-draft.md` and `<name>-suggestions.md`; those two
+endings are held to the shipper's own constants here instead of to the skill.
 
 Prose cannot import a constant, so the skill cannot be the single definition
 the way a module can. The tie-break is this test instead: the skill's text
@@ -170,12 +170,13 @@ for case_name, passed, detail in walk_file_endings_cases(
 
 shipped_beyond_the_skill = [suffix for suffix, _role in shipper.APPROVAL_WALK_FILE_SUFFIX_AND_ROLE_PAIRS_SHIPPED_INCLUDING_EARLIER_WALKS_SUGGESTIONS_SUFFIX
                             if (suffix, _role) not in shipper.WALK_FILE_ROLES]
-check("the shipper ships one ending beyond the skill's roles, an earlier walk's -suggestions report",
-      shipped_beyond_the_skill == ["-suggestions"]
-      == [shipper.APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME],
+check("the shipper ships two endings beyond the skill's roles, an earlier walk's -draft draft and -suggestions report",
+      shipped_beyond_the_skill == ["-draft", "-suggestions"]
+      == [shipper.APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME,
+          shipper.APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME],
       f"APPROVAL_WALK_FILE_SUFFIX_AND_ROLE_PAIRS_SHIPPED_INCLUDING_EARLIER_WALKS_SUGGESTIONS_SUFFIX in nn-systems/skills/walk-me-through/walk-files-ship.py adds {shipped_beyond_the_skill} "
-      f"to WALK_FILE_ROLES; only '-suggestions', the ending of an earlier walk's report, may be "
-      f"shipped without the skill naming it.\n"
+      f"to WALK_FILE_ROLES; only '-draft' and '-suggestions', the endings of an earlier walk's draft "
+      f"and report, may be shipped without the skill naming them.\n"
       f"Put any other role in WALK_FILE_ROLES, where the checks above hold it to the skill.\n"
       + RULE_FAILURE_LINES.FAILURE_MAY_COME_FROM_MAIN_NOT_YOUR_CHANGE_REPORT_IT_CLOSING_LINE)
 

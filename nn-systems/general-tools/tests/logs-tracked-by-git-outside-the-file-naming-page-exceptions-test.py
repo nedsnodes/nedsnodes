@@ -55,8 +55,7 @@ GHI_MD_NAME = re.compile(r"[0-9]+-[^/]*\.md")
 def log_is_allowed_in_git(path):
     """Return True when `path`, a log, falls under one of the page's two exceptions."""
     parts = PurePosixPath(path).parts
-    stem = PurePosixPath(path).stem
-    if draft_place.directory_is_a_draft_document_place(parts[:-1]) and stem.endswith("__draft"):
+    if draft_place.directory_is_a_draft_document_place(parts[:-1]) and PurePosixPath(path).name.endswith("__draft.md"):
         return True
     return parts[:2] == ("docs", "issues") and GHI_MD_NAME.fullmatch(parts[-1]) is not None
 
@@ -83,7 +82,6 @@ ALLOWED = (
     "docs/drafts/plan__draft.md",
     "docs/drafts/sub/plan__draft.md",
     "docs/agents/queue/brief__draft.md",
-    "docs/issues/queue/issue__draft.txt",
     "docs/issues/142-draft-md-prompt-research-report.md",
     "docs/issues/archived/43-step-2-inputs-log.md",
 )
@@ -96,6 +94,7 @@ NOT_ALLOWED = (
     "queue__draft.md",
     "docs/queue-notes/plan__draft.md",
     "docs/issues/archived/notes__draft.md",
+    "docs/issues/queue/session__draft.txt",
     "docs/issues/notes-report.md",
     "docs/issues/142-run-report.json",
     "scripts/docs/issues/142-run-report.md",

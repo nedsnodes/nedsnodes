@@ -1806,6 +1806,20 @@ with tempfile.TemporaryDirectory() as scratch:
           shipped.stdout)
     remove_worktree_for_next_case(walk_wt)
 
+    # A walk started before its draft took the name <name>__draft.md holds it as <name>-draft.md.
+    hyphen_draft_walk_wt = managed / "hyphen-draft-walk-wt"
+    git(checkout, "worktree", "add", "-b", "hyphen-draft-walk-wt-branch", str(hyphen_draft_walk_wt), "origin/main")
+    give_stopped_owner(hyphen_draft_walk_wt)
+    (hyphen_draft_walk_wt / "docs" / "walk").mkdir(parents=True)
+    hyphen_draft_walk = "hyphen-draft-walk-2026-10-30"
+    for suffix, text in (("", "# walk\n\n## Item 1 of 1\n"), ("-minutes", "# minutes\n"), ("-draft", "# draft\n")):
+        (hyphen_draft_walk_wt / "docs" / "walk" / f"{hyphen_draft_walk}{suffix}.md").write_text(text, encoding="utf-8")
+    shipped = run_clean_shipping_to(str(walk_store / "cold-read-records"), None, "--remove")
+    check("--remove ships an earlier walk's <name>-draft.md, not discarding it as a file no walk ships",
+          (walk_store / "walk" / f"{hyphen_draft_walk}-draft.md").is_file()
+          and "no walk ships" not in shipped.stdout
+          and not hyphen_draft_walk_wt.exists() and shipped.returncode == 0, shipped.stdout + shipped.stderr)
+
     unreachable_walk_wt = worktree_holding_a_walk("unreachable-walk-wt")
     unreachable = run_clean_shipping_to(
         "nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records",

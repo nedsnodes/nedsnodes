@@ -175,7 +175,9 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
           f"{WALK}__draft.md, {WALK}-cold-read-fast-read.md, {WALK}.md, "
           f"{WALK}-minutes.md, {WALK}-dispositions.md; or, in a walk started before "
           f"its fast read's report took the name {WALK}-cold-read-fast-read.md, that "
-          f"report's earlier name {WALK}-suggestions.md." in result.stderr,
+          f"report's earlier name {WALK}-suggestions.md; or, in a walk started before "
+          f"its draft took the name {WALK}__draft.md, the draft's earlier name "
+          f"{WALK}-draft.md." in result.stderr,
           result.stderr)
     not_shipped_instruction_lines = [line for line in result.stderr.splitlines()
                                      if line.startswith("For ")]
@@ -503,16 +505,26 @@ with tempfile.TemporaryDirectory(prefix="walk-files-ship-test-") as scratch_name
           result.stdout + result.stderr)
 
     # A walk started before its draft's ending became __draft.md holds the draft
-    # as <name>-draft.md; the run names it as not shipped and says to rename it.
+    # as <name>-draft.md; it ships under its own name, in the draft's place, so
+    # a worktree's removal, which discards what no walk ships, does not lose it.
     hyphen_draft = "hyphen-draft-walk"
-    write_walk(walks, hyphen_draft, {"-draft": "# draft\n", "": "# walk\n", "-minutes": "# minutes\n"})
+    hyphen_draft_files = {"-draft": "# draft\n", "": "# walk\n", "-minutes": "# minutes\n"}
+    write_walk(walks, hyphen_draft, hyphen_draft_files)
     result = ship(local_destination, str(walks / f"{hyphen_draft}.md"))
-    check("a walk's <name>-draft.md is not shipped, and stderr names it and says to rename it to <name>__draft.md",
+    check("an earlier walk's <name>-draft.md ships under its own name, in the draft's place, "
+          "and stderr notes no missing draft and no unshipped file",
           result.returncode == 0
-          and not (store_walk / f"{hyphen_draft}-draft.md").exists()
-          and f"not shipped: {hyphen_draft}-draft.md" in result.stderr
-          and f"no {hyphen_draft}__draft.md in" in result.stderr
-          and "rename it to that name" in result.stderr, result.stdout + result.stderr)
+          and f"3 file(s) added ({hyphen_draft}-draft.md, {hyphen_draft}.md, "
+              f"{hyphen_draft}-minutes.md)" in result.stdout
+          and all(text_or_none(store_walk / f"{hyphen_draft}{suffix}.md") == text
+                  for suffix, text in hyphen_draft_files.items())
+          and not (store_walk / f"{hyphen_draft}__draft.md").exists()
+          and f"no {hyphen_draft}__draft.md in" not in result.stderr
+          and "not shipped" not in result.stderr, result.stdout + result.stderr)
+    result = ship(local_destination, str(walks / f"{hyphen_draft}-draft.md"))
+    check("a path to an earlier walk's <name>-draft.md names that walk",
+          result.returncode == 0 and result.stdout.startswith(f"shipped: {hyphen_draft} "),
+          result.stdout + result.stderr)
 
     # --- The store cannot be written: FAILED, exit 1 --------------------------
     result = ship(str(scratch / "no-store" / "cold-read-records"), str(walk_document),

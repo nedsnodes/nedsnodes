@@ -15,7 +15,10 @@ WHAT A WALK'S FILES ARE. Five, flat in docs/walk/ and flat in the store's
 walk/, each named by the walk's name and a role suffix
 (.claude/skills/walk-me-through/SKILL.md):
 
-  <name>__draft.md          the walk as first written, before the fast read
+  <name>__draft.md          the walk as first written, before the fast read;
+                           a walk started before that name holds it as
+                           <name>-draft.md, which ships under its own name
+                           in this role's place
   <name>-cold-read-fast-read.md
                            the fast read's report on the draft; a walk
                            started before that name holds it as
@@ -279,10 +282,16 @@ WALK_FILE_ROLES = (
 # longer names this ending, so it stays out of WALK_FILE_ROLES, which
 # nn-systems/skills/walk-me-through/tests/walk-file-endings-match-the-skill-test.py holds to the skill.
 APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME = "-suggestions"
+# A walk started before the skill named the draft <name>__draft.md holds it as
+# <name>-draft.md, and a worktree's removal discards every walk file this
+# program does not ship, so the old ending ships in the draft's place.
+APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME = "-draft"
 # Every file this program ships, in the order it lists them; the suffixes are
 # also what walk_name_and_directory strips from a path.
 APPROVAL_WALK_FILE_SUFFIX_AND_ROLE_PAIRS_SHIPPED_INCLUDING_EARLIER_WALKS_SUGGESTIONS_SUFFIX = (
-    WALK_FILE_ROLES[:2]
+    WALK_FILE_ROLES[:1]
+    + ((APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME, "draft"),)
+    + WALK_FILE_ROLES[1:2]
     + ((APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME, "cold-read-fast-read report"),)
     + WALK_FILE_ROLES[2:])
 MINUTES_ROLE_SUFFIX = "-minutes"
@@ -290,7 +299,7 @@ APPROVAL_WALK_DOCUMENT_FILE_ROLE_SUFFIX = ""
 REQUIRED_ROLE_SUFFIXES = (APPROVAL_WALK_DOCUMENT_FILE_ROLE_SUFFIX, MINUTES_ROLE_SUFFIX)
 # Each group is noted on stderr, by its first suffix, when none of its files is present.
 NOTED_WHEN_ABSENT_ROLE_SUFFIX_GROUPS = (
-    ("__draft",),
+    ("__draft", APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME),
     ("-cold-read-fast-read", APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME))
 # The files a walk replaces in the store (see REPLACED in the docstring); every
 # other role is add-only.
@@ -669,7 +678,10 @@ def ship_walk_with_revised_copies_directory(destination: WalkStoreDestination,
               f"{', '.join(walk_file_name(name, suffix) for suffix, _ in WALK_FILE_ROLES)}; "
               f"or, in a walk started before its fast read's report took the name "
               f"{walk_file_name(name, '-cold-read-fast-read')}, that report's earlier name "
-              f"{walk_file_name(name, APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)}.\n"
+              f"{walk_file_name(name, APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)}; "
+              f"or, in a walk started before its draft took the name "
+              f"{walk_file_name(name, '__draft')}, the draft's earlier name "
+              f"{walk_file_name(name, APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)}.\n"
               f"For a file of another walk, which it is when {directory} holds that "
               f"walk's minutes, such as {name}-x-minutes.md for {name}-x__draft.md "
               f"or for {name}-x.md: do nothing; it "
