@@ -67,11 +67,12 @@ _scratch_directory_common_spec.loader.exec_module(_scratch_directory_common)
 SUITE_ROOT = _scratch_directory_common.make_test_scratch_directory_after_removing_killed_runs_leftovers(
     "answer-added-texts-fast-read-check-test-")
 WALK_NAME = "poem-page-2026-10-12"
-# Read once and given to every run of the program, so that a citation dated from today and the check measuring its
-# age agree on the day even when midnight passes during the suite.
-TODAY = datetime.date.today()
+# The day the ruling-age check measures from in every run of the program, the suite's own environment carrying it to
+# each run, in-process or not; fixed rather than read from the clock, so no test's result changes with the day.
+TODAY = datetime.date(2026, 12, 1)
 RULING_AGE_TODAY_OVERRIDE_ENVIRONMENT_VARIABLE = "WALK_ME_THROUGH_RULING_AGE_TODAY_OVERRIDE"
-# check refuses a ruling from walk-minutes over 90 days old, so a citation that must pass is dated from today.
+os.environ[RULING_AGE_TODAY_OVERRIDE_ENVIRONMENT_VARIABLE] = TODAY.isoformat()
+# check refuses a ruling from walk-minutes over 90 days old, so a citation that must pass is dated from TODAY.
 RECENT_RULING_DATE = (TODAY - datetime.timedelta(days=10)).isoformat()
 FAILURE_PREFIX = "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close "
 LOG_STORE_PAST_DISCUSSIONS_SEARCH_ROOT_OVERRIDE_ENVIRONMENT_VARIABLE = "LOG_STORE_PAST_DISCUSSIONS_SEARCH_LOG_STORE_ROOT_OVERRIDE"
@@ -353,7 +354,6 @@ class Case:
                            GH_STAND_IN_CALLS=str(self.gh_calls))
         environment.setdefault(LOG_STORE_PAST_DISCUSSIONS_SEARCH_ROOT_OVERRIDE_ENVIRONMENT_VARIABLE, str(self.log_store))
         environment.setdefault(AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE, str(self.agent_homes))
-        environment.setdefault(RULING_AGE_TODAY_OVERRIDE_ENVIRONMENT_VARIABLE, TODAY.isoformat())
         # Set, never inherited: the agent-session running this suite would otherwise name the title search cache files.
         environment.pop(AGENT_SESSION_ID_ENVIRONMENT_VARIABLE, None)
         if agent_session_id is not None:
@@ -7032,19 +7032,19 @@ def test_an_item_an_earlier_ruling_decides_is_fast_read_recorded_and_not_shown()
 
 def test_an_item_an_earlier_ruling_decides_against_its_recommendation_is_recorded_disapproved():
     case = Case(next_to_present="item 3 of 9")
-    checked = case.run("check", "--already-decided", "walk x's minutes, item 3 (2026-10-20)", "d")
+    checked = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})", "d")
     check("check --already-decided with D fast-reads only the `#new_if_d` texts, the alternative's, and writes the "
           "disapproval before the citation",
           checked.returncode == 0 and case.calls.read_text() == NEW_IF_D_TEXT
           and re.search(r"\nitem 3 of 9: settled without asking the user, disapproved, already decided by `walk x's "
-                        r"minutes, item 3 \(2026-10-20\)` #case_against_weak \(\d{4}-\d\d-\d\d \d\d:\d\dZ\), which "
+                        rf"minutes, item 3 \({RECENT_RULING_DATE}\)` #case_against_weak \(\d{{4}}-\d\d-\d\d \d\d:\d\dZ\), which "
                         r"makes its change\. Fast reads:\n", case.minutes.read_text()) is not None, described(checked))
     closed = case.run("close")
     lines = closed.stdout.rstrip("\n").split("\n")
     check("close records the item as already decided and rejected, keeping the citation, and says the alternative's "
           "change may be made",
           closed.returncode == 0
-          and "\nitem 3 of 9: already decided by `walk x's minutes, item 3 (2026-10-20)`; the walk does not come back "
+          and f"\nitem 3 of 9: already decided by `walk x's minutes, item 3 ({RECENT_RULING_DATE})`; the walk does not come back "
               "to it. <rejected>\n" in case.minutes.read_text()
           and lines[:2] == ["item 3 of 9 is recorded in the minutes as settled without being shown to the user.",
                             "It is recorded as disapproved: the change its alternative describes may now be made, "
@@ -7084,7 +7084,7 @@ def test_check_refuses_a_second_settling_of_an_item_whose_settling_has_no_close_
     for second in (("--not-asked", "none"), ("--already-decided", "walk y, item 3"),
                    ("--now-over-later-already-decided",)):
         case = Case(next_to_present="item 3 of 9")
-        settled = case.run("check", "--already-decided", "walk x's minutes, item 3 (2026-10-20)", "D")
+        settled = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})", "D")
         before = case.minutes.read_text()
         result = case.run("check", *second)
         check(f"after an unclosed check --already-decided ... D, check {second[0]} is refused, writing nothing",
@@ -7092,7 +7092,7 @@ def test_check_refuses_a_second_settling_of_an_item_whose_settling_has_no_close_
               and f"was not settled with `{second[0]}`" in result.stderr
               and case.minutes.read_text() == before, described(settled) + described(result))
     case = Case(next_to_present="item 3 of 9")
-    case.run("check", "--already-decided", "walk x's minutes, item 3 (2026-10-20)", "D")
+    case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})", "D")
     answered = case.run("check", reply="d")
     check("after an unclosed check --already-decided ... D, check still records the user's own answer",
           answered.returncode == 0 and "\nitem 3 of 9: the user answered " in case.minutes.read_text(),
@@ -7115,7 +7115,7 @@ SECOND_SETTLINGS = (("--not-asked", "none"), ("--already-decided", "walk y, item
 def test_a_settling_left_unclosed_is_not_settled_again_after_a_replan_changes_the_count():
     for second in SECOND_SETTLINGS:
         case = Case(next_to_present="item 3 of 9")
-        settled = case.run("check", "--already-decided", "walk x's minutes, item 3 (2026-10-20)", "D")
+        settled = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})", "D")
         case.minutes.write_text(case.minutes.read_text() + "#next_to_present item 3 of 10\n")
         before = case.minutes.read_text()
         result = case.run("check", *second)
@@ -7125,7 +7125,7 @@ def test_a_settling_left_unclosed_is_not_settled_again_after_a_replan_changes_th
               and case.minutes.read_text() == before, described(settled) + described(result))
     closed = case.run("close")
     check("close then records the cited disapproval as rejected",
-          closed.returncode == 0 and "\nitem 3 of 9: already decided by `walk x's minutes, item 3 (2026-10-20)`; the "
+          closed.returncode == 0 and f"\nitem 3 of 9: already decided by `walk x's minutes, item 3 ({RECENT_RULING_DATE})`; the "
                                      "walk does not come back to it. <rejected>\n" in case.minutes.read_text(),
           described(closed) + case.minutes.read_text())
 
@@ -7153,7 +7153,7 @@ def test_a_hand_written_note_on_the_item_is_no_close_for_check_or_close():
 def test_an_unclosed_answer_to_another_item_refuses_every_settling_and_names_close():
     for second in SECOND_SETTLINGS:
         case = Case(next_to_present="item 3 of 9")
-        settled = case.run("check", "--already-decided", "walk x's minutes, item 3 (2026-10-20)", "D")
+        settled = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})", "D")
         case.minutes.write_text(case.minutes.read_text() + "#next_to_present item 4 of 9\n")
         before = case.minutes.read_text()
         result = case.run("check", *second)
@@ -7182,7 +7182,7 @@ def test_an_unclosed_answer_of_the_users_own_refuses_every_settling():
 def test_the_read_step_offers_no_settling_for_an_item_whose_settling_has_no_close():
     case = item_read_case()
     answered_and_closed(case)
-    settled = case.run("check", "--already-decided", "walk x's minutes, item 3 (2026-10-20)", "D")
+    settled = case.run("check", "--already-decided", f"walk x's minutes, item 3 ({RECENT_RULING_DATE})", "D")
     result = case.run(WAITING_ITEM_READ)
     check("the read step after an unclosed check --already-decided ... D offers neither the now-over-later settling "
           "nor a no-answer row, and says only to present the item",
