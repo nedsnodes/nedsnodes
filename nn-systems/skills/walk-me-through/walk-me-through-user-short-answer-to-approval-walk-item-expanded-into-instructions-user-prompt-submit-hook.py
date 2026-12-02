@@ -88,8 +88,11 @@ fresh-agent brief for rewriting the item finds his words on it in these lines.
 A checkout with no walk-minutes never loads WALK_FINDER_FILE for the copy,
 because the Mac's Python 3.9 cannot compile its patterns. When the append
 fails, the text adds APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES,
-which say why and give the line for the agent to add; when the copy fails
-before its line is built, it adds WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES.
+which say why and give the line for the agent to add. When the copy fails
+before the prompt's author is read, the text adds only
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_PROMPT_NOT_COPIED_BECAUSE_ITS_AUTHOR_COULD_NOT_BE_READ_LINE;
+when it fails after that but before its line is built, it adds
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES.
 When the copy failed and expanding the answer then fails too, those lines still reach the agent, followed by
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE.
 
