@@ -1170,7 +1170,7 @@ def run_cell(
             exit_code = move_staged_report(program, reviewer_report, report)
         return exit_code
     except CellRefusal as refusal:
-        # prompt_refusal_check, or a build_invocation that refuses the prompt itself, refuses before any runs.
+        # prompt_refusal_check refuses before any runs.
         print("\n".join(f"{program}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
         report_stray_writes(program, baseline, report)
         return refusal.exit_code

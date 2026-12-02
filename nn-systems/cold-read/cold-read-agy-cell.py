@@ -27,8 +27,9 @@ EXIT_BAD_INVOCATION in nn-systems/cold-read/cold_read_cell__common.py, which eve
 cold-read-cell shares. One such refusal is of a prompt longer than
 AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES, which agy would cut without a word;
 its first stderr line carries AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER.
-Every launcher that hands agy a prompt through
-agy_command_arguments_and_stream_json_stdin_line_build_for_prompt refuses so.
+Every launcher that hands agy a prompt refuses so, through
+agy_prompt_over_user_message_limit_refusal_check, which
+agy_command_arguments_and_stream_json_stdin_line_build_for_prompt calls.
 
 WHAT THIS LEG IS FOR: the cold-read-fast-read, on the models and effort that
 TIER_TO_AGY_MODEL_CHAIN and TIER_TO_REASONING_EFFORT, in this file, give the
@@ -389,22 +390,38 @@ def agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_
                f"subagent, send that sentence to the agent that dispatched you instead.\n")).rstrip("\n")
 
 
-def agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
-        prompt: str, *, prompt_source: str, instead: str) -> tuple:
-    """Return (agy arguments, stdin text) that give agy the prompt on stdin.
+def agy_prompt_over_user_message_limit_refusal_check(
+        prompt: str, *, prompt_source: str, instead_text_build) -> None:
+    """Raise AgyPromptOverUserMessageLimitRefusal for a prompt agy would cut, whose message names prompt_source as
+    where the prompt came from and instead_text_build() as what to run in its place.
 
-    agy's stream-json input requires stream-json output, so a caller reads
-    agy's answer from the result line that
-    agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none parses.
-    Raises AgyPromptOverUserMessageLimitRefusal for a prompt agy would cut, whose message names prompt_source as
-    where the prompt came from and instead as what to run in its place."""
+    instead_text_build is called only for a prompt over the limit, so text that costs a probe to build, such as
+    whether a directory is a git checkout, is built only for a refusal."""
     prompt_bytes = len(prompt.encode("utf-8"))
     if prompt_bytes > AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES:
         raise AgyPromptOverUserMessageLimitRefusal(
             agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_version_query(
-                prompt_bytes, prompt_source, instead))
+                prompt_bytes, prompt_source, instead_text_build()))
+
+
+def agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt: str) -> tuple:
+    """Return (agy arguments, stdin text) that give agy the prompt on stdin, measuring nothing.
+
+    agy's stream-json input requires stream-json output, so a caller reads
+    agy's answer from the result line that
+    agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none parses.
+    A caller first refuses a prompt over the limit with agy_prompt_over_user_message_limit_refusal_check."""
     arguments = ["--input-format", "stream-json", "--output-format", "stream-json", "--print", ""]
     return arguments, json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+
+
+def agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
+        prompt: str, *, prompt_source: str, instead: str) -> tuple:
+    """Refuse a prompt agy would cut, as agy_prompt_over_user_message_limit_refusal_check does with instead as its
+    text, then return agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt)."""
+    agy_prompt_over_user_message_limit_refusal_check(
+        prompt, prompt_source=prompt_source, instead_text_build=lambda: instead)
+    return agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt)
 
 
 AGY_CELL_PROMPT_SOURCE = ("the --prompt-file template, or else the --cell prompt, with its paths filled in; not the "
@@ -419,16 +436,17 @@ AGY_CELL_INSTEAD = (
 
 def agy_cell_prompt_refusal_check(prompt: str) -> None:
     """Raise AgyPromptOverUserMessageLimitRefusal for a prompt agy would cut; run_cell calls it before any run."""
-    agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
-        prompt, prompt_source=AGY_CELL_PROMPT_SOURCE, instead=AGY_CELL_INSTEAD)
+    agy_prompt_over_user_message_limit_refusal_check(
+        prompt, prompt_source=AGY_CELL_PROMPT_SOURCE, instead_text_build=lambda: AGY_CELL_INSTEAD)
 
 
 def invocation_builder(effort: str, parsed_arguments):
     """Return a callback producing (agy argv, stdin text) for the shared runner."""
     print_timeout = agy_print_timeout(parsed_arguments.per_model_run_timeout_seconds)
     def build_invocation(model: str, prompt: str):
-        prompt_arguments, stdin_text = agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
-            prompt, prompt_source=AGY_CELL_PROMPT_SOURCE, instead=AGY_CELL_INSTEAD)
+        # run_cell has already refused an oversize prompt with agy_cell_prompt_refusal_check.
+        prompt_arguments, stdin_text = (
+            agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(prompt))
         command = [
             *credential_sandbox_prefix(),
             "agy",
