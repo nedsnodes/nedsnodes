@@ -321,20 +321,25 @@ class MergeQueuePullRequestMergeBatchRunner:
 
     def waiting(self, lines):
         """Return the waiting pull requests' approved lines, in the order of their last lines."""
+        return [line for line, _ in self.waiting_with_places(lines)]
+
+    def waiting_with_places(self, lines):
+        """Return (approved line, place) for each waiting pull request, in the order of their
+        last lines; the place is the one last_line() gives."""
         last = {}
-        for number, line in enumerate(lines, start=1):
+        for place, line in enumerate(lines):
             approved = APPROVED_LINE.match(line)
             other = DONE_LINE.match(line) or HELD_LINE.match(line)
             if approved:
                 last.pop(int(approved["pr"]), None)
-                last[int(approved["pr"])] = approved
+                last[int(approved["pr"])] = approved, place
             elif other:
                 last.pop(int(other["pr"]), None)
                 last[int(other["pr"])] = None
             elif not SKIPPED_LINE.match(line):
-                raise Stop(f"line {number} of {self.arguments.merge_queue_file} is of no kind "
+                raise Stop(f"line {place + 1} of {self.arguments.merge_queue_file} is of no kind "
                            f"this program reads: {line!r}")
-        return [line for line in last.values() if line is not None and not line["hold"]]
+        return [found for found in last.values() if found is not None and not found[0]["hold"]]
 
     # GitHub
 
