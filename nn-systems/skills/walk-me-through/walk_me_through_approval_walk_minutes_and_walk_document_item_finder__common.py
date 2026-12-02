@@ -185,8 +185,9 @@ APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN = re.compile(
     rf"^\s*(?:{MARKDOWN_LINE_OPENING_LIST_OR_QUOTATION_MARK_PATTERN_TEXT}|Part \d+\.\s+)*(#new(?:_if_d)?)\b#?[:\s]*(.*)$")
 
 # A text of several lines is every line between `#new_start_N` and `#new_end_N`, or `#new_if_d_start_N` and
-# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document.
-APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
+# `#new_if_d_end_N`, each mark alone on its line outside code; N names one pair in the whole walk-document, its
+# Withdrawn versions left out.
+NEW_TEXT_PAIR_MARK_LINE = re.compile(r"^\s*(#new(?:_if_d)?)_(start|end)_(\d+)#?\s*$")
 
 
 def load_module(name, path):
@@ -369,22 +370,33 @@ def prose_lines(text, parser, tokens=None):
     return lines
 
 
-def approval_walk_new_text_pair_inside_line_numbers(lines, tokens):
-    """Return the 0-based numbers of the lines between each pair's start mark and its end mark, marks in code
-    left out; tokens are the parse of the lines. Pair numbers compare as whole numbers, as the check step reads them,
-    so a start mark numbered 3 pairs with an end mark numbered 03. A start mark with no matching end mark makes no
-    lines inside; the check step refuses it."""
-    shown = prose_lines("\n".join(lines), None, tokens)
-    inside, open_pair = set(), None
-    for number, line in enumerate(shown):
-        mark = APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN.match(line)
-        if not mark:
+def approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+        text, parser, tokens=None):
+    """Return the 0-based numbers of the walk-document's lines between a numbered start mark outside code and the next
+    mark of its kind and number, when that mark is an end mark: they are a proposed text, so their headings and
+    hashtag lines are not the item's. Pair numbers compare as whole numbers, as the check step reads them, so a start
+    mark numbered 3 pairs with an end mark numbered 03. A start mark with no end mark makes no lines inside, and hides
+    no later pair; the check step refuses it. Marks with an item heading between them, one with a running count or a
+    Withdrawn one, are no pair, so that a forgotten end mark never hides an item; any other heading, such as a drafted
+    SKILL.md's `## When to load it`, is the pair's text."""
+    if not re.search(r"#new(?:_if_d)?_start_\d", text):
+        return set()
+    tokens = parser.parse(text) if tokens is None else tokens
+    boundaries = [token.map[0] for index, token in enumerate(tokens)
+                  if token.type == "heading_open" and token.map is not None and token.level == 0
+                  and (HEADING_COUNT.match(tokens[index + 1].content)
+                       or WITHDRAWN_HEADING.match(tokens[index + 1].content))]
+    marks = [(number, match[1], match[2], int(match[3]))
+             for number, match in enumerate(map(NEW_TEXT_PAIR_MARK_LINE.match, prose_lines(text, parser, tokens)))
+             if match]
+    inside = set()
+    for position, (first, mark, kind, number) in enumerate(marks):
+        if kind != "start" or first in inside:
             continue
-        if mark[2] == "start" and open_pair is None:
-            open_pair = (mark[1], int(mark[3]), number)
-        elif mark[2] == "end" and open_pair and open_pair[:2] == (mark[1], int(mark[3])):
-            inside.update(range(open_pair[2] + 1, number))
-            open_pair = None
+        following = next((later for later in marks[position + 1:] if (later[1], later[3]) == (mark, number)), None)
+        if (following and following[2] == "end"
+                and not any(first < boundary < following[0] for boundary in boundaries)):
+            inside.update(range(first + 1, following[0]))
     return inside
 
 
@@ -400,10 +412,11 @@ def approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser):
     tokens = parser.parse(text)
     lines = text.split("\n")
     marks = {number for number, line in enumerate(prose_lines(text, parser, tokens))
-             if APPROVAL_WALK_ITEM_NEW_TEXT_PAIR_MARK_LINE_PATTERN.match(line)}
+             if NEW_TEXT_PAIR_MARK_LINE.match(line)}
     if not marks:
         return tokens
-    hidden = marks | approval_walk_new_text_pair_inside_line_numbers(lines, tokens)
+    hidden = marks | approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+        text, parser, tokens)
     return parser.parse("\n".join("" if number in hidden else line for number, line in enumerate(lines)))
 
 
@@ -699,8 +712,9 @@ def item_unit_spans(document_text, parser):
     line, which is where the next running count starts, or the document's line count, or, in a unit that
     starts on a heading, the next top-level heading as high as that heading or higher, such as
     `## Item 3: corrections` or `## Part 2` below `### Item 2.1 of 9`, or, in a unit that
-    names at most one item, the next heading WITHDRAWN_HEADING reads, whichever is soonest. In a unit that names several
-    items, such a heading ends only the item it falls in, as
+    names at most one item, the next heading WITHDRAWN_HEADING reads, whichever is soonest. A heading inside a pair of
+    numbered new-text marks ends none, because approval_walk_structure_tokens_with_new_text_pairs_hidden hides it. In
+    a unit that names several items, such a heading ends only the item it falls in, as
     approval_walk_item_line_range_within_heading_shared_by_several_items reads it.
 
     A count starts an item on a top-level heading, or on a top-level paragraph opening with `**`, outside
