@@ -19,21 +19,21 @@ from pathlib import Path
 PROGRAM = "handoff-claude-ai-rename-saved-as-remote-control-name-and-agent-told-to-message-other-agent-seats-stop-hook"
 
 _launched_agent_session_environment_specification = importlib.util.spec_from_file_location(
-    "handoff_supervisor_launched_agent_session_environment_variable_names_common",
-    Path(__file__).with_name("handoff-supervisor-launched-agent-session-environment-variable-names-common.py"))
+    "handoff_supervisor_launched_agent_session_environment_variable_names__common",
+    Path(__file__).with_name("handoff_supervisor_launched_agent_session_environment_variable_names__common.py"))
 launched_agent_session_environment = importlib.util.module_from_spec(_launched_agent_session_environment_specification)
 _launched_agent_session_environment_specification.loader.exec_module(launched_agent_session_environment)
 
 _common_specification = importlib.util.spec_from_file_location(
     "handoff_remote_control_name_common",
-    Path(__file__).with_name("handoff-agent-seat-remote-control-name-stored-after-claude-ai-session-rename-common.py"))
+    Path(__file__).with_name("handoff_agent_seat_remote_control_name_stored_after_claude_ai_session_rename__common.py"))
 remote_control_name_common = importlib.util.module_from_spec(_common_specification)
 _common_specification.loader.exec_module(remote_control_name_common)
 
 _stop_hooks_stay_silent_rule_specification = importlib.util.spec_from_file_location(
-    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
     Path(__file__).resolve().parents[1] / "general-tools"
-    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
+    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
 stop_hooks_stay_silent_rule = importlib.util.module_from_spec(_stop_hooks_stay_silent_rule_specification)
 _stop_hooks_stay_silent_rule_specification.loader.exec_module(stop_hooks_stay_silent_rule)
 

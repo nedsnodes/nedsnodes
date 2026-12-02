@@ -28,6 +28,7 @@ What it reads, for each agent-seat that has a handoff-supervisor state file
 It prints one JSON object per agent-seat, one per line. Each holds what the later slice needs to
 decide the agent-seat's rule without reading anything again: the session id, the transcript path, the last time a token was
 spent and the file that showed it, what is running and since when, Workflow-tool runs included, each
+subagent with the description of the Agent call that started it, each
 background command with the description of the Bash call that started it and, when its command line
 starts with coreutils `timeout <duration>` and runs nothing after the timed command except through a
 pipe, the time that timeout stops it (a subagent that reported and
@@ -89,18 +90,18 @@ threshold_hook = _load("handoff_context_threshold_hook",
 supervisor = _load("handoff_supervisor",
                    _SCRIPTS.parent / "nn-systems" / "handoff" / "handoff-supervisor.py")
 deferred_marker_files = _load(
-    "handoff_deferred_marker_and_refused_commands_files_common",
-    _SCRIPTS.parent / "nn-systems" / "handoff" / "handoff-deferred-marker-and-refused-commands-files-common.py")
+    "handoff_deferred_marker_and_refused_commands_files__common",
+    _SCRIPTS.parent / "nn-systems" / "handoff" / "handoff_deferred_marker_and_refused_commands_files__common.py")
 due_task_hook = _load("agent_seat_due_task_raise_hook", _SCRIPTS / "agent-seat-due-task-raise-hook.py")
-walk_finder = _load("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+walk_finder = _load("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                     _SCRIPTS.parent / "nn-systems" / "skills" / "walk-me-through"
-                    / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
-fields = _load("agent_seat_idle_sweep_verdict_fields_common",
-               _SCRIPTS / "agent-seat-idle-sweep-verdict-fields-common.py")
+                    / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
+fields = _load("agent_seat_idle_sweep_verdict_fields__common",
+               _SCRIPTS / "agent_seat_idle_sweep_verdict_fields__common.py")
 interim_recognizer = threshold_hook.interim_recognizer
 TASK_NOTIFICATION_TASK_ID_PATTERN = threshold_hook.TASK_NOTIFICATION_TASK_ID_PATTERN
-transcript_lookup = _load("claude_code_session_transcript_lookup_and_text_search_common",
-                          _SCRIPTS / "claude-code-session-transcript-lookup-and-text-search-common.py")
+transcript_lookup = _load("claude_code_session_transcript_lookup_and_text_search__common",
+                          _SCRIPTS / "claude_code_session_transcript_lookup_and_text_search__common.py")
 user_messages = _load("search_user_messages_in_transcripts",
                       _SCRIPTS / "search-user-messages-in-transcripts.py")
 
@@ -120,6 +121,9 @@ TASK_TOOL_SUCCESS_RESULT_PATTERN = re.compile(
 # irrelevant; the sweep's reminders name it, and this program reads its Bash calls.
 AGENT_SEAT_IDLE_SWEEP_RECEIVED_WAKE_MESSAGE_MARK_IRRELEVANT_PROGRAM_PATH = (
     "scripts/agent-seat-idle-sweep-received-wake-message-mark-irrelevant-by-message-id.py")
+# Not handled: a call that only quotes the line, as printf or grep does, and an id followed by a
+# character that is no letter, digit or underscore, as in "<id>-extra", which the program refuses;
+# each counts as a mark.
 MARK_IRRELEVANT_CALL_PATTERN = re.compile(
     re.escape(Path(AGENT_SEAT_IDLE_SWEEP_RECEIVED_WAKE_MESSAGE_MARK_IRRELEVANT_PROGRAM_PATH).name)
     + r"['\"]?\s+['\"]?(?P<message_id>[0-9a-f]{32})\b")
@@ -141,8 +145,6 @@ PROMISE_AFTER_EVENT = fields.PROMISE_AFTER_EVENT
 STANDING_RULE = fields.STANDING_RULE
 HOLD = fields.HOLD
 CONDITIONAL_ON_USER = fields.CONDITIONAL_ON_USER
-NEGATIVE = fields.NEGATIVE
-NOT_RAISED_KINDS = (CONDITIONAL_ON_USER, NEGATIVE)
 
 PROMISE_PHRASES = (
     (CONDITIONAL_ON_USER, re.compile(r"\bsay the word,? and I'?ll\b", re.I)),
@@ -216,17 +218,6 @@ RX_CONDITIONAL_ON_EVENT = re.compile(
     r"|\bas\s+(?:each\b|(?:it|they)\s+(?!(?:(?:\w+ly|always|now|still|already|often|never)\s+)?"
     r"(?:is|are|was|were|be|should|would|could|can|may|might|must|will|does|did|do|has|had|have|"
     r"says?|said|stands?|seems?|looks?|goes|went|happens|turns|\w+ed)\b)[a-z])", re.I)
-RX_NEGATED_ACTION = re.compile(
-    r"\b(?:without|instead of|rather than|not yet|never|no longer|don't|won't|can't)\s+"
-    r"(?:\w+\s+){0,2}?(?:push|pushing|commit|committing|dispatch|dispatching|fork|forking|file|"
-    r"filing|open|opening|send|sending|message|messaging|start|starting|spawn|spawning)\b"
-    # A negated object declines the action too, as in "I'm starting nothing else for now"; but
-    # "nothing but the test" names what is done, and "no more than five" sets a limit.
-    r"|\b(?:" + _VERBS + "|" + _GERUNDS + r")\s+(?:nothing|none|no\s+(?:more|other|new|further))\b"
-    r"(?!\s+(?:else\s+)?(?:but|than)\b)",
-    re.I)
-# Coordinated clauses share the sentence's subject: "I'll push no further changes and merge it now".
-RX_CLAUSE_BREAK = re.compile(r",\s*(?:and\s+)?then\s+|\s+and\s+(?:then\s+)?|;\s*", re.I)
 
 
 def clean_text(text):
@@ -271,26 +262,24 @@ def _announces(sentence):
     return bool(match and _gerund_announces(sentence, match))
 
 
-def _declines_every_action(sentence):
-    """Whether a clause declines an action and no other clause announces one."""
-    clauses = RX_CLAUSE_BREAK.split(sentence)
-    if not any(RX_NEGATED_ACTION.search(clause) for clause in clauses):
-        return False
-    return not any(not RX_NEGATED_ACTION.search(clause)
-                   and (_announces(clause) or _announces("I'll " + clause))
-                   for clause in clauses)
+def promise_phrase_kind(sentence):
+    """Return the kind of the first promise phrase the sentence matches, or None."""
+    return next((kind for kind, pattern in PROMISE_PHRASES if pattern.search(sentence)), None)
 
 
 def sentence_kind(sentence):
-    """Return the kind of a sentence the phrase lists match, or None for a sentence they miss."""
+    """Return the kind of a sentence the phrase lists match, or None for a sentence they miss.
+
+    When neither a user condition nor a promise phrase sets the kind, an event word anywhere in the
+    sentence makes it a promise to act after an event, and so sets the wording of its reminder, even
+    when the word qualifies another action, as in "I'll merge it now without pushing the tag until
+    tomorrow".
+    """
     if sentence.endswith("?"):
         return None
-    kind = next((kind for kind, pattern in PROMISE_PHRASES if pattern.search(sentence)), None)
-    if kind is None:
-        if not _announces(sentence):
-            return None
-        if _declines_every_action(sentence):
-            return NEGATIVE
+    kind = promise_phrase_kind(sentence)
+    if kind is None and not _announces(sentence):
+        return None
     # The user has the next move whatever else the sentence promises.
     if RX_CONDITIONAL_ON_USER.search(sentence):
         return CONDITIONAL_ON_USER
@@ -401,6 +390,7 @@ class TranscriptFacts:
         self.failed_tool_use_ids = set() # each tool use whose result carries is_error, or a task call whose result is not a success text
         self.assistant_texts = []        # (time, text), every assistant record with text
         self.launch_times = {}           # subagent or background task id -> time
+        self.subagent_descriptions = {}  # subagent id -> description of the Agent call that started it
         self.last_task_notification = {} # task id -> (time, whether it is interim)
         self.background_command_calls = BackgroundCommandCalls()
 
@@ -551,6 +541,7 @@ def read_main_transcript(path):
     awaiting_turn_start = True
     task_tool_calls = []                 # (tool use id, (time, name, input))
     task_id_by_succeeded_tool_use_id = {}
+    agent_call_inputs = {}               # tool use id -> input of an Agent call
     # An interrupt notice is a user record the user did not type, and a queued message re-sent
     # after an interrupt was typed once, when it was queued.
     turn_reader = user_messages.TurnReader()
@@ -583,6 +574,8 @@ def read_main_transcript(path):
         for block in tool_uses(record):
             facts.tool_calls.append((moment, block.get("name"), block.get("input") or {},
                                      block.get("id")))
+            if block.get("name") == "Agent" and isinstance(block.get("input"), dict):
+                agent_call_inputs[block.get("id")] = block["input"]
             if block.get("name") in TASK_TOOL_NAMES:
                 task_tool_calls.append(
                     (block.get("id"), (moment, block.get("name"), block.get("input") or {})))
@@ -598,6 +591,12 @@ def read_main_transcript(path):
                 launched = result.get(key)
                 if isinstance(launched, str) and launched not in facts.launch_times:
                     facts.launch_times[launched] = moment
+            agent_id = result.get("agentId")
+            description = agent_call_inputs.get(
+                threshold_hook.tool_result_tool_use_id(record), {}).get("description")
+            if (isinstance(agent_id, str) and agent_id not in facts.subagent_descriptions
+                    and isinstance(description, str) and description.strip()):
+                facts.subagent_descriptions[agent_id] = description
     facts.task_tool_calls = [(*call, task_id_by_succeeded_tool_use_id[tool_use_id])
                              for tool_use_id, call in task_tool_calls
                              if tool_use_id in task_id_by_succeeded_tool_use_id]
@@ -670,6 +669,8 @@ def running_subagent_entry(agent_id, facts, transcript, newest_spend_by_subagent
     a subagent whose last report is interim and that has spent no token since is reported as
     stopped, with those commands."""
     entry = {"id": agent_id, "started": iso(facts.launch_times.get(agent_id))}
+    if agent_id in facts.subagent_descriptions:
+        entry[fields.SUBAGENT_DESCRIPTION] = facts.subagent_descriptions[agent_id]
     stopped_at, interim = facts.last_task_notification.get(agent_id, (None, False))
     own_transcript = threshold_hook.subagent_transcript_path(transcript, agent_id)
     spent = newest_spend_by_subagent_transcript.get(own_transcript)
@@ -789,12 +790,15 @@ def sets_prerequisites_or_blocked_by(task_tool_input):
                 or task_tool_input.get("addBlockedBy"))
 
 
-def code_reading_of_sentence(kind, turn_started_at, task_tool_calls, open_waiting_tasks):
+def code_reading_of_sentence(sentence, kind, turn_started_at, task_tool_calls, open_waiting_tasks):
     """What code settles about one matched sentence: not_raised, unbacked, or judge.
 
     A task created or updated in the sentence's turn or after it may back the sentence, and so may
-    any open task that waits on something, however old."""
-    if kind in NOT_RAISED_KINDS:
+    any open task that waits on something, however old. Code settles a sentence unbacked only when
+    a promise phrase matched it: one that the announced-action phrases matched beside a word such as
+    "tomorrow" may only decline an action, as "I'll open no more pull requests today or tomorrow."
+    does, and whether it declines is the judge's to decide."""
+    if kind == CONDITIONAL_ON_USER:
         return fields.NOT_RAISED
     if kind in (PROMISE_AFTER_EVENT, HOLD):
         if open_waiting_tasks:
@@ -802,7 +806,9 @@ def code_reading_of_sentence(kind, turn_started_at, task_tool_calls, open_waitin
         backing_candidates = [call for call in task_tool_calls
                               if call[0] and turn_started_at and call[0] >= turn_started_at
                               and sets_prerequisites_or_blocked_by(call[2])]
-        return fields.JUDGE if backing_candidates else fields.UNBACKED
+        if backing_candidates or promise_phrase_kind(sentence) is None:
+            return fields.JUDGE
+        return fields.UNBACKED
     return fields.JUDGE
 
 
@@ -821,7 +827,7 @@ def matched_sentences(facts, since, open_waiting_tasks):
             found.append({"record_uuid": record.get("uuid"), "time": iso(moment),
                           "sentence": sentence, "kind": kind,
                           "code_reading": code_reading_of_sentence(
-                              kind, turn_started_at or moment, facts.task_tool_calls,
+                              sentence, kind, turn_started_at or moment, facts.task_tool_calls,
                               open_waiting_tasks)})
     return found
 

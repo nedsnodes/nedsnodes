@@ -667,8 +667,18 @@ with tempfile.TemporaryDirectory() as scratch:
     # PROFILE GOES. The first profile check fails if the profile moves back
     # before `review`; the second fails if a copy is left there, where it
     # reads as protection and gives none.
+    # Codex takes an override as `-c key=value`, `--config key=value` or
+    # `--config=key=value`.
     def config_overrides(arguments):
-        return [value for flag, value in zip(arguments, arguments[1:]) if flag == "-c"]
+        return ([value for flag, value in zip(arguments, arguments[1:])
+                 if flag in ("-c", "--config")]
+                + [argument.split("=", 1)[1] for argument in arguments
+                   if argument.startswith("--config=")])
+    check("the override reader finds a service tier in each spelling Codex takes",
+          [override.split("=", 1)[0] for override in config_overrides(
+              ["exec", "-c", 'service_tier="priority"', "--config", 'service_tier="priority"',
+               '--config=service_tier="priority"'])]
+          == ["service_tier"] * 3)
     review_index = (launched_command.index("review") if "review" in launched_command
                     else len(launched_command))
     overrides_before_review = config_overrides(launched_command[:review_index])
@@ -676,10 +686,10 @@ with tempfile.TemporaryDirectory() as scratch:
     denied_table = next((override.split("=", 1)[1] for override in overrides_after_review
                          if override.startswith("permissions.code-review-no-credentials.filesystem=")),
                         "")
-    check("codex requests the Fast service tier, id \"priority\", after `review`",
-          'service_tier="priority"' in overrides_after_review
-          and not [override for override in overrides_before_review
-                   if override.startswith("service_tier=")],
+    check("codex is launched with no service tier named, so it runs at the standard speed",
+          bool(launched_command)
+          and not [override for override in config_overrides(launched_command)
+                   if override.split("=", 1)[0].strip().split(".")[-1] == "service_tier"],
           repr(launched_command))
     check("codex runs under no --sandbox, which Codex will not combine with a profile",
           "--sandbox" not in launched_command, f"composed command was {launched_command}")
@@ -715,7 +725,7 @@ with tempfile.TemporaryDirectory() as scratch:
     def parsed_override(override):
         """The override's text, or None where no tomllib can parse it."""
         if tomllib is None:
-            print("SKIP  a TOML parse of the override: no tomllib before Python 3.11")
+            print("SKIP  [this machine cannot run it] a TOML parse of the override: no tomllib before Python 3.11")
             return None
         try:
             return tomllib.loads(override)["developer_instructions"]

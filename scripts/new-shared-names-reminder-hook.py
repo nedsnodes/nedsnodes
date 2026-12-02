@@ -31,16 +31,16 @@ SESSION_ID_SAFE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 LISTER_PATH = Path(__file__).resolve().parent / "new-shared-names-in-changed-files-list.py"
 
 _git_machine_readable_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_machine_readable_output = importlib.util.module_from_spec(_git_machine_readable_output_spec)
 _git_machine_readable_output_spec.loader.exec_module(git_machine_readable_output)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 NAMING_PAGE_PATH = "docs/nedsnodes-wiki/nedsnodes-how-to-choose-a-name-for-files-code-and-glossary-terms.md"
@@ -436,7 +436,11 @@ def main() -> int:
     names = []
     try:
         lister = load_lister()
-        names = lister.new_shared_names(checkout, already_reported=frozenset(reported), file_cache=file_cache)
+        unchecked = {}
+        names = lister.new_shared_names(checkout, already_reported=frozenset(reported),
+                                       file_cache=file_cache, unchecked=unchecked)
+        for path, reason in unchecked.items():
+            tell_notice_once(f"Could not search {path}: {reason}")
     except Exception as failure:
         failure_text = failure_report_once(state, str(failure) or type(failure).__name__)
         if failure_text:

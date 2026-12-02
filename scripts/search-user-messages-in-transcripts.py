@@ -17,10 +17,12 @@ constants. That includes a prompt passed to the handoff-supervisor with
 --first-prompt-file or --first-prompt, such as a new agent-seat's founding
 prompt, which the handoff-supervisor ends with a line of its own; such a prompt
 written before it did so has no such line and is read as his. Turns written
-before Claude Code recorded an origin are read by their text alone."""
+before Claude Code recorded an origin are read by their text alone.
+
+Search exits 0 for a match, 1 for no match, or 2 when a transcript could not
+be listed or read completely. A partial final record may still be in flight."""
 
 import argparse
-import glob
 import importlib.util
 import json
 import os
@@ -30,10 +32,10 @@ import time
 from pathlib import Path
 
 _claude_code_session_transcript_lookup_and_text_search_common_spec = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_lookup_and_text_search_common",
-    Path(__file__).resolve().parent / "claude-code-session-transcript-lookup-and-text-search-common.py")
-claude_code_session_transcript_lookup_and_text_search_common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
-_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search_common)
+    "claude_code_session_transcript_lookup_and_text_search__common",
+    Path(__file__).resolve().parent / "claude_code_session_transcript_lookup_and_text_search__common.py")
+claude_code_session_transcript_lookup_and_text_search__common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_spec)
+_claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search__common)
 
 # The programs that write the prompts a supervised agent-session starts or resumes with. Their own
 # constants recognize those prompts, so a prompt they add or reword cannot slip past this reader.
@@ -223,37 +225,72 @@ class TurnReader:
         return None
 
 
+def transcript_records(handle):
+    """Yield transcript objects, or None for malformed records. A torn final record is still being written."""
+    possible_partial = False
+    for line in handle:
+        if possible_partial:
+            yield None
+            possible_partial = False
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            if line.endswith("}"):
+                yield None
+            else:
+                possible_partial = True
+            continue
+        if isinstance(record, dict):
+            yield record
+
+
 def read_turns(path):
-    """Every turn in one transcript: (index, speaker, text, timestamp)."""
+    """Return the turns and the number of malformed records skipped."""
     turns = []
+    malformed = 0
     reader = TurnReader()
     with open(path, "r", errors="replace") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(record, dict):
+        for record in transcript_records(handle):
+            if record is None:
+                malformed += 1
                 continue
             turn = reader.turn(record)
             if turn is not None:
                 turns.append((len(turns), turn[0], turn[1], record.get("timestamp", "")))
-    return turns
+    return turns, malformed
 
 
-def transcripts(projects_dir, seats, since_hours):
-    paths = sorted(glob.glob(os.path.join(projects_dir, "*", "*.jsonl")))
-    if seats:
-        paths = [
-            p for p in paths
-            if any(s in os.path.basename(os.path.dirname(p)) for s in seats)
-        ]
-    if since_hours is not None:
-        floor = time.time() - since_hours * 3600
-        paths = [p for p in paths if os.path.getmtime(p) >= floor]
+def transcripts(projects_dir, seats, since_hours, unlisted):
+    """Return the transcripts' paths, adding to unlisted each OSError met in examining a project directory or a transcript."""
+    listed = []
+    with os.scandir(projects_dir) as projects:
+        for project in projects:
+            if project.name.startswith("."):
+                continue
+            if seats and not any(seat in project.name for seat in seats):
+                continue
+            try:
+                if not project.is_dir():
+                    continue
+                with os.scandir(project.path) as entries:
+                    for entry in entries:
+                        if not entry.name.startswith(".") and entry.name.endswith(".jsonl"):
+                            listed.append(entry.path)
+            except OSError as error:
+                unlisted.append(error)
+    paths = []
+    floor = None if since_hours is None else time.time() - since_hours * 3600
+    for path in listed:
+        try:
+            if floor is None or os.path.getmtime(path) >= floor:
+                paths.append(path)
+        except OSError as error:
+            # One transcript deleted since the listing must not drop the rest.
+            unlisted.append(error)
+    paths.sort()
     return paths
 
 
@@ -262,7 +299,7 @@ def claude_code_session_transcript_paths_prefilter_on_raw_json(projects_dir, pat
 
     Every path is kept when a pattern is not plain text, or the search fails, so a prefilter
     never drops a transcript that holds a match."""
-    prefilters = [claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcript_raw_json_ripgrep_prefilter_pattern_from_search_text_or_none_when_not_plain_text(pattern)
+    prefilters = [claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcript_raw_json_ripgrep_prefilter_pattern_from_search_text_or_none_when_not_plain_text(pattern)
                   for pattern in patterns]
     if not paths:
         return paths, ""
@@ -272,7 +309,7 @@ def claude_code_session_transcript_paths_prefilter_on_raw_json(projects_dir, pat
     groups = [[prefilter] for prefilter in prefilters] if all_terms else [prefilters]
     kept = {os.path.normpath(path) for path in paths}
     for group in groups:
-        found, problems = claude_code_session_transcript_lookup_and_text_search_common.claude_code_session_transcripts_matching_any_pattern_ignoring_case(
+        found, problems = claude_code_session_transcript_lookup_and_text_search__common.claude_code_session_transcripts_matching_any_pattern_ignoring_case(
             [projects_dir], group, include_subagents=False)
         if problems:
             return paths, (f"every transcript was read, because the search that picks the transcripts to read "
@@ -294,7 +331,14 @@ def main():
     parser.add_argument("--list-seats", action="store_true")
     args = parser.parse_args()
 
-    paths = transcripts(args.projects_dir, args.seat, args.since_hours)
+    unlisted = []
+    try:
+        paths = transcripts(args.projects_dir, args.seat, args.since_hours, unlisted)
+    except OSError as error:
+        print(f"Could not list transcripts: {error}", file=sys.stderr)
+        return 2
+    for error in unlisted:
+        print(f"Could not list transcripts: {error}", file=sys.stderr)
 
     if args.list_seats:
         seen = {}
@@ -303,7 +347,7 @@ def main():
             seen[seat] = seen.get(seat, 0) + 1
         for seat in sorted(seen):
             print(f"{seen[seat]:4d}  {seat}")
-        return 0
+        return 2 if unlisted else 0
 
     if not args.patterns:
         parser.error("give at least one PATTERN, or --list-seats")
@@ -326,8 +370,17 @@ def main():
     if note:
         print(note, file=sys.stderr)
 
+    incomplete = bool(unlisted)
     for path in read:
-        turns = read_turns(path)
+        try:
+            turns, malformed = read_turns(path)
+        except OSError as error:
+            print(f"Could not read {path}: {error}", file=sys.stderr)
+            incomplete = True
+            continue
+        if malformed:
+            print(f"{path}: skipped {malformed} malformed record(s)", file=sys.stderr)
+            incomplete = True
         user_turns = [t for t in turns if t[1] == "user"]
         total_user_messages += len(user_turns)
         hits = [t for t in user_turns if matches(t[2])]
@@ -355,6 +408,8 @@ def main():
            f"{len(read)} {'was' if len(read) == 1 else 'were'} opened" if skipped else "")
         + f"; {total_user_messages} user message(s) read in the transcript(s) opened."
     )
+    if incomplete:
+        return 2
     return 0 if total_hits else 1
 
 

@@ -5,7 +5,21 @@ Each machine reads the other's store as one tar archive. The Mac reads
 ned-box's over ssh; ned-box reads the Mac's by sending the request
 read-agent-seat-task-lists to the Mac's forced command for ned-box's key,
 through scripts/open-mac-window-from-ned-box.py's ssh command. A requested
-store that cannot be read is a failure, not an empty task list."""
+store that cannot be read is a failure, not an empty task list.
+
+Not handled, for the store copied from the other machine:
+- A task list that is a symlink there is reported and not read, because tar
+  sends the link alone.
+- A task file that is a symlink there, a FIFO, a device or a directory, or a
+  hard link to one of these, is reported with its list and not read; the
+  reader still tries the list's other task files.
+- Two task files whose names differ only in case, when the scratch copy is
+  on a case-insensitive volume, as a Mac's is by default: one overwrites the
+  other, and nothing is reported.
+- An OSError while unpacking the copied store, or while listing the copied
+  store itself, ends the run with a traceback, and neither machine's task
+  lists are shown; a child of it that cannot be examined is reported, and the
+  readable lists are kept."""
 
 import argparse
 import importlib.util
@@ -13,6 +27,7 @@ import io
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -53,7 +68,8 @@ EXIT_EVERYTHING_ASKED_FOR_WAS_READ = 0
 EXIT_SOMETHING_COULD_NOT_BE_READ = 1
 TRANSFER_TIMEOUT_SECONDS = 120
 
-TaskListLocation = namedtuple("TaskListLocation", "machine directory")
+TaskListLocation = namedtuple("TaskListLocation", "machine directory notices",
+                              defaults=((),))
 
 
 def this_machine_name():
@@ -70,16 +86,19 @@ def machine_shown(machine):
     return machine
 
 
-def task_list_directories(store):
-    if not store.is_dir():
-        return []
-    return sorted(path for path in store.iterdir() if path.is_dir())
-
-
 def task_lists_in_store(store, machine):
-    """Return task lists paired with their source machine."""
-    return [TaskListLocation(machine, directory)
-            for directory in task_list_directories(store)]
+    """Return (task lists paired with their source machine, problems); raises OSError when the store cannot be listed."""
+    locations, problems = [], []
+    for path in sorted(store.iterdir()):
+        # Path.is_dir() returns False on a failed stat, which would drop the child without a word.
+        try:
+            is_directory = stat.S_ISDIR(path.stat().st_mode)
+        except OSError as error:
+            problems.append(f"Could not read {path.name} in the task store on {machine} at {store}: {error}")
+            continue
+        if is_directory:
+            locations.append(TaskListLocation(machine, path))
+    return locations, problems
 
 
 def no_store_notice(machine, store):
@@ -123,33 +142,26 @@ def mac_clone_needs_pull_notice():
             f"Pass --machine ned-box to read this machine alone.")
 
 
-class ReadInFullWarning(str):
-    """A problem reported about a store that was nevertheless read in full."""
+class MacWarning(str):
+    """What the Mac said on stderr while exiting 0.
+
+    It says nothing about whether the Mac's lists were read, which the run
+    does not know until it has opened the task files."""
 
 
-class MacSentWithWarning(str):
-    """What the Mac said on stderr while exiting 0, before its archive is unpacked."""
+class TaskFileNotice(str):
+    """A copied task file that was not read, reported with its own list only."""
+
+    def __new__(cls, text, list_name):
+        notice = super().__new__(cls, text)
+        notice.list_name = list_name
+        return notice
 
 
-def mac_sent_with_warning_notice(what_the_mac_said):
-    return ReadInFullWarning(
-        f"mac's task lists arrived in full and were read, but its forced "
-        f"command also said: {what_the_mac_said}\n"
+def mac_warning_notice(what_the_mac_said):
+    return MacWarning(
+        f"mac's forced command also said: {what_the_mac_said}\n"
         f"Tell the user what it said.")
-
-
-def mac_warned_about_unreadable_archive_notice(what_the_mac_said):
-    return (f"mac's forced command also said: {what_the_mac_said}\n"
-            f"Tell the user what it said.")
-
-
-def settle_fetch_problem(problem, read_in_full):
-    """Turn what a Mac said while exiting 0 into a notice that matches whether its archive unpacked."""
-    if not isinstance(problem, MacSentWithWarning):
-        return problem
-    if read_in_full:
-        return mac_sent_with_warning_notice(problem)
-    return mac_warned_about_unreadable_archive_notice(problem)
 
 
 def mac_read_failed_notice(exit_code, what_the_mac_said):
@@ -160,10 +172,7 @@ def mac_read_failed_notice(exit_code, what_the_mac_said):
 
 
 def fetch_mac_task_store_archive(runner):
-    """Return (archive_bytes_or_None, problems) for the Mac's store, read from ned-box.
-
-    A warning from a Mac that exited 0 comes back as MacSentWithWarning, which
-    read_task_lists settles once it knows whether the archive unpacked."""
+    """Return (archive_bytes_or_None, problems) for the Mac's store, read from ned-box."""
     destination = (os.environ.get("NEDSNODES_MAC_SSH_DESTINATION")
                    or mac_window.DEFAULT_MAC_SSH_DESTINATION)
     completed = runner(mac_window.ssh_command(
@@ -171,8 +180,7 @@ def fetch_mac_task_store_archive(runner):
     what_it_said = (completed.stderr or b"").decode("utf-8", "replace").strip()
     if completed.returncode == 0:
         # The Mac exits 0 when it sent the store but could not log the outcome.
-        # Whether the store was read in full is known only after unpacking.
-        return completed.stdout, ([MacSentWithWarning(what_it_said)]
+        return completed.stdout, ([mac_warning_notice(what_it_said)]
                                   if what_it_said else [])
     if completed.returncode == SSH_ITSELF_FAILED_EXIT:
         return None, ["\n".join(mac_window.explain_connection_failure(
@@ -234,25 +242,58 @@ def unpack_task_store_archive(archive_bytes, into_directory, machine):
 
 def unpack_task_store_members(archive, store, machine):
     """Write archive members under store and return encountered problems."""
-    problems = []
+    problems, members_seen = [], {}
     for member in archive.getmembers():
+        members_seen[os.path.normpath(member.name)] = member
         parts = Path(member.name).parts
         if not all(stays_inside(part) for part in parts):
             continue
         if member.isdir() and len(parts) == 1:
             (store / parts[0]).mkdir(exist_ok=True)
             continue
-        if not member.isfile() or len(parts) != 2:
-            continue
-        extracted = archive.extractfile(member)
-        if extracted is None:
+        if len(parts) == 1 and not member.isfile():
+            # tar sends a symlinked task list as the link alone, without the tasks behind it.
             problems.append(
+                f"{parts[0]} in {machine}'s task store, "
+                f"~/{STORE_UNDER_HOME}, is neither a directory nor a plain "
+                f"file (it may be a symlink), so it was not read. It does not "
+                f"stop the store's other task lists from being read.\n"
+                f"Read it on {machine} itself if it is a task list you "
+                f"want.")
+            continue
+        if len(parts) != 2:
+            continue
+        if not is_task_file_name(parts[1]):
+            continue
+        data_member, kind = member, None
+        if member.islnk():
+            # A second hard link arrives as a link member naming an earlier one. tarfile's
+            # extractfile() would follow that earlier member if it is a symlink, reading
+            # another file's task in this one's place, so only a plain file's data is used.
+            data_member = members_seen.get(os.path.normpath(member.linkname))
+            if data_member is not None and not data_member.isfile():
+                kind = (f"is a hard link to {data_member.name}, which "
+                        f"{not_plain_file_kind(data_member)}")
+        elif not member.isfile():
+            # tar sends a symlinked task file as the link alone, without the task behind it.
+            kind = not_plain_file_kind(member)
+        (store / parts[0]).mkdir(exist_ok=True)
+        if kind is not None:
+            problems.append(TaskFileNotice(
+                f"{member.name} in {machine}'s task store, "
+                f"~/{STORE_UNDER_HOME}, {kind}, so it was not read. The "
+                f"reader still tries the list's other task files.\n"
+                f"Read it on {machine} itself if the task you want is "
+                f"in it.", parts[0]))
+            continue
+        extracted = None if data_member is None else archive.extractfile(data_member)
+        if extracted is None:
+            problems.append(TaskFileNotice(
                 f"{member.name} on {machine} could not be read out of "
                 f"the archive.\n"
                 f"Read that file on {machine} itself if the task you "
-                f"want is in it.")
+                f"want is in it.", parts[0]))
             continue
-        (store / parts[0]).mkdir(exist_ok=True)
         (store / parts[0] / parts[1]).write_bytes(extracted.read())
     return problems
 
@@ -265,20 +306,36 @@ def read_task_lists(machines, store, scratch, runner):
             if not store.is_dir():
                 problems.append(no_store_notice(machine, store))
                 continue
-            machines_read.append(machine)
-            locations.extend(task_lists_in_store(store, machine))
+            try:
+                found, store_problems = task_lists_in_store(store, machine)
+            except OSError as error:
+                problems.append(f"Could not read the task store on {machine} at {store}: {error}")
+                continue
+            if found or not store_problems:
+                machines_read.append(machine)
+            locations.extend(found)
+            problems.extend(store_problems)
             continue
         archive_bytes, fetch_problems = fetch_task_store_archive(
             machine, runner)
-        unpacked, unpack_problems = (None, []) if archive_bytes is None else (
+        unpacked, unpacked_problems = (None, []) if archive_bytes is None else (
             unpack_task_store_archive(archive_bytes, scratch, machine))
-        problems.extend(settle_fetch_problem(problem, unpacked is not None)
-                        for problem in fetch_problems)
-        problems.extend(unpack_problems)
+        notices_by_list = {}
+        for problem in unpacked_problems:
+            if isinstance(problem, TaskFileNotice):
+                notices_by_list.setdefault(problem.list_name, []).append(problem)
+        unpack_problems = [problem for problem in unpacked_problems
+                           if not isinstance(problem, TaskFileNotice)]
+        problems.extend(fetch_problems + unpack_problems)
         if unpacked is None:
             continue
-        machines_read.append(machine)
-        locations.extend(task_lists_in_store(unpacked, machine))
+        found, store_problems = task_lists_in_store(unpacked, machine)
+        if found or not (unpack_problems or store_problems):
+            machines_read.append(machine)
+        locations.extend(location._replace(notices=tuple(
+            notices_by_list.get(location.directory.name, ())))
+            for location in found)
+        problems.extend(store_problems)
     return sorted(locations), problems, machines_read
 
 
@@ -332,11 +389,29 @@ def sort_key(task):
     return (0, int(identifier)) if identifier.isdigit() else (1, identifier)
 
 
+def not_plain_file_kind(member):
+    """Return how a member that is not a plain file is described in a problem."""
+    return (f"is a symlink to {member.linkname}" if member.issym()
+            else "is not a plain file")
+
+
+def is_task_file_name(name):
+    """Return whether a file of that name in a task list holds a task."""
+    return name.endswith(".json")
+
+
 def read_tasks(directory):
-    """Return (tasks_in_id_order, unreadable_files) for one list."""
+    """Return (tasks_in_id_order, names of what could not be read) for one list.
+
+    A list that cannot be listed comes back as no tasks and its own directory's name."""
     # UnicodeDecodeError is a ValueError, including a truncated multibyte character.
     tasks, unreadable = [], []
-    for path in sorted(directory.glob("*.json")):
+    try:
+        # Path.glob() yields nothing, and does not raise, for a directory it cannot list.
+        paths = sorted(path for path in directory.iterdir() if is_task_file_name(path.name))
+    except OSError:
+        return tasks, [directory.name]
+    for path in paths:
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -350,14 +425,21 @@ def read_tasks(directory):
     return sorted(tasks, key=sort_key), unreadable
 
 
+def list_notice(location, unreadable):
+    """Return everything left out of one task list's answer, or an empty string."""
+    return "\n".join(part for part in
+                     (*location.notices, unreadable_files_notice(unreadable))
+                     if part)
+
+
 def unreadable_files_notice(unreadable):
-    """Return lines naming unreadable files, or an empty string."""
+    """Return lines naming unreadable files and task list directories, or an empty string."""
     if not unreadable:
         return ""
-    return (f"These files could not be read and are left out of this "
-            f"answer: {', '.join(unreadable)}.\n"
-            f"Open an unreadable file yourself if the task you want is in "
-            f"it.")
+    return (f"These files or task list directories could not be read and are "
+            f"left out of this answer: {', '.join(unreadable)}.\n"
+            f"Open an unreadable file or directory yourself if the task you "
+            f"want is in it.")
 
 
 def matches_status(task, wanted_open_only):
@@ -418,8 +500,8 @@ def machines_read_line(machines_read):
 
 
 def print_problems(problems):
-    warnings = [p for p in problems if isinstance(p, ReadInFullWarning)]
-    unread = [p for p in problems if not isinstance(p, ReadInFullWarning)]
+    warnings = [p for p in problems if isinstance(p, MacWarning)]
+    unread = [p for p in problems if not isinstance(p, MacWarning)]
     if unread:
         print()
         print("This answer is incomplete; what follows was not read.")
@@ -427,7 +509,7 @@ def print_problems(problems):
             print(problem)
     if warnings:
         print()
-        print("Read in full, but with a warning:")
+        print("Warnings:")
         for warning in warnings:
             print(warning)
 
@@ -441,7 +523,7 @@ def report_seats(locations):
         print(f"{seat_of(location.directory.name):<26}"
               f"{location.machine:<9}{open_count:>4} open  "
               f"{len(tasks):>4} total   {location.directory.name}")
-        notice = unreadable_files_notice(unreadable)
+        notice = list_notice(location, unreadable)
         if notice:
             unreadable_seen = True
             print(notice)
@@ -462,7 +544,7 @@ def report_every_task_list(locations, arguments):
               f"  —  {len(shown)} of {len(tasks)} task(s)")
         print("-" * 70)
         print_tasks(shown, location, arguments.in_full)
-        notice = unreadable_files_notice(unreadable)
+        notice = list_notice(location, unreadable)
         if notice:
             unreadable_seen = True
             print(notice)
@@ -474,7 +556,7 @@ def report_every_task_list(locations, arguments):
 
 def report_one_task_list(location, arguments):
     tasks, unreadable = read_tasks(location.directory)
-    notice = unreadable_files_notice(unreadable)
+    notice = list_notice(location, unreadable)
 
     if arguments.task:
         for task in tasks:
@@ -572,6 +654,10 @@ def main(argv=None, runner=None):
             prefix="seat-task-list-read-hack-") as scratch:
         locations, problems, machines_read = read_task_lists(
             machines, store, Path(scratch), runner)
+        if not locations and not problems and (arguments.seats or arguments.every_task_list):
+            print("No task lists.")
+            print(machines_read_line(machines_read))
+            return EXIT_EVERYTHING_ASKED_FOR_WAS_READ
         try:
             task_lists = task_lists_or_refuse(locations, machines_read)
 

@@ -24,7 +24,6 @@ import os
 import re
 import shlex
 import sys
-import tempfile
 import time
 import traceback
 from datetime import datetime, timezone
@@ -75,9 +74,9 @@ try:
     run_all_test_suites = scheduled_full_test_run_of_main.run_all_test_suites
     EXIT_CHECKOUT_REFUSED = run_all_test_suites.EXIT_COULD_NOT_RUN
     git_output = module_loaded_by_path(
-        "git_machine_readable_output_runner_and_parser_common",
+        "git_machine_readable_output_runner_and_parser__common",
         REPOSITORY_ROOT / "nn-systems" / "general-tools"
-        / "git-machine-readable-output-runner-and-parser-common.py")
+        / "git_machine_readable_output_runner_and_parser__common.py")
 except Exception:
     if __name__ != "__main__":
         raise
@@ -85,7 +84,7 @@ except Exception:
 
 PULL_REQUEST_HEAD_TEST_RUNS_KIND_DIRECTORY_NAME = "pull-request-head-test-runs"
 
-PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME = "nedschorus-pull-request-head-test-run"
+PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME = run_all_test_suites.test_run_log_places.PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME
 PULL_REQUEST_HEAD_TEST_RUN_LOGS_DIRECTORY_NAME = "logs"
 PULL_REQUEST_HEAD_TEST_RUN_RECORD_LOCAL_COPY_FILE_NAME = "pull-request-head-test-run-record.txt"
 
@@ -332,7 +331,8 @@ def main(argv=None, now=None, monotonic=time.monotonic) -> int:
 
     started = now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     run_name = f"{now.astimezone(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
-    directory = (Path(arguments.temporary_directory or tempfile.gettempdir()).resolve()
+    directory = (Path(arguments.temporary_directory or run_all_test_suites
+                      .temporary_log_directories_parent_from_tmpdir_or_home_cache()).resolve()
                  / PULL_REQUEST_HEAD_TEST_RUN_DIRECTORY_NAME / f"{head}-{run_name}")
     directory.mkdir(parents=True, exist_ok=True)
     logs = directory / PULL_REQUEST_HEAD_TEST_RUN_LOGS_DIRECTORY_NAME

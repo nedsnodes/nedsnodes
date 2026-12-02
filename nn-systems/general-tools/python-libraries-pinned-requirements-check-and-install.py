@@ -9,6 +9,7 @@ the whole pinned file per user, as the shell reader does, and checks again.
 It prints one line and exits 0 when nothing is left missing, naming what it
 installed. Otherwise it prints what is still missing, what the install
 printed, and the command that installs the libraries by hand, and exits 1.
+If the installed versions could not be checked, it reports the cause on stderr and exits 2.
 
 Run: python3 nn-systems/general-tools/python-libraries-pinned-requirements-check-and-install.py
 """
@@ -24,10 +25,10 @@ import sys
 from pathlib import Path
 
 _python_libraries_pinned_requirements_install_if_missing_then_import_spec = importlib.util.spec_from_file_location(
-    "python_libraries_pinned_requirements_install_if_missing_then_import_common",
-    Path(__file__).resolve().with_name("python-libraries-pinned-requirements-install-if-missing-then-import-common.py"))
-python_libraries_pinned_requirements_install_if_missing_then_import_common = importlib.util.module_from_spec(_python_libraries_pinned_requirements_install_if_missing_then_import_spec)
-_python_libraries_pinned_requirements_install_if_missing_then_import_spec.loader.exec_module(python_libraries_pinned_requirements_install_if_missing_then_import_common)
+    "python_libraries_pinned_requirements_install_if_missing_then_import__common",
+    Path(__file__).resolve().with_name("python_libraries_pinned_requirements_install_if_missing_then_import__common.py"))
+python_libraries_pinned_requirements_install_if_missing_then_import__common = importlib.util.module_from_spec(_python_libraries_pinned_requirements_install_if_missing_then_import_spec)
+_python_libraries_pinned_requirements_install_if_missing_then_import_spec.loader.exec_module(python_libraries_pinned_requirements_install_if_missing_then_import__common)
 
 # Run by hand or once a day, not inside a hook, so a slow download may finish.
 INSTALL_TIMEOUT_SECONDS = 600
@@ -44,7 +45,7 @@ INSTALLED_VERSIONS_PROGRAM = (
     "print(json.dumps(versions))\n")
 
 
-def pinned_versions(requirements_file=python_libraries_pinned_requirements_install_if_missing_then_import_common.PINNED_REQUIREMENTS_FILE):
+def pinned_versions(requirements_file=python_libraries_pinned_requirements_install_if_missing_then_import__common.PINNED_REQUIREMENTS_FILE):
     """Return {name: version} for each `name==version` line of the requirements file."""
     pins = {}
     for line in requirements_file.read_text(encoding="utf-8").splitlines():
@@ -54,7 +55,10 @@ def pinned_versions(requirements_file=python_libraries_pinned_requirements_insta
         name, separator, version = line.partition("==")
         if not separator or not name.strip() or not version.strip():
             raise ValueError(f"{requirements_file}: not a `name==version` line: {line!r}")
-        pins[name.strip()] = version.strip()
+        name, version = name.strip(), version.strip()
+        if name in pins and pins[name] != version:
+            raise ValueError(f"{requirements_file}: {name} is pinned to both {pins[name]} and {version}")
+        pins[name] = version
     return pins
 
 
@@ -76,12 +80,12 @@ def missing_libraries(pins, versions):
 
 
 def check_and_install(host, runner=subprocess.run, installer=None,
-                      requirements_file=python_libraries_pinned_requirements_install_if_missing_then_import_common.PINNED_REQUIREMENTS_FILE,
+                      requirements_file=python_libraries_pinned_requirements_install_if_missing_then_import__common.PINNED_REQUIREMENTS_FILE,
                       python_version=None):
     """Return (exit status, report lines); python_version stands in for this process's Python in tests."""
     if installer is None:
         def installer():
-            return python_libraries_pinned_requirements_install_if_missing_then_import_common.pinned_requirements_pip_install(
+            return python_libraries_pinned_requirements_install_if_missing_then_import__common.pinned_requirements_pip_install(
                 INSTALL_TIMEOUT_SECONDS, runner, requirements_file=requirements_file)
     pins = pinned_versions(requirements_file)
     missing = missing_libraries(pins, installed_versions(pins, runner))
@@ -90,7 +94,7 @@ def check_and_install(host, runner=subprocess.run, installer=None,
                    f"at their pinned versions."]
     try:
         install_output = installer()
-    except python_libraries_pinned_requirements_install_if_missing_then_import_common.PythonLibrariesPinnedRequirementsInstallOrImportFailed as error:
+    except python_libraries_pinned_requirements_install_if_missing_then_import__common.PythonLibrariesPinnedRequirementsInstallOrImportFailed as error:
         install_output = error.install_output
     still_missing = missing_libraries(pins, installed_versions(pins, runner))
     if not still_missing:
@@ -104,7 +108,7 @@ def check_and_install(host, runner=subprocess.run, installer=None,
 
 def by_hand_install_line(host, requirements_file, python_version=None):
     """Return the report line that says how the user installs the pinned libraries by hand on host."""
-    install = python_libraries_pinned_requirements_install_if_missing_then_import_common
+    install = python_libraries_pinned_requirements_install_if_missing_then_import__common
     where, command = install.pinned_requirements_by_hand_install_command(host, requirements_file,
                                                                         python_version)
     if command is None:
@@ -114,13 +118,14 @@ def by_hand_install_line(host, requirements_file, python_version=None):
 
 def main(arguments=None):
     argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
-                            epilog="Exits 0 when nothing is left missing, 1 otherwise.").parse_args(arguments)
+                            epilog="Exits 0 when all pins are installed, 1 when some are still missing, "
+                                   "2 when the check could not run.").parse_args(arguments)
     host = socket.gethostname().split(".")[0]
     try:
         status, lines = check_and_install(host)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"{host}: the pinned Python libraries could not be checked: {error}")
-        return 1
+        print(f"{host}: the pinned Python libraries could not be checked: {error}", file=sys.stderr)
+        return 2
     print("\n".join(lines))
     return status
 

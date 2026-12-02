@@ -144,7 +144,9 @@ Running a sanity-check, and reading its output:
   same prompt, in the same copy, unless the cause is one only the user can
   clear or the launch timed out. The cause classes: `logged-out` and
   `agent-binary-missing`, which only the
-  user can clear and which are never relaunched; `timeout`, the launch cut off
+  user can clear and which are never relaunched;
+  `agent-binary-argument-list-too-long`, a command line the operating
+  system refused as too long; `timeout`, the launch cut off
   after an hour, never relaunched, because the same launch would cost the same
   hour; `exit-<code>`, any other failed launch, whose detail is the last line
   the CLI wrote; `no-report`, an exit of 0 with nothing written; and
@@ -164,8 +166,9 @@ Running a sanity-check, and reading its output:
   that the audit is unreviewed when none did. A report saved by an agent's
   second launch carries `relaunched_after=<cause class>` in its provenance
   line.
-- Without `--problem-statement` the fresh-eyes agents print `SKIPPED`, loudly,
-  never silently — that audit works from the problem statement alone.
+- The fresh-eyes audit requires `--problem-statement`. Without it, a run
+  requesting only fresh-eyes exits 2. A mixed run prints `SKIPPED` for those
+  cells and runs the other audits.
 - Cut and mechanization reports get a quote scan: every quoted span of four
   or more words is searched for across the tracked files, and a span found in
   none prints `WARNING: <audit>-adversarial-prompt-<runtime> quote found in no tracked file: ...` — triage
@@ -223,7 +226,7 @@ Running a sanity-check, and reading its output:
   therefore launches once more itself, except where the cause is known to
   outlast a relaunch: the classes only the user can clear
   (USER_CLEARABLE_CAUSE_CLASSES in
-  nn-systems/cold-read/cold-read-cell-common.py), which also reach the user by
+  nn-systems/cold-read/cold_read_cell__common.py), which also reach the user by
   the printed instruction, and a timeout. The classification is read from the
   CLI's own output, matched only at the start of a line and only on a launch
   that failed; a launch whose text misleads it is told to the user, who can
@@ -317,7 +320,7 @@ RECORD_SHIPPER = REPO_ROOT / "scripts" / "sanity-check-record-ship.py"
 # log-store; REFUSED and FAILED both leave it on disk alone.
 RECORD_SHIPPED_LINE_PREFIX = "shipped:"
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", REPO_ROOT / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
+    "cold_read_cell__common", REPO_ROOT / "nn-systems" / "cold-read" / "cold_read_cell__common.py")
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 _record_ship_spec = importlib.util.spec_from_file_location(
@@ -325,24 +328,30 @@ _record_ship_spec = importlib.util.spec_from_file_location(
 record_ship = importlib.util.module_from_spec(_record_ship_spec)
 _record_ship_spec.loader.exec_module(record_ship)
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 _command_line_prefix_spec = importlib.util.spec_from_file_location(
-    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode_common",
+    "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "claude-code-headless-run-command-line-prefix-with-no-connectors-and-explicit-permission-mode-common.py")
+    / "claude_code_headless_run_command_line_prefix_with_no_connectors_and_explicit_permission_mode__common.py")
 command_line_prefix = importlib.util.module_from_spec(_command_line_prefix_spec)
 _command_line_prefix_spec.loader.exec_module(command_line_prefix)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 # The Codex cells' permission profile, as it appears in their sessions.
 CODEX_CREDENTIAL_DENYING_PERMISSION_PROFILE = "sanity-check-no-credentials"
 
@@ -505,7 +514,7 @@ IGNORED_PATH_STATUS_CODE = "!!"
 # stands behind it and ends the chain.
 #
 # WHAT COUNTS AS A FAILURE WORTH FALLING BACK FROM follows the house chain,
-# run_model_chain in nn-systems/cold-read/cold-read-cell-common.py: a model that exits
+# run_model_chain in nn-systems/cold-read/cold_read_cell__common.py: a model that exits
 # non-zero, cannot be launched at all, or exits 0 having written nothing are
 # one event — no review was produced — so the chain advances on all three.
 # That module is not imported here: it is built around the cold-read cell's
@@ -681,11 +690,11 @@ def run_claude(prompt: str, checkout: pathlib.Path = None) -> tuple:
             print_warning_with_its_next_step(f"{model} could not be run: {error}", SANITY_CHECK_CELL_MODEL_RUN_FAILED_WARNING_NEXT_STEP_INSTRUCTION)
             last_cause = common.classify_failed_attempt(
                 stdout="", stderr="", exit_code=None, recognised_texts=(),
-                start_error=str(error))
+                start_error=error)
             continue
         # The agent-binary's own words survive every ending, the house chain's rule
         # (BOTH STREAMS ARE CAPTURED, in run_model_chain,
-        # nn-systems/cold-read/cold-read-cell-common.py). A CLI that is logged out or out of
+        # nn-systems/cold-read/cold_read_cell__common.py). A CLI that is logged out or out of
         # credits explains itself on one of these streams and nowhere else, so
         # discarding them leaves "WARNING: <model> failed (exit 1)" as the whole
         # account of why. It is worse here than it
@@ -792,7 +801,7 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
     # the house doctrine. Both come from a permission profile extending
     # `:workspace` with network on, which also denies every credential file:
     # the builder the cold-read Codex cell uses, in
-    # nn-systems/cold-read/cold-read-cell-common.py.
+    # nn-systems/cold-read/cold_read_cell__common.py.
     last_message_path = pathlib.Path(tempfile.mkstemp(suffix=".md", prefix="adversarial-prompt-cell-")[1])
     command = [
         "codex", "exec",
@@ -810,7 +819,8 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
         "--output-last-message", str(last_message_path),
         "-m", CODEX_MODEL,
         "-c", f"model_reasoning_effort={REASONING_EFFORT}",
-        prompt,
+        # The prompt goes on stdin: Linux refuses one argument of 131,072 bytes or more.
+        "-",
     ]
     try:
         # Both streams are captured, where they used to go to DEVNULL: a Codex
@@ -829,11 +839,13 @@ def run_codex(prompt: str, checkout: pathlib.Path = None) -> tuple:
         # record). A replaced byte costs one character of a log line; and the
         # encoding is named, so a run started where the locale is not UTF-8
         # reads the review as the CLI wrote it.
-        completed = run_agent_binary_unless_run_stopped(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, encoding="utf-8",
-            errors="replace", timeout=CELL_TIMEOUT_SECONDS,
-        )
+        with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+                "sanity-check-adversarial-prompts") as environment:
+            completed = run_agent_binary_unless_run_stopped(
+                command, input=prompt, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                errors="replace", timeout=CELL_TIMEOUT_SECONDS, env=environment,
+            )
         if completed is None:
             # The run was stopped before codex could start: see run_claude.
             return 1, "", CODEX_MODEL, "", None
@@ -1054,7 +1066,7 @@ def provenance_line(runtime: str, model: str, adversarial_prompt: str, target: s
     `fallback_from=` appears only when an earlier model in a chain produced
     no review, so a degraded cell is visible in the record and not only in
     the run's output. Both follow the cold-read cells' stamp
-    (stamp_provenance in nn-systems/cold-read/cold-read-cell-common.py), and so does the
+    (stamp_provenance in nn-systems/cold-read/cold_read_cell__common.py), and so does the
     order of the line's first four fields: `runtime=`, `model=`,
     `fallback_from=` when present, `effort=`. After those the two stamps
     differ: `cli=`, `adversarial_prompt=` and `isolation=` are this runner's own;
@@ -1609,7 +1621,7 @@ def launch_cell_once(cell: str, adversarial_prompt: str, runtime: str, prompt: s
         # A missing or unexecutable CLI fails this cell, never the whole run.
         return FailedLaunch(*common.classify_failed_attempt(
             stdout="", stderr="", exit_code=None, recognised_texts=(),
-            start_error=str(exc)))
+            start_error=exc))
     if code != 0:
         # The attempts, when there were several: a claude cell whose whole
         # chain failed exits 1 for every reason, so the exit code alone says
@@ -1851,7 +1863,7 @@ def main() -> int:
                         help="context document, inside this checkout (repeatable)")
     parser.add_argument("--problem-statement", type=pathlib.Path, default=None,
                         help="review-request file for the fresh-eyes audit; "
-                             "without it the fresh-eyes agents are SKIPPED, loudly")
+                             "required for a fresh-eyes-only run, otherwise fresh-eyes is skipped")
     parser.add_argument("--adversarial-prompt", action="append",
                         choices=list(ADVERSARIAL_PROMPTS), default=None,
                         help="run only this audit (repeatable); default: all three")
@@ -1932,6 +1944,10 @@ def main() -> int:
         print(assemble_prompt(args.print_surface, args.target, args.context,
                               args.problem_statement, str(illustrative_scratch)))
         return 0
+
+    if args.problem_statement is None and set(args.adversarial_prompt or ()) == {"fresh-eyes"}:
+        print("--adversarial-prompt fresh-eyes alone needs --problem-statement", file=sys.stderr)
+        return 2
 
     # Everything the run prints from here is also kept for its record.
     run_log = RunOutputCopiedToRecordLog(sys.stdout)
@@ -2029,11 +2045,6 @@ def run_cells_in_review_copy(args, target_path: pathlib.Path, run_log: RunOutput
     # lazily inside each cell.
     for adversarial_prompt in dict.fromkeys(cell_prompt for cell_prompt, _ in cells):
         prompt_body(adversarial_prompt)
-
-    if not cells:
-        print("sanity-check wrote no reports: every agent above failed or was "
-              "skipped; there is nothing to triage.", flush=True)
-        return 0
 
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT,
@@ -2206,4 +2217,4 @@ def print_run_completion(out_dir: pathlib.Path, ship=None) -> bool:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))

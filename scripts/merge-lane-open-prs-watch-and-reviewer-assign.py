@@ -132,13 +132,17 @@ opens no task; and a task list directory that does not exist, so that each
 failure reaches only the cron log. With another --repo, --poll-once needs its own
 --poll-once-directory, so that the default state is never another repository's.
 With the default --repo, each --poll-once run then starts the merge queue's merges:
-when the merge queue file holds a waiting line, it runs the merge queue program's
-merge-batch-start --quiet, which starts nothing while a merge batch runs or the stop
-file exists. It starts one only when the queue file's size or an open pull request's
-nn-head-commit, or the set of open pull requests, has changed since the last start, so a
-stacked line the last batch passed over waits for its parent's merge. A run with no waiting line, or whose merge-batch-start prints nothing,
-writes no task and sends no message; an unreadable queue file, or a merge-batch-start
-that fails or hangs, opens one task.
+when the merge queue file holds a waiting line and the run's GitHub poll succeeded, it runs
+the merge queue program's merge-batch-start --quiet, with the watcher's token as GH_TOKEN,
+which starts nothing while a merge batch runs or the stop file exists. It runs it only when
+something the merge queue program decides a waiting line by has changed since the last
+batch started: the waiting lines, or a waiting pull request's nn-head-commit, base branch or
+the open pull requests whose branch is that base, so a stacked line the last batch passed
+over waits for its parent's merge or retarget; or when a merge batch left its in-progress
+file, so merge-batch-start reports DIED MID-MERGE. Only a STARTED outcome is recorded. A run
+with no waiting line, or whose merge-batch-start prints nothing, writes no task and sends no
+message; an unreadable queue file, a merge queue program that cannot be loaded, or a
+merge-batch-start that cannot run, fails or hangs, opens one task.
 A cron run, the loop watcher and the seed each hold a lock file
 beside the assignment file from reading it to replacing it.
 
@@ -173,9 +177,9 @@ fix_round = importlib.util.module_from_spec(_fix_round_spec)
 _fix_round_spec.loader.exec_module(fix_round)
 
 _task_list_write_spec = importlib.util.spec_from_file_location(
-    "agent_seat_task_list_new_pending_task_write_common",
+    "agent_seat_task_list_new_pending_task_write__common",
     Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
-    / "agent-seat-task-list-new-pending-task-write-common.py")
+    / "agent_seat_task_list_new_pending_task_write__common.py")
 agent_seat_task_list = importlib.util.module_from_spec(_task_list_write_spec)
 _task_list_write_spec.loader.exec_module(agent_seat_task_list)
 
@@ -1126,30 +1130,13 @@ def event_file_count_of_appended_lines_found_whole_from_append_offset(path, offs
     return held
 
 
-def open_task_with_subject_exists(task_list_directory, subject):
-    """Say whether a task with the subject is not marked completed. Raises OSError."""
-    if not task_list_directory.is_dir():
-        return False
-    for path in task_list_directory.glob("*.json"):
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):
-            # Claude Code may be replacing the file or have deleted it since the listing.
-            continue
-        if (isinstance(task, dict) and task.get("subject") == subject
-                and task.get("status") != "completed"):
-            return True
-    return False
-
-
 def failure_reported(task_list_directory, kind, detail):
     """Print the failure, open one task for its kind, and return the exit status 1."""
     warn(f"merge-lane-open-prs-watch-and-reviewer-assign: {kind}: {detail}")
     subject = FAILURE_TASK_SUBJECT_PREFIX + kind
     try:
-        if not open_task_with_subject_exists(task_list_directory, subject):
-            agent_seat_task_list.agent_seat_task_list_new_pending_task_write(
-                task_list_directory, subject, redact_secrets(detail))
+        agent_seat_task_list.agent_seat_task_list_new_pending_task_write_unless_open_task_has_same_subject(
+            task_list_directory, subject, redact_secrets(detail))
     except OSError as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: could not open a task in {task_list_directory}: {error}")
     return 1
@@ -1164,7 +1151,9 @@ def events_task_opened_when_due(state, state_path, events_path, task_list_direct
             f"the event file {events_path} holds {total} lines, but {delivered} were already "
             f"delivered, so it was truncated. Restore it, or set event_lines_delivered in "
             f"{state_path} to {total} once you have read what it holds.")
-    if total == delivered or open_task_with_subject_exists(task_list_directory, agent_seat_task_list.AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE):
+    if total == delivered or agent_seat_task_list.agent_seat_task_list_open_task_with_subject_find(
+            task_list_directory,
+            agent_seat_task_list.AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE) is not None:
         return None
     last_opened = state["last_events_task_opened_at"]
     if last_opened is not None and now - last_opened < WATCH_OPEN_PULL_REQUESTS_MINIMUM_SECONDS_BETWEEN_EVENTS_TASKS:
@@ -1214,39 +1203,69 @@ def merge_queue_program_module():
     return module
 
 
-def merge_batch_start_inputs(arguments, state):
-    """What a merge batch acts on: the merge queue file's size and each open pull request's
-    nn-head-commit. A batch passes a stacked pull request over without appending a line, so
-    its line keeps waiting; a batch started again with these unchanged would only pass it over
-    again."""
-    return [os.path.getsize(arguments.merge_queue_file),
-            sorted([int(number), seen["head_sha"]] for number, seen in state["pull_requests"].items())]
+def merge_batch_start_inputs(queue_file, waiting_with_places, pull_requests):
+    """What the merge queue program decides each waiting line by: the line and its place in
+    the queue file, and its pull request's nn-head-commit and base branch while it is open,
+    with the count of open pull requests whose branch is that base, which makes the line
+    stacked when it is one. The place changes when a hold clears, since the lanes clear one by
+    appending the approved line again, so the release starts a batch even when no poll saw the
+    hold."""
+    by_number = pull_requests_by_number(pull_requests)
+    inputs = []
+    for line, place in waiting_with_places:
+        pull_request = by_number.get(int(line["pr"]))
+        base = pull_request["base_branch"] if pull_request else None
+        inputs.append([line.string, place, pull_request and pull_request["head_sha"], base,
+                       sum(other["head_branch"] == base for other in pull_requests)])
+    return [str(queue_file), inputs]
 
 
-def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path):
-    """Run the merge queue program's merge-batch-start --quiet when the merge queue file holds
-    a waiting line and something the batch acts on has changed since the last start, and
-    return the exit status. Nothing waiting, nothing changed, a merge batch already running
-    and a stop file all print nothing and write no task, so merge-lane-2 hears only of a
-    failure."""
-    queue = merge_queue_program_module()
-    runner = queue.MergeQueuePullRequestMergeBatchRunner(queue.parse_arguments(
-        ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
+def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
+    """Return (failure, queue, waiting, inputs, forgotten): failure is the subject and detail
+    to report, or None. Inputs other than those the last merge batch started for take that
+    start out of state, and forgotten says so, so that inputs that come back after a poll saw
+    others, as when a hold clears, start a batch again. Not handled: a HOLD- mark taken off a
+    line in place between two polls, which the lanes never do."""
     try:
-        waiting = runner.waiting(runner.queue_lines())
-    except (queue.Stop, OSError) as error:
-        return failure_reported(task_list_directory, "the merge queue file cannot be read",
-                                f"{arguments.merge_queue_file}: {error}. No merge batch starts "
-                                f"until it can be read; repair it, and the next run starts one.")
-    if not waiting:
-        return 0
+        queue = merge_queue_program_module()
+    except Exception as error:
+        return (("the merge queue program cannot be loaded",
+                 f"{MERGE_QUEUE_PROGRAM}: {type(error).__name__}: {error}. No merge "
+                 f"batch starts until it loads; the poll and the review assignment "
+                 f"still ran."), None, None, None, False)
+    if arguments.merge_queue_file is None:
+        arguments.merge_queue_file = queue.DEFAULT_MERGE_QUEUE_FILE
     try:
-        inputs = merge_batch_start_inputs(arguments, state)
-    except OSError as error:
-        return failure_reported(task_list_directory, "the merge queue file cannot be read",
-                                f"{arguments.merge_queue_file}: {error}. No merge batch starts "
-                                f"until it can be read; repair it, and the next run starts one.")
-    if state.get("merge_batch_started_for") == inputs:
+        runner = queue.MergeQueuePullRequestMergeBatchRunner(queue.parse_arguments(
+            ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
+        lines = runner.queue_lines()
+        waiting_with_places = runner.waiting_with_places(lines)
+    except (queue.Stop, OSError, ValueError) as error:
+        return (("the merge queue file cannot be read",
+                 f"{arguments.merge_queue_file}: {error}. No merge batch starts "
+                 f"until it can be read; repair it, and the next run starts one."), None, None, None, False)
+    waiting = [line for line, _ in waiting_with_places]
+    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting_with_places, pull_requests)
+    forgotten = state.get("merge_batch_started_for", inputs) != inputs
+    if forgotten:
+        del state["merge_batch_started_for"]
+    return None, queue, waiting, inputs, forgotten
+
+
+def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path,
+                                        queue, waiting, inputs, token):
+    """Run the merge queue program's merge-batch-start --quiet when a line waits and no merge
+    batch has started for inputs, or a merge batch left its in-progress file, and return the
+    exit status. Nothing waiting, nothing changed, a merge batch already running and a stop
+    file all print nothing and write no task, so merge-lane-2 hears only of a failure. Not
+    handled: a merge batches directory whose permissions deny the lookup of its in-progress
+    file, which Python 3.14 then takes as absent, while Python 3.13 raises PermissionError."""
+    in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
+                   / queue.MERGE_IN_PROGRESS_FILE_NAME).exists()
+    started_for_these_inputs = state.get("merge_batch_started_for") == inputs
+    # A batch that died after its last waiting line merged leaves only its in-progress file;
+    # merge-batch-start is what reports DIED MID-MERGE for it.
+    if not in_progress and (not waiting or started_for_these_inputs):
         return 0
     command = [sys.executable, str(arguments.merge_queue_program),
                "--merge-queue-file", str(arguments.merge_queue_file),
@@ -1257,12 +1276,16 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
                "merge-batch-start", "--quiet"]
     try:
         completed = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                                   timeout=MERGE_BATCH_START_TIMEOUT_SECONDS)
+                                   timeout=MERGE_BATCH_START_TIMEOUT_SECONDS,
+                                   env={**os.environ, "GH_TOKEN": token})
     except subprocess.TimeoutExpired:
         return failure_reported(task_list_directory, "merge-batch-start did not finish",
                                 f"{shlex.join(command)} ran over {MERGE_BATCH_START_TIMEOUT_SECONDS} "
                                 f"seconds and was killed; it only checks files and starts a "
                                 f"process, so run it by hand to see where it hangs.")
+    except OSError as error:
+        return failure_reported(task_list_directory, "merge-batch-start failed",
+                                f"{shlex.join(command)} could not be run: {error}")
     output = (completed.stdout + completed.stderr).strip()
     if output:
         emit(f"merge-batch-start: {output}")
@@ -1270,6 +1293,9 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
         return failure_reported(task_list_directory, "merge-batch-start failed",
                                 f"{shlex.join(command)} exited {completed.returncode}: "
                                 f"{one_line_snippet(output or 'no output', FAILURE_REASON_SNIPPET_CHARS)}")
+    # Only a started batch acted on these inputs; any other outcome is asked again next run.
+    if not output.startswith("STARTED"):
+        return 0
     state["merge_batch_started_for"] = inputs
     try:
         poll_state_write(state_path, state)
@@ -1308,6 +1334,10 @@ def poll_once(arguments, assignments_file, options_in_use):
             return failure_reported(task_list_directory, "its GitHub token cannot be used",
                                     f"{reason}. Repair the token file.")
         SECRETS_TO_REDACT.append(token)
+        merge_queue_in_use = (arguments.merge_queue_file is not None
+                              or arguments.merge_queue_file_default)
+        no_merge_batch_starts = (" No merge batch starts until this is repaired."
+                                 if merge_queue_in_use else "")
         try:
             if arguments.poll_once_write_baseline:
                 return poll_once_write_baseline(arguments, token, state_path, events_path)
@@ -1340,28 +1370,48 @@ def poll_once(arguments, assignments_file, options_in_use):
             poll_state_write(state_path, state)
             events_task_opened_when_due(state, state_path, events_path, task_list_directory, now)
         except PollStateUnusable as error:
-            return failure_reported(task_list_directory, "its state cannot be used", str(error))
+            return failure_reported(task_list_directory, "its state cannot be used",
+                                    f"{error}{no_merge_batch_starts}")
         except EventFileCutBackFailed as error:
             # Its own subject, so an open append-failure task does not swallow it.
             return failure_reported(task_list_directory, "its polls record nothing until the event "
-                                    "file's last line is cut back", str(error))
+                                    "file's last line is cut back", f"{error}{no_merge_batch_starts}")
         except OSError as error:
             return failure_reported(task_list_directory, "it could not record or deliver events",
                                     f"{error}. The state file still holds the last run that "
                                     f"recorded its events, so the first run after this is repaired "
                                     f"finds this run's events again; lines already in "
-                                    f"{events_path} reach a later events task.")
-        merge_batch_status = (merge_batch_started_when_lines_wait(arguments, task_list_directory, state, state_path)
-                              if arguments.merge_queue_file is not None else 0)
+                                    f"{events_path} reach a later events task."
+                                    f"{no_merge_batch_starts}")
+        # A batch reads GitHub too, so a run whose poll failed leaves the start to the next.
         if reason is None:
-            return merge_batch_status
+            if not merge_queue_in_use:
+                return 0
+            # Read only now: the read waits on the queue file's lock, and a batch must not
+            # start from a read made before a hold that came in during event delivery.
+            merge_queue_failure, *merge_queue_read, forgotten = merge_queue_read_and_last_start_forgotten(
+                arguments, state, pull_requests)
+            if merge_queue_failure is not None:
+                return failure_reported(task_list_directory, *merge_queue_failure)
+            forget_code = 0
+            if forgotten:
+                try:
+                    poll_state_write(state_path, state)
+                except OSError as error:
+                    forget_code = failure_reported(
+                        task_list_directory, "it could not forget the last merge batch start",
+                        f"{state_path}: {error}. This poll still starts a merge batch when a line "
+                        f"waits, but until the state file can be written, a line whose hold clears "
+                        f"before the next poll starts none.")
+            return max(forget_code, merge_batch_started_when_lines_wait(
+                arguments, task_list_directory, state, state_path, *merge_queue_read, token))
         snippet = one_line_snippet(reason, FAILURE_REASON_SNIPPET_CHARS)
         if state["failed_polls"] == WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK:
             return failure_reported(
                 task_list_directory, "GitHub queries keep failing",
                 f"{state['failed_polls']} polls in a row failed, the last with: {snippet}. "
                 f"No event is lost while the state file is kept, except a pull request that "
-                f"opens and closes during the outage.")
+                f"opens and closes during the outage.{no_merge_batch_starts}")
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: poll failed: {snippet}")
         return 1
 
@@ -1435,9 +1485,11 @@ def parse_arguments(argv):
                         help="the merge queue program --poll-once runs merge-batch-start --quiet of "
                              "(default: %(default)s)")
     parser.add_argument("--merge-batches-directory", type=Path,
-                        help="passed to the merge queue program when given")
+                        help="passed to the merge queue program when given; needs "
+                             "--merge-program-outputs-directory too")
     parser.add_argument("--merge-program-outputs-directory", type=Path,
-                        help="passed to the merge queue program when given")
+                        help="passed to the merge queue program when given; needs "
+                             "--merge-batches-directory too")
     # Each of these exits instead of watching, so it shares the group of the ways to watch.
     when_to_exit.add_argument(
         "--merge-lane-pr-review-assignments-file-write-from-seed-and-reviewed-prs-then-exit",
@@ -1471,14 +1523,22 @@ def main(argv=None):
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: --repo must be OWNER/NAME, "
              f"not {arguments.repo!r}")
         return 2
+    if (arguments.merge_batches_directory is None) != (arguments.merge_program_outputs_directory is None):
+        warn("merge-lane-open-prs-watch-and-reviewer-assign: --merge-batches-directory and "
+             "--merge-program-outputs-directory must be given together, because merge-batch-start "
+             "removes the first one's in-progress file once it has written the stop file in the "
+             "second, so the two must belong to the same merge batches.\n"
+             "  To use the default directories, give neither.\n"
+             "  To use other directories, give both.")
+        return 2
     assignments_file = arguments.merge_lane_pr_review_assignments_file
     # GitHub reads an owner and name in any case.
     repo_is_default = arguments.repo.lower() == DEFAULT_REPO.lower()
     # The default file holds the default repository's pull request numbers only.
     if assignments_file is None and repo_is_default:
         assignments_file = MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE
-    if arguments.merge_queue_file is None and repo_is_default and arguments.poll_once:
-        arguments.merge_queue_file = merge_queue_program_module().DEFAULT_MERGE_QUEUE_FILE
+    arguments.merge_queue_file_default = (arguments.merge_queue_file is None and repo_is_default
+                                          and arguments.poll_once)
     options_in_use = [*(["--repo", arguments.repo] if not repo_is_default else []),
                       *(["--token-file", arguments.token_file]
                         if arguments.token_file != DEFAULT_TOKEN_FILE else [])]

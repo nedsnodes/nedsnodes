@@ -74,9 +74,9 @@ SHIPPING_BUDGET_SECONDS run out, and for each record the budget left
 unreached. A record the log-store refuses refuses each removal of its
 worktree, and each removal the hook cannot place, until the record is
 renamed and shipped, as the shipper's REFUSED line says.
-.claude/settings.json gives the hook a longer timeout than the budget,
-because a hook that overruns its timeout lets the command through unchecked
-and reports nothing.
+.claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json gives the hook
+a longer timeout than the budget, because a hook that overruns its timeout lets
+the command through unchecked.
 
 What it reads: every simple command, through the shared shell module on
 tree-sitter-bash, whose program, after wrappers such as env and timeout, is
@@ -144,35 +144,35 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 _crash_notice_spec = importlib.util.spec_from_file_location(
-    "guard_hook_crash_fail_open_with_notice_common",
-    Path(__file__).resolve().parent / "guard-hook-crash-fail-open-with-notice-common.py")
+    "guard_hook_crash_fail_open_with_notice__common",
+    Path(__file__).resolve().parent / "guard_hook_crash_fail_open_with_notice__common.py")
 _crash_notice = importlib.util.module_from_spec(_crash_notice_spec)
 _crash_notice_spec.loader.exec_module(_crash_notice)
 
 with _crash_notice.guard_hook_crash_fail_open_with_notice_context_manager(
         __file__, __name__ == "__main__"):
     _shell_reader_spec = importlib.util.spec_from_file_location(
-        "shell_command_tree_sitter_bash_reader_common",
-        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "shell-command-tree-sitter-bash-reader-common.py")
+        "shell_command_tree_sitter_bash_reader__common",
+        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "shell_command_tree_sitter_bash_reader__common.py")
     shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
     _shell_reader_spec.loader.exec_module(shell_reader)
 
     _git_output_spec = importlib.util.spec_from_file_location(
-        "git_machine_readable_output_runner_and_parser_common",
-        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "git-machine-readable-output-runner-and-parser-common.py")
+        "git_machine_readable_output_runner_and_parser__common",
+        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "git_machine_readable_output_runner_and_parser__common.py")
     git_output = importlib.util.module_from_spec(_git_output_spec)
     _git_output_spec.loader.exec_module(git_output)
 
     _ned_box_home_spec = importlib.util.spec_from_file_location(
-        "ned_box_home_directory_and_its_mac_mount_point_path_constants_common",
-        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py")
+        "ned_box_home_directory_and_its_mac_mount_point_path_constants__common",
+        REPOSITORY_ROOT / "nn-systems" / "general-tools" / "ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py")
     ned_box_home_paths = importlib.util.module_from_spec(_ned_box_home_spec)
     _ned_box_home_spec.loader.exec_module(ned_box_home_paths)
 
     _next_step_lines_spec = importlib.util.spec_from_file_location(
-        "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+        "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
         REPOSITORY_ROOT / "nn-systems" / "general-tools"
-        / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+        / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
     next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
     _next_step_lines_spec.loader.exec_module(next_step_lines)
 is_program = shell_reader.is_program
@@ -184,7 +184,8 @@ GIT_WORKTREE_REMOVE_DEFERRED_WAITER_SCRIPT = (
 GIT_WORKTREE_REMOVE_DEFERRED_WAITER_LOG_STORE_DIRECTORY_NAME = (
     "git-worktree-remove-deferred-until-cold-read-record-and-sanity-check-record-being-written-locks-release-then-ship-to-log-store-waiter-run-logs")
 
-# Below the hook's timeout in .claude/settings.json, so a slow shipment is refused, not let through.
+# Below the hook's timeout in .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json, so a slow shipment
+# is refused, not let through.
 SHIPPING_BUDGET_SECONDS = 240
 GIT_TIMEOUT_SECONDS = 10
 

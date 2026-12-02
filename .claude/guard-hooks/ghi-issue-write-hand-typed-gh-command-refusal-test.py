@@ -345,7 +345,7 @@ check("an empty command passes", decision_for("") is None)
 # The shared shell reader is imported, not copied: a change there reaches
 # this guard, and a broken import fails here instead of failing open at runtime.
 check("the reader is the shared shell module",
-      guard.shell_reader.__name__ == "shell_command_tree_sitter_bash_reader_common",
+      guard.shell_reader.__name__ == "shell_command_tree_sitter_bash_reader__common",
       guard.shell_reader.__name__)
 
 # End to end, as the harness runs it.

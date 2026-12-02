@@ -3,7 +3,7 @@
 
 One invocation = one cold-read-cell — the twin of the Claude cold-read-cell
 launcher (nn-systems/cold-read/cold-read-claude-cell.py). Everything the two do apart
-from invoking their model lives in nn-systems/cold-read/cold-read-cell-common.py and is
+from invoking their model lives in nn-systems/cold-read/cold_read_cell__common.py and is
 imported by both, so the legs cannot drift. Read that file for the report
 contract, the write-detection rule, and why the reviewer writes a file rather
 than answering in chat.
@@ -19,7 +19,8 @@ second-strongest model.
 The reviewer writes its findings to --report. This program prints progress
 to stderr and nothing to stdout.
 
-Exit codes: 0 a model produced a report; 1 every model in the cold-read-tier's
+Exit codes: 0 a model produced a report; 75 a model produced a report, but a
+process Codex left running could not be killed afterwards; 1 every model in the cold-read-tier's
 chain failed to produce one -- which covers every way `codex exec` itself can
 fail, AND the case where codex never started at all because the binary is not
 on PATH. That last one is worth naming rather than leaving implied: an
@@ -64,7 +65,7 @@ while "this file holds something else now" says the reviewer wrote it
 
 WHY A PERMISSION PROFILE, NOT `--sandbox workspace-write`. No reviewer opens
 a credential file (user-ruled 2026-09-28; the lists of credential files are
-CREDENTIAL_FILES_ON_NED_BOX and its neighbours in nn-systems/cold-read/cold-read-cell-common.py).
+CREDENTIAL_FILES_ON_NED_BOX and its neighbours in nn-systems/cold-read/cold_read_cell__common.py).
 `--sandbox workspace-write` lets a reviewer read anything, so the cell runs
 under a named permission profile instead: it extends Codex's `:workspace`
 profile, which writes where workspace-write did, and denies the credential
@@ -134,7 +135,7 @@ with both gone and the gh login file denied, the reviewer reaches GitHub as an
 anonymous visitor: it can read public pages, within GitHub's limits on
 unauthenticated requests, and cannot read a private repository. How gh behaves
 inside the Mac sandbox is said once, beside CREDENTIAL_DIRECTORIES in
-nn-systems/cold-read/cold-read-cell-common.py. This program has no fallback for
+nn-systems/cold-read/cold_read_cell__common.py. This program has no fallback for
 either machine.
 
 WHY THE CODEX MEMORY STORE IS OFF FOR REVIEW CELLS: written once, in
@@ -145,7 +146,7 @@ WHAT THE CODEX CLI TELLS US ABOUT COST, and where it goes (user-ruled
 12,345" on stderr, and it is the only place a cold-read-cell's token cost is
 stated by anyone. The shared module captures stderr, parses that line, and
 stamps `tokens=` into the report's provenance line -- see `parse_tokens_used`
-in nn-systems/cold-read/cold-read-cell-common.py, which is where the pattern lives so
+in nn-systems/cold-read/cold_read_cell__common.py, which is where the pattern lives so
 this launcher keeps its single job of building an invocation. If a future
 CLI version reworks or drops that line, the field simply goes absent from
 the stamps: an absent field reads as "not reported", which is the truth, and
@@ -158,10 +159,16 @@ import pathlib
 import sys
 
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", pathlib.Path(__file__).with_name("cold-read-cell-common.py")
+    "cold_read_cell__common", pathlib.Path(__file__).with_name("cold_read_cell__common.py")
 )
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
+    common.REPO_ROOT / "nn-systems" / "general-tools"
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 PROGRAM = "cold-read-codex-cell"
 
@@ -178,14 +185,6 @@ TIER_TO_REASONING_EFFORT = {
 }
 
 
-# "priority" is the id `codex debug models` gives the Fast tier: 2x speed for
-# gpt-6.2-sol, 1.5x for gpt-6-luna. A tier left out runs at the default speed.
-TIER_TO_SERVICE_TIER = {
-    "deep": "priority",
-    "second-strongest-model": "priority",
-}
-
-
 CREDENTIAL_DENYING_PERMISSION_PROFILE = "cold-read-no-credentials"
 
 
@@ -195,9 +194,9 @@ def credential_denying_permission_profile_arguments(platform: str = sys.platform
         CREDENTIAL_DENYING_PERMISSION_PROFILE, ":workspace", platform, network=True)
 
 
-def invocation_builder(effort: str, report_staging_directory: pathlib.Path = None, tier: str = None):
+def invocation_builder(effort: str, report_staging_directory: pathlib.Path = None):
     """Return a callback producing (argv, stdin text) for each model and prompt."""
-    # Codex takes a positional prompt; None tells the runner to close stdin explicitly.
+    # `-` reads the prompt from stdin: Linux refuses one argument of 131,072 bytes or more.
     def build_invocation(model: str, prompt: str):
         command = [
             "codex", "exec",
@@ -210,11 +209,9 @@ def invocation_builder(effort: str, report_staging_directory: pathlib.Path = Non
         if model:
             command += ["-m", model]
         command += ["-c", f"model_reasoning_effort={effort}"]
-        if tier in TIER_TO_SERVICE_TIER:
-            command += ["-c", f'service_tier="{TIER_TO_SERVICE_TIER[tier]}"']
         command += ["-c", 'web_search="live"']
-        command.append(prompt)
-        return command, None
+        command.append("-")
+        return command, prompt
     return build_invocation
 
 
@@ -230,20 +227,22 @@ RECOGNISED_FAILURE_TEXTS = (
 
 
 def main() -> int:
-    return common.run_cell(
-        program=PROGRAM, runtime="codex", description=__doc__,
-        model_help="explicit Codex model id; overrides the tier mapping",
-        tier_to_model_chain=TIER_TO_CODEX_MODEL_CHAIN,
-        tier_to_effort=TIER_TO_REASONING_EFFORT,
-        invocation_builder=invocation_builder,
-        recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
-        stage_report_outside_checkout=True,
-        child_environment={
-            name: value for name, value in os.environ.items()
-            if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES},
-        pass_cold_read_tier_to_invocation_builder=True,
-    )
+    environment_without_github_tokens = {
+        name: value for name, value in os.environ.items()
+        if name not in common.COLD_READ_CELL_REVIEWER_PROGRAM_ENVIRONMENT_REMOVED_GITHUB_TOKEN_VARIABLES}
+    with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+            PROGRAM, environment_without_github_tokens) as environment:
+        return common.run_cell(
+            program=PROGRAM, runtime="codex", description=__doc__,
+            model_help="explicit Codex model id; overrides the tier mapping",
+            tier_to_model_chain=TIER_TO_CODEX_MODEL_CHAIN,
+            tier_to_effort=TIER_TO_REASONING_EFFORT,
+            invocation_builder=invocation_builder,
+            recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
+            stage_report_outside_checkout=True,
+            child_environment=environment,
+        )
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))

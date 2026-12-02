@@ -42,10 +42,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
 PROGRAM = Path(__file__).stem
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
 WALK_CHECK_PROGRAM = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 ALERTS_MODULE_FILE = (CHECKOUT / "nn-systems" / "general-tools"
-                      / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+                      / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 
 NO_WALK_MESSAGE = (
     "no approval-walk is open in {walk_directory}, so the alerts were not added. Open an approval-walk whose "
@@ -77,7 +77,7 @@ ALERT_UNREADABLE_MESSAGE = (
     "{rerun_line}"
     "Then, if {path} no longer exists, nothing more is needed for {alert_id}: it is either already recorded in "
     "walk-minutes or offered again on the user's next prompt in the agent-session of the agent-seat the alert names "
-    "(merge-lane-1's, when the alert names none).\n"
+    "({seat_when_alert_names_none}'s, when the alert names none).\n"
     "If {path} still exists, it holds no readable alert: tell the user its path, because nobody else will see "
     "it.")
 ALERT_UNREADABLE_RERUN_LINE = "Run again with the other alerts, leaving out {alert_id}: {rerun}\n"
@@ -151,9 +151,9 @@ def rerun_command(cwd, alert_ids):
 
 
 def insert(cwd, alert_ids, now=None):
-    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                               WALK_FINDER_FILE)
-    user_alerts = load_module("user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
+    user_alerts = load_module("user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
                                 ALERTS_MODULE_FILE)
     parser = walk_finder.markdown_parser()
     top = walk_finder.checkout_top(Path(cwd))
@@ -187,8 +187,9 @@ def insert(cwd, alert_ids, now=None):
             others = [other for other in alert_ids if other != alert_id]
             rerun_line = (ALERT_UNREADABLE_RERUN_LINE.format(alert_id=alert_id, rerun=rerun_command(cwd, others))
                           if others else "")
-            raise Refused(ALERT_UNREADABLE_MESSAGE.format(alert_id=alert_id, path=path, error=error,
-                                                          rerun_line=rerun_line))
+            raise Refused(ALERT_UNREADABLE_MESSAGE.format(
+                alert_id=alert_id, path=path, error=error, rerun_line=rerun_line,
+                seat_when_alert_names_none=user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE))
     waiting = numbers[-1]
     whole = waiting.split(".")[0]
     unit = next(unit for unit in units if waiting in unit[0])

@@ -8,7 +8,7 @@ running, a tmux session is up or a directory is in use stays with the
 programs that probe for them.
 
 The handoff-supervisor's own readers (file paths, liveness, state, exit
-record, handoff fields) are defined in handoff-supervisor.py, which owns the
+record, handoff fields, heartbeat) are defined in handoff-supervisor.py, which owns the
 file names, and are re-exported here. The supervisor does not load this
 module, because this module loads the supervisor.
 """
@@ -28,7 +28,7 @@ _supervisor_spec.loader.exec_module(supervisor)
 
 _worth_resuming_spec = importlib.util.spec_from_file_location(
     "seat_transcript_worth_resuming",
-    _SCRIPTS_DIRECTORY / "agent-seat-transcript-worth-resuming-common.py")
+    _SCRIPTS_DIRECTORY / "agent_seat_transcript_worth_resuming__common.py")
 worth_resuming = importlib.util.module_from_spec(_worth_resuming_spec)
 _worth_resuming_spec.loader.exec_module(worth_resuming)
 
@@ -42,10 +42,10 @@ agent_exit_record_from_supervisor_state = supervisor.agent_exit_record_from_supe
 handoff_file_path = supervisor.handoff_file_path
 parse_handoff_file = supervisor.parse_handoff_file
 counter_from = supervisor.counter_from
+read_supervisor_heartbeat = supervisor.read_supervisor_heartbeat
 newest_real_transcript = worth_resuming.newest_real_transcript
 
-# Independent supervisor cycles can differ by a full heartbeat interval.
-LIVE_SET_WINDOW_SECONDS = 2 * supervisor.HEARTBEAT_INTERVAL_SECONDS
+LIVE_SET_WINDOW_SECONDS = supervisor.LIVE_SET_WINDOW_SECONDS
 RUN_LOG_FILE_NAME = "restart-live-seats-at-login-log.txt"
 # Boot instants are recomputed from clocks NTP can correct; match within a few seconds.
 BOOT_MATCH_TOLERANCE_SECONDS = 5
@@ -57,27 +57,6 @@ def describe_gap(gap: timedelta) -> str:
         if seconds >= size:
             return f"{seconds / size:.0f}{unit}"
     return f"{seconds:.0f}s"
-
-
-def read_supervisor_heartbeat(state_path: Path, now: datetime):
-    """Return (stamp, empty string), or (None, failure reason)."""
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        return None, f"not readable as JSON: {error.__class__.__name__}"
-    stamped = state.get("last_poll_at") if isinstance(state, dict) else None
-    if not stamped:
-        return None, "it carries no last_poll_at"
-    try:
-        stamp = datetime.fromisoformat(stamped)
-    except (TypeError, ValueError):
-        return None, f"last_poll_at {stamped!r} does not parse"
-    if stamp.tzinfo is None:
-        return None, f"last_poll_at {stamped!r} carries no timezone"
-    # A running supervisor may stamp just after now was sampled.
-    if (stamp - now).total_seconds() > LIVE_SET_WINDOW_SECONDS:
-        return None, f"last_poll_at {stamped} is in the future"
-    return stamp, ""
 
 
 def read_earlier_run_for_this_boot(handoff_directory: Path, boot_at: datetime):

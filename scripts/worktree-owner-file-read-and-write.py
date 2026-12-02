@@ -123,9 +123,9 @@ def load_module(name, path):
 
 
 AGENT_SEAT_NAME_PATTERN = load_module(
-    "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check_common",
+    "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "agent-seat-name-regular-expression-constant-same-as-launch-claude-ubuntu-check-common.py").AGENT_SEAT_NAME_PATTERN
+    / "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common.py").AGENT_SEAT_NAME_PATTERN
 
 
 def load_uncommitted_work_snapshots_module_once():
@@ -286,8 +286,8 @@ def agent_seats_whose_claude_code_transcripts_name_subagent(agent_id, agents_roo
     that holds handoff records, as scripts/recover-crashed-seats.py lists them."""
     seats = recover_crashed_seats_module()
     transcripts = load_module(
-        "claude_code_session_transcript_lookup_and_text_search_common",
-        REPO_ROOT / "scripts" / "claude-code-session-transcript-lookup-and-text-search-common.py")
+        "claude_code_session_transcript_lookup_and_text_search__common",
+        REPO_ROOT / "scripts" / "claude_code_session_transcript_lookup_and_text_search__common.py")
     agents_root = agents_root or seats.default_agents_root()
     projects_root = projects_root or Path.home() / ".claude" / "projects"
     found = []

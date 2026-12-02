@@ -163,7 +163,10 @@ PATH and --force-delete-branch NAME act on the one worktree or branch named,
 for an agent-session that has decided its agent-seat will not carry it on;
 the first prompt's list,
 nn-systems/handoff/agent-seat-worktrees-and-branches-with-no-pull-request-first-prompt-list.py,
-prints the command beside each entry. Unlike --remove,
+prints the command beside each entry. --remove-worktree-and-force-delete-its-branch may be given
+once for each of several worktrees: each is handled in turn as this paragraph says, its lines under
+a line `==> --remove-worktree-and-force-delete-its-branch PATH <==`, and the run exits with the
+highest exit code any of them gave; given once, it prints no such line. Unlike --remove,
 --remove-worktree-and-force-delete-its-branch does not keep a worktree
 because the agent-seat that owns it runs, since that agent-seat has decided;
 an agent-session that owns it and runs still keeps it, as the next sentence
@@ -256,7 +259,7 @@ Modes:
                there is a failure rather than a silence.
   --remove-worktree-and-force-delete-its-branch PATH,
   --force-delete-branch NAME
-               remove the one worktree, or delete the one branch, named, as
+               remove each worktree named, or delete the one branch named, as
                ONE NAMED WORKTREE OR BRANCH says
 
 THE LOG OF REMOVALS. --remove appends one line for each worktree it removes
@@ -300,14 +303,15 @@ tasks; a stale origin/main only keeps more.
 
 Usage:
   scripts/clean-worktrees.py [--only-done | --remove] [--repo PATH]
-  scripts/clean-worktrees.py --remove-worktree-and-force-delete-its-branch PATH [--repo PATH]
+  scripts/clean-worktrees.py --remove-worktree-and-force-delete-its-branch PATH
+      [--remove-worktree-and-force-delete-its-branch PATH ...] [--repo PATH]
   scripts/clean-worktrees.py --force-delete-branch NAME [--repo PATH]
 
 Exit codes: 0 ok, 1 a removal, a record's shipment, a branch or work-snapshot
 made before a removal, an owner file written or an unlock before a judgment,
 a ref deletion, a line of the log of removals, a work-snapshot listing or
 deletion, or the fetch, reading, judging or rewriting of a restored branch's
-task failed, or the one named worktree or
+task failed, or a named worktree or the one named
 branch was kept for a reason other than an open pull request, 2 bad
 invocation, or git could not list the worktrees or the branches, which stops
 the run where it failed; with --remove-worktree-and-force-delete-its-branch
@@ -340,18 +344,25 @@ work_snapshots = importlib.util.module_from_spec(_work_snapshots_spec)
 _work_snapshots_spec.loader.exec_module(work_snapshots)
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
 _next_step_lines_spec = importlib.util.spec_from_file_location(
-    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines_common",
+    "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common",
     REPO_ROOT / "nn-systems" / "general-tools"
-    / "failed-command-tool-message-to-agent-rerun-once-then-stop-and-report-lines-common.py")
+    / "failed_command_tool_message_to_agent_rerun_once_then_stop_and_report_lines__common.py")
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
+
+_many_inputs_spec = importlib.util.spec_from_file_location(
+    "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common",
+    REPO_ROOT / "nn-systems" / "general-tools"
+    / "repeatable_command_line_option_each_input_run_with_its_output_under_input_name_header_and_highest_exit_code__common.py")
+many_inputs = importlib.util.module_from_spec(_many_inputs_spec)
+_many_inputs_spec.loader.exec_module(many_inputs)
 
 _mark_spec = importlib.util.spec_from_file_location(
     "handoff_user_review_of_agent_memory_stores_mark",
@@ -366,8 +377,8 @@ merge_lane_common = importlib.util.module_from_spec(_merge_lane_common_spec)
 _merge_lane_common_spec.loader.exec_module(merge_lane_common)
 
 _task_file_rewrite_spec = importlib.util.spec_from_file_location(
-    "agent_seat_task_list_task_file_rewrite_common",
-    REPO_ROOT / "nn-systems" / "general-tools" / "agent-seat-task-list-task-file-rewrite-common.py")
+    "agent_seat_task_list_task_file_rewrite__common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "agent_seat_task_list_task_file_rewrite__common.py")
 _task_file_rewrite = importlib.util.module_from_spec(_task_file_rewrite_spec)
 _task_file_rewrite_spec.loader.exec_module(_task_file_rewrite)
 agent_seat_task_list_task_file_rewrite = _task_file_rewrite.agent_seat_task_list_task_file_rewrite
@@ -1537,11 +1548,13 @@ def remove_worktree(worktree, branch, repo, verdict, one_named=False):
             # keeps an agent-seat's own worktree while its owner runs.
             return False
         # No next-step line may contain FAILED: the handoff-supervisor counts each such line as a failure.
+        # A record's refusal says what resolves it: a rename for another read's report, a merge
+        # of the triage file for a newer log-store triage; restating one of them misleads on the other.
         if any(line.startswith("REFUSED:") and shipper != WALK_FILES_SHIPPER
                for shipper, line in unshipped):
-            print(f"{worktree.name}: for each record whose line starts REFUSED:, rename its directory "
-                  f"as that line says; the next scripts/clean-worktrees.py --remove then ships it "
-                  f"and removes the worktree")
+            print(f"{worktree.name}: for each record whose line starts REFUSED:, do what that line "
+                  f"says; the next scripts/clean-worktrees.py --remove then ships it and removes "
+                  f"the worktree")
         # A walk's refusal names add-only files the store holds with other bytes; no rename resolves it.
         if any(line.startswith("REFUSED:") and shipper == WALK_FILES_SHIPPER
                for shipper, line in unshipped):
@@ -2302,17 +2315,18 @@ def main(argv=None):
         del arguments[flag_position:flag_position + 2]
     named = {}
     for flag in (REMOVE_WORKTREE_AND_FORCE_DELETE_ITS_BRANCH_COMMAND_LINE_FLAG, FORCE_DELETE_BRANCH_FLAG):
-        if flag in arguments:
+        while flag in arguments:
             flag_position = arguments.index(flag)
             if flag_position + 1 >= len(arguments):
                 print(f"clean-worktrees: {flag} needs a value", file=sys.stderr)
                 return 2
-            named[flag] = arguments[flag_position + 1]
+            named.setdefault(flag, []).append(arguments[flag_position + 1])
             del arguments[flag_position:flag_position + 2]
     only_done = "--only-done" in arguments
     remove = "--remove" in arguments
     leftover = [a for a in arguments if a not in ("--only-done", "--remove")]
-    if leftover or (only_done and remove) or (named and (only_done or remove)) or len(named) > 1:
+    if (leftover or (only_done and remove) or (named and (only_done or remove)) or len(named) > 1
+            or len(named.get(FORCE_DELETE_BRANCH_FLAG, [])) > 1):
         print(__doc__, file=sys.stderr)
         return 2
 
@@ -2321,10 +2335,14 @@ def main(argv=None):
         print(f"clean-worktrees: {repo} is not a git repository", file=sys.stderr)
         return 2
 
-    if named:
+    if FORCE_DELETE_BRANCH_FLAG in named:
         return one_named_worktree_or_branch_exit_code(
-            repo, main_checkout, named.get(REMOVE_WORKTREE_AND_FORCE_DELETE_ITS_BRANCH_COMMAND_LINE_FLAG),
-            named.get(FORCE_DELETE_BRANCH_FLAG))
+            repo, main_checkout, None, named[FORCE_DELETE_BRANCH_FLAG][0])
+    if named:
+        return many_inputs.each_input_run_in_turn_output_under_input_name_header_and_highest_exit_code(
+            REMOVE_WORKTREE_AND_FORCE_DELETE_ITS_BRANCH_COMMAND_LINE_FLAG,
+            named[REMOVE_WORKTREE_AND_FORCE_DELETE_ITS_BRANCH_COMMAND_LINE_FLAG],
+            lambda path: one_named_worktree_or_branch_exit_code(repo, main_checkout, path, None))
 
     try:
         failures = clean_worktrees_and_branch_refs(repo, main_checkout, remove, only_done)

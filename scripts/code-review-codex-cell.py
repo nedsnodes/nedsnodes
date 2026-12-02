@@ -9,8 +9,6 @@ must not drift are pinned:
 
   - model and reasoning effort, explicit (the tier convention of
     nn-systems/cold-read/cold-read-codex-cell.py: `deep` = gpt-6.2-sol at xhigh);
-  - the service tier, Fast, which `codex debug models` lists for gpt-6.2-sol
-    as service tier id "priority" -- see THE SERVICE TIER below;
   - the sandbox, read-only and denying every credential file, placed AFTER
     `review`, because the review's commands drop a profile placed before it
     -- see WHERE THE PERMISSION PROFILE GOES below, which also says how to
@@ -20,7 +18,7 @@ must not drift are pinned:
     walk what-a-cold-read-reviewer-may-read-2026-09-28, "y"); Codex refuses
     the two together. The profile comes from the builder the cold-read Codex
     cell uses, codex_credential_denying_permission_profile_arguments in
-    nn-systems/cold-read/cold-read-cell-common.py;
+    nn-systems/cold-read/cold_read_cell__common.py;
   - the base, as a SHA the caller resolved -- `--base origin/main` drifts
     under a moving remote, so the review's subject is recorded exactly;
   - the output, captured to a file the caller names;
@@ -343,6 +341,8 @@ a defect in this repository's code.
 
   0      codex ran and a report was written -- and NOTHING MORE. See WHAT
          EXIT 0 DOES NOT PROMISE below before gating on it.
+  75     codex ran and a report was written, but a process codex left
+         running could not be killed afterwards; the report is valid.
   64     this wrapper refused the invocation and never launched codex: a
          --repo that is not a checkout, a --base/--commit that does not
          resolve, an --output that is not a regular file, an
@@ -417,16 +417,6 @@ this exit code. Two things, both measured rather than assumed:
     codex is launched; it is recorded because it shows the behavior belongs
     to codex and is not an artifact of the empty diff.
 
-THE SERVICE TIER. codex-cli 0.169.1 has no flag for it; the config key
-`service_tier` sets it, and like the other overrides it goes AFTER `review`.
-Measured on ned-box, codex-cli 0.169.1: a `codex exec review
---commit` run with `-c service_tier="priority"` after `review` recorded
-`"service_tier": "priority"` in the `thread_settings_applied` event of both
-session files it wrote, the parent's and the child thread's that holds the
-`turn_context` records; runs without the override record null there. The
-session files show only what Codex asked for: whether the service answered
-on the Fast tier is not recorded on this side.
-
 THE CANARY FOR THE PR REVIEWER INSTRUCTIONS. The question is whether
 Codex's review applies rules given as `developer_instructions` as it applies
 rules in a CLAUDE.md the checkout holds. Measured on ned-box,
@@ -476,11 +466,17 @@ import subprocess
 import sys
 
 _common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common",
+    "cold_read_cell__common",
     pathlib.Path(__file__).resolve().parent.parent
-    / "nn-systems" / "cold-read" / "cold-read-cell-common.py")
+    / "nn-systems" / "cold-read" / "cold_read_cell__common.py")
 common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
+    pathlib.Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 # The reviewer's permission profile, as it appears in its session.
 CREDENTIAL_DENYING_PERMISSION_PROFILE = "code-review-no-credentials"
@@ -489,8 +485,6 @@ CREDENTIAL_DENYING_PERMISSION_PROFILE = "code-review-no-credentials"
 # `deep` tier. gpt-6.2-sol needs codex-cli 0.169.1 or later.
 CODEX_MODEL = "gpt-6.2-sol"
 REASONING_EFFORT = "xhigh"
-# gpt-6.2-sol's Fast tier, "2x speed, increased usage".
-SERVICE_TIER = "priority"
 REVIEW_TIMEOUT_SECONDS = 1800
 
 # Main's copy for the merge-lane runner, which runs main's copy of this
@@ -781,17 +775,18 @@ def main(argv=None) -> int:
         *scope_flag,
         "-m", arguments.model,
         "-c", f"model_reasoning_effort={REASONING_EFFORT}",
-        "-c", f'service_tier="{SERVICE_TIER}"',
         "--output-last-message", str(output_path),
     ]
     try:
         # stderr is captured, not discarded: on failure its tail is the only
         # explanation anyone gets. On success it stays unprinted.
-        completed = subprocess.run(
-            command, cwd=repo, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-            timeout=REVIEW_TIMEOUT_SECONDS, check=False,
-        )
+        with left_running_kill.codex_start_environment_variables_with_run_marker_whose_processes_left_running_are_killed_on_exit(
+                "code-review-codex-cell") as environment:
+            completed = subprocess.run(
+                command, cwd=repo, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                timeout=REVIEW_TIMEOUT_SECONDS, check=False, env=environment,
+            )
     except (OSError, subprocess.TimeoutExpired) as error:
         # A timeout can fire after codex has already written the file, so the
         # unlink belongs here too: every failure path leaves no report, which
@@ -872,4 +867,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(left_running_kill.exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(main()))

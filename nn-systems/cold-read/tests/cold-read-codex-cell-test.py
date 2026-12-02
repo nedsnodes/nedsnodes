@@ -15,7 +15,7 @@ WHAT CHANGED SINCE THAT FIX, and why half of this file was rewritten. The
 cell no longer passes codex's exit code through, so the passthrough cases
 that pinned it have nothing left to pin. The reviewer now writes its findings
 to --report rather than answering in chat, and the cell hands its models to
-the chain runner in nn-systems/cold-read/cold-read-cell-common.py: a model that fails is a
+the chain runner in nn-systems/cold-read/cold_read_cell__common.py: a model that fails is a
 model the chain falls back from, and the caller is told whether ANY model
 produced a review — 1 when none did, however each of them failed. The old
 cases are replaced by what the chain actually does when codex exits 2 or 7,
@@ -45,14 +45,13 @@ launcher's list holds the logged-out text alone, and a codex whose stderr
 carries the captured 401 line leaves the cell naming `cause: logged-out` in
 its own stderr, the line the grid lifts.
 
-The service tier is pinned for both tiers: the deep tier and the
-second-strongest-model tier each ask codex for the Fast service tier.
+No service tier is named, so codex runs at the standard speed.
 
 Everything else about this cell — the model and effort pins, the memory store
 being off for the launch, the stray-write detector, the provenance stamp's
 fields — is NOT covered here; this file was written for the exit-code seam
 and does not stand in for a full suite. The shared module's own behaviour is
-covered in nn-systems/cold-read/tests/cold-read-cell-common-test.py.
+covered in nn-systems/cold-read/tests/cold_read_cell__common__test.py.
 
 Every case runs the cell with a stub `codex` first on PATH, so no model is
 ever called: the stub is the seam that lets the cell's own logic be tested
@@ -87,7 +86,7 @@ PROMPTS_DIR = REPO_ROOT / ".claude" / "skills" / "cold-read" / "prompts"
 CELL_RELATIVE_PATH = "nn-systems/cold-read/cold-read-codex-cell.py"
 # The shared cell module, whose own suite pins its wording; the cases here take that wording from it.
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", SYSTEM_DIRECTORY / "cold-read-cell-common.py")
+    "cold_read_cell__common", SYSTEM_DIRECTORY / "cold_read_cell__common.py")
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 
@@ -163,6 +162,15 @@ def stub_codex_exits(code, stderr_line="stub codex: simulated failure"):
 
 
 failures = []
+
+
+def codex_config_overrides(arguments):
+    # Codex takes an override as `-c key=value`, `--config key=value` or
+    # `--config=key=value`.
+    return ([value for flag, value in zip(arguments, arguments[1:])
+             if flag in ("-c", "--config")]
+            + [argument.split("=", 1)[1] for argument in arguments
+               if argument.startswith("--config=")])
 
 
 def check(case_name, condition, detail=""):
@@ -353,6 +361,35 @@ with tempfile.TemporaryDirectory() as scratch:
           and f"prompt_file={draft_prompt} " in report_text.splitlines()[0],
           repr(report_text[:300]))
 
+    # --- A prompt over Linux's one-argument limit reaches codex on stdin -----
+    # Linux refuses any one argument over 131,072 bytes (MAX_ARG_STRLEN) with E2BIG.
+    oversize_prompt = scratch / "an-oversize-draft-prompt.md"
+    oversize_prompt.write_text("Read {TARGET_PATH}; write to {REPORT_PATH}.\n"
+                               + "filler line of an oversize prompt\n" * 6000
+                               + "OVERSIZE TAIL MARKER\n", encoding="utf-8")
+    received_stdin_path = scratch / "oversize-prompt-codex-stdin.txt"
+    oversize_argv_path = scratch / "oversize-prompt-codex-argv.json"
+    stub_recording_stdin = STUB_CODEX_WRITES_REPORT.replace(
+        "import os, sys\n",
+        "import os, sys\n"
+        f"open({str(received_stdin_path)!r}, 'w', encoding='utf-8').write(sys.stdin.read())\n", 1)
+    report.unlink(missing_ok=True)
+    result = run_cell(stubs, stub_recording_stdin, report,
+                      "--cell", "defect-hunt", "--tier", "deep", "--target", str(target),
+                      "--prompt-file", str(oversize_prompt), argv_path=oversize_argv_path)
+    received_stdin = (received_stdin_path.read_text(encoding="utf-8")
+                      if received_stdin_path.is_file() else "")
+    oversize_argv = (json.loads(oversize_argv_path.read_text(encoding="utf-8"))
+                     if oversize_argv_path.is_file() else [])
+    check("a prompt over 131,072 bytes reaches codex whole on stdin, `-` its last argument, "
+          "and the cell exits 0",
+          result.returncode == 0 and len(received_stdin.encode("utf-8")) > 131072
+          and received_stdin.endswith("OVERSIZE TAIL MARKER\n")
+          and oversize_argv[-1:] == ["-"]
+          and max((len(argument.encode("utf-8")) for argument in oversize_argv), default=0) < 4096,
+          f"exit {result.returncode}; stdin bytes {len(received_stdin.encode('utf-8'))}; "
+          f"argv tail {oversize_argv[-2:]!r}; stderr={result.stderr[-400:]!r}")
+
     # --- Codex is given no GitHub token from its caller --------------------
     # An agent-seat's supervisor sets GH_TOKEN to the agent-seat's own token; each variable is
     # set on its own so that a launcher still passing either one fails its own case.
@@ -437,24 +474,16 @@ with tempfile.TemporaryDirectory() as scratch:
           bool(added_directories) and not Path(added_directories[0]).exists(),
           repr(added_directories))
 
-    def service_tier_settings(argv):
-        return [argv[index + 1] for index, argument in enumerate(argv[:-1])
-                if argument == "-c" and argv[index + 1].startswith("service_tier=")]
-
-    check("the deep tier asks codex for the Fast service tier",
-          service_tier_settings(received_argv) == ['service_tier="priority"'],
-          repr(service_tier_settings(received_argv)))
-    second_tier_argv_dump = scratch / "second-strongest-model-cell-argv.json"
-    report.unlink(missing_ok=True)
-    result = run_cell(stubs, STUB_CODEX_WRITES_REPORT, report,
-                      "--cell", "defect-hunt", "--tier", "second-strongest-model",
-                      "--target", str(target), argv_path=second_tier_argv_dump)
-    second_tier_argv = (json.loads(second_tier_argv_dump.read_text(encoding="utf-8"))
-                        if second_tier_argv_dump.is_file() else None)
-    check("the second-strongest-model tier asks codex for the Fast service tier",
-          result.returncode == 0 and second_tier_argv is not None
-          and service_tier_settings(second_tier_argv) == ['service_tier="priority"'],
-          f"exit {result.returncode}; argv={second_tier_argv!r}; stderr={result.stderr[-300:]!r}")
+    check("the override reader finds a service tier in each spelling Codex takes",
+          [override.split("=", 1)[0] for override in codex_config_overrides(
+              ["exec", "-c", 'service_tier="priority"', "--config", 'service_tier="priority"',
+               '--config=service_tier="priority"'])]
+          == ["service_tier"] * 3)
+    check("codex is launched with no service tier named, so it runs at the standard speed",
+          bool(received_argv)
+          and not [value for value in codex_config_overrides(received_argv)
+                   if value.split("=", 1)[0].strip().split(".")[-1] == "service_tier"],
+          repr(received_argv))
 
     # --- A report that cannot be moved to its destination fails the cell ----
     locked_directory = scratch / "a-directory-the-cell-cannot-write"
@@ -508,10 +537,12 @@ with tempfile.TemporaryDirectory() as scratch:
     copied_checkout = scratch / "a-checkout-with-no-prompt-templates"
     for relative_path in (
             "nn-systems/cold-read/cold-read-codex-cell.py",
-            "nn-systems/cold-read/cold-read-cell-common.py",
-            "nn-systems/cold-read/cold-read-record-names-common.py",
-            "nn-systems/general-tools/ned-box-home-directory-and-its-mac-mount-point-path-constants-common.py",
-            "nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py"):
+            "nn-systems/cold-read/cold_read_cell__common.py",
+            "nn-systems/cold-read/cold_read_record_names__common.py",
+            "nn-systems/general-tools/codex_run_processes_left_running_kill_by_environment_marker__common.py",
+            "nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py",
+            "nn-systems/general-tools/ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py",
+            "nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py"):
         (copied_checkout / relative_path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / relative_path, copied_checkout / relative_path)
     copied_temporary_directory = scratch / "a-temporary-directory"

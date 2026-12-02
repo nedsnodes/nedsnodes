@@ -22,22 +22,28 @@ _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixt
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 _attendance_check_spec = importlib.util.spec_from_file_location(
-    "agent_session_unattended_by_user_check_common",
+    "agent_session_unattended_by_user_check__common",
     Path(__file__).resolve().parents[4] / "nn-systems" / "general-tools"
-    / "agent-session-unattended-by-user-check-common.py")
+    / "agent_session_unattended_by_user_check__common.py")
 attendance_check = importlib.util.module_from_spec(_attendance_check_spec)
 _attendance_check_spec.loader.exec_module(attendance_check)
 
 HERE = Path(__file__).resolve().parents[1]
 HOOK = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 INSERT_PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
+_alerts_spec = importlib.util.spec_from_file_location(
+    "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
+    HERE.parents[1] / "general-tools"
+    / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
+user_alerts = importlib.util.module_from_spec(_alerts_spec)
+_alerts_spec.loader.exec_module(user_alerts)
 WALK = "alerts-hook-test-walk-2026-10-27"
 AGENT_SEAT_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_AGENT_NAME"
 SESSION_ID_VARIABLE = "NEDSNODES_HANDOFF_SUPERVISOR_SESSION_ID"
 # The Claude Code session id of the agent-session each case runs the hook in.
 SESSION_ID = "session-under-test"
 # The agent-seat whose agent-session claims an alert naming none.
-DEFAULT_SEAT = "merge-lane-1"
+DEFAULT_SEAT = user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE
 failures = []
 
 
@@ -195,7 +201,8 @@ def run_typed_prompt_cases(root):
         check(f"when the insert program {name}, the agent is told it failed, with the command to run again, "
               "python3 then the program",
               result.returncode == 0 and f"failed, so no item was added. The program {code}" in context
-              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context,
+              and f"then run: python3 {INSERT_PROGRAM} --cwd {case.checkout} alert-a\n" in context
+              and f"or of {DEFAULT_SEAT} when it names none." in context,
               context + result.stderr)
 
     case = Case(root, "recorded-typed")
@@ -228,6 +235,8 @@ def run_agent_seat_cases(root):
     check(f"a typed prompt in {DEFAULT_SEAT}'s agent-session claims the alert naming none",
           case.names("claimed") == ["alert-none", "alert-x"] and "alert alert-none" in context,
           context + result.stderr)
+    check(f"with no approval-walk open, the agent is told an alert naming none is offered again in {DEFAULT_SEAT}'s "
+          "agent-session", f"or of {DEFAULT_SEAT} when it names none:" in context, context)
 
     case = Case(root, "child-agent-session")
     case.alert("alert-none")
@@ -281,15 +290,66 @@ def run_not_typed_cases(root):
     check("a background-task notice claims nothing when the transcript's newest turn is the user's previous one",
           case.names("pending") == ["alert-a"], repr(case.names("claimed")))
 
-    case = Case(root, "string-message-record")
+    read_error_opening = "The user-alerts hook could not read this agent-session's transcript"
+    for pending in (True, False):
+        case = Case(root, f"string-message-record-{'alert' if pending else 'none'}-pending")
+        if pending:
+            case.alert("alert-a")
+        with case.transcript.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"type": "user", "turnOrigin": "human", "message": "hello"}) + "\n")
+        result, context = case.run("hello")
+        check(f"a transcript record whose message is a string is a failed read, so a prompt that opens as no "
+              f"program's message counts as typed, and with {'an alert' if pending else 'no alert'} pending and no "
+              f"approval-walk open the hook exits 0, {'claims the alert' if pending else 'claims nothing'}, and "
+              f"its first line tells the agent the read error, which no other hook reports then",
+              result.returncode == 0 and case.names("claimed") == (["alert-a"] if pending else [])
+              and context.startswith(read_error_opening) and "not an object" in context.splitlines()[0]
+              and str(case.transcript) in context and "counted it as his" in context
+              and "If the error is an AttributeError:" in context and "systemMessage" not in case.output
+              and ("#user_alert alert-a" in context) == pending,
+              result.stderr + result.stdout + repr(case.names("claimed")))
+
+    case = Case(root, "string-message-record-not-typed")
     case.alert("alert-a")
+    with case.transcript.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"type": "user", "turnOrigin": "task", "message": "x"}) + "\n")
+    result, context = case.run("<task-notification>done</task-notification>")
+    check("after a failed transcript read, a prompt that opens as a program's message claims nothing, and the hook "
+          "still tells the agent the read error, saying it counted the prompt as not his",
+          result.returncode == 0 and case.names("pending") == ["alert-a"]
+          and context.startswith(read_error_opening) and "counted it as not his, and claimed no alert" in context,
+          result.stderr + result.stdout)
+
+    case = Case(root, "string-message-record-claim-fails")
+    (case.alerts / "pending" / "alert-bad.json").write_text("[not an object]", encoding="utf-8")
     with case.transcript.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({"type": "user", "turnOrigin": "human", "message": "hello"}) + "\n")
     result, context = case.run("hello")
-    check("a transcript record whose message is a string is a failed read, so a prompt that opens as no "
-          "program's message counts as typed: exits 0 and claims the alert",
-          result.returncode == 0 and case.names("claimed") == ["alert-a"],
-          result.stderr + repr(case.names("claimed")))
+    check("a failed transcript read and a failed claim on one prompt: the read error comes first in the context, "
+          "the claim failure follows it, and the user's systemMessage is the claim failure's",
+          result.returncode == 0 and context.startswith(read_error_opening)
+          and context.index("not an object") < context.index("failed while claiming alerts")
+          and "may be waiting unseen" in case.output.get("systemMessage", ""), result.stderr + result.stdout)
+
+    case = Case(root, "transcript-not-utf-8")
+    case.alert("alert-a")
+    case.transcript.write_bytes(b"\xff\n{}\n")
+    result, context = case.run("hello")
+    check("a transcript line that is not UTF-8 is a failed read: the hook exits 0, claims the alert on a prompt "
+          "that opens as no program's message, and tells the agent the UnicodeDecodeError",
+          result.returncode == 0 and case.names("claimed") == ["alert-a"]
+          and "UnicodeDecodeError" in context.splitlines()[0] and "#user_alert alert-a" in context,
+          result.stderr + result.stdout)
+
+    if os.geteuid() != 0:
+        case = Case(root, "transcript-unreadable")
+        case.turn_record("human", "hello")
+        case.transcript.chmod(0)
+        result, context = case.run("hello")
+        check("a transcript the hook may not open is a failed read: with no alert pending the hook exits 0 and "
+              "tells the agent the PermissionError and the command that shows the file's permissions",
+              result.returncode == 0 and "PermissionError" in context.splitlines()[0]
+              and f"ls -l {case.transcript}" in context, result.stderr + result.stdout)
 
 
 def run_headless_cases(root):

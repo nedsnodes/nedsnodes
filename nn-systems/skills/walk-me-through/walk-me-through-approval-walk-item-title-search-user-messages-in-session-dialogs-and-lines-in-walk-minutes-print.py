@@ -38,7 +38,9 @@ FROM THE MAC. When the log-store is not on this machine and this machine is not 
 program runs over ssh, as scripts/log-store-past-discussions-regex-search-newest-first.py does.
 
 Exit 2 when anything could not be searched, even when something was found, each failure named on stderr by a line
-opening FAILED; otherwise 0 when something was found and 3 when nothing was.
+opening FAILED; otherwise 0 when something was found and 3 when nothing was, after the line
+APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION_STDERR_LINE_TEMPLATE on stderr, which names the version of
+what this copy prints, so that a caller can tell an older copy's search apart.
 
 Environment, for the tests:
   LOG_STORE_PAST_DISCUSSIONS_SEARCH_LOG_STORE_ROOT_OVERRIDE  the log-store's root
@@ -59,7 +61,7 @@ from pathlib import Path
 PROGRAM_PATH = Path(__file__).resolve()
 SEARCH_PROGRAM_FILE = PROGRAM_PATH.parents[3] / "scripts" / "log-store-past-discussions-regex-search-newest-first.py"
 EXTRACTOR_PATH = PROGRAM_PATH.parents[3] / "scripts" / "handoff-extract-conversation.py"
-WALK_FINDER_FILE = PROGRAM_PATH.with_name("walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
+WALK_FINDER_FILE = PROGRAM_PATH.with_name("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
 NED_BOX_PROGRAM_PATH = f"/home/nedlern/Projects/nedsnodes/nn-systems/skills/walk-me-through/{PROGRAM_PATH.name}"
 DEFAULT_AGENT_HOMES_DIRECTORY = Path("/home/nedlern/agents")
 AGENT_HOMES_DIRECTORY_OVERRIDE_ENVIRONMENT_VARIABLE = "WALK_ME_THROUGH_AGENT_HOMES_DIRECTORY_OVERRIDE"
@@ -71,6 +73,9 @@ EXIT_FOUND = 0
 # Not 1, which Python exits with on an uncaught exception, so that a crash is never read as nothing found.
 EXIT_NOTHING_FOUND = 3
 EXIT_FAILED = 2
+# Raise it whenever a change to this program changes what a search finds or prints.
+APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION = 1
+APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION_STDERR_LINE_TEMPLATE = "title search output format {version}"
 FAILURES_CLOSING_LINE = (
     "The user's messages printed on stdout are real, but those in the records the FAILED lines name are missing, and "
     "may decide the approval-walk item whose title was searched for.\n"
@@ -88,7 +93,7 @@ def load_module(name, path):
 
 
 search = load_module("log_store_past_discussions_regex_search_newest_first", SEARCH_PROGRAM_FILE)
-walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                           WALK_FINDER_FILE)
 
 
@@ -358,8 +363,13 @@ def main(argv=None):
     if failures:
         print(FAILURES_CLOSING_LINE, file=sys.stderr)
         return EXIT_FAILED
+    print(APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION_STDERR_LINE_TEMPLATE.format(version=APPROVAL_WALK_ITEM_TITLE_SEARCH_OUTPUT_FORMAT_VERSION), file=sys.stderr)
     return EXIT_FOUND if found else EXIT_NOTHING_FOUND
 
 
 if __name__ == "__main__":
+    # The read step decodes the user's words strictly as UTF-8, and over ssh it gets ned-box's copy's bytes
+    # unchanged; an inherited PYTHONIOENCODING such as Latin-1 makes bytes some of which are valid UTF-8 and so
+    # pass that decode altered.
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

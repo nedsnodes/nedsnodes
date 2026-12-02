@@ -41,7 +41,11 @@ reads it to tell a Codex run that found nothing from one that failed.
 gh reads the description with the merge account's token, the one file every
 merge-lane helper and merge-gate.sh read.
 
-Exit codes: the review's exit code; 2 when the token, the description,
+Exit codes: the review's exit code, except 0 for the Codex cell's
+CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS, a valid review after which a
+process Codex left could not be killed, whose line it prints. Not handled: the `codex` executable
+itself exiting 75, which the cell passes through as the same status; this program then returns 0, and
+the posting program refuses over the report the cell deleted. 2 when the token, the description,
 --review-tools-worktree-at-main's scripts/code-review-codex-cell.py or its
 docs/agents/pr-reviewer-instructions.md could not be read, before the review
 runs, or when the pull request's head commit could not be read or is not
@@ -68,6 +72,12 @@ common = importlib.util.module_from_spec(_common_spec)
 _common_spec.loader.exec_module(common)
 run_all_test_suites = common.run_all_test_suites
 REPOSITORY = common.REPOSITORY
+_left_running_kill_spec = importlib.util.spec_from_file_location(
+    "codex_run_processes_left_running_kill_by_environment_marker__common",
+    Path(__file__).resolve().parent.parent / "nn-systems" / "general-tools"
+    / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
+left_running_kill = importlib.util.module_from_spec(_left_running_kill_spec)
+_left_running_kill_spec.loader.exec_module(left_running_kill)
 
 
 def parse_arguments(argv):
@@ -166,6 +176,9 @@ def main(argv=None):
               f"could not be written: {error}\nFix the cause, then run this again, because the "
               f"review cannot be posted without the record.")
         return 2
+    # The review is valid; the cell's line about the process that survived is printed below.
+    if exit_code == left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS:
+        return 0
     return exit_code
 
 
@@ -216,6 +229,10 @@ def codex_review_exit_code(arguments, outputs, environment):
             env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
     print(f"PR {number} codex cell (base {base[:8]}) exit {review.returncode}; "
           f"report {outputs / 'codex-code-review-report.md'}")
+    if review.returncode == left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS:
+        for line in (outputs / "stderr").read_text(encoding="utf-8", errors="replace").splitlines():
+            if left_running_kill.CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE in line:
+                print(f"PR {number}: the review is valid and kept, but: {line}")
     return review.returncode
 
 

@@ -1,6 +1,6 @@
 ---
 issue: "[Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/issues/116)"
-status: design of record; build tracked in issue [Fleet survives a machine restart without losing seat context: detect, hand off on notice, relaunch at boot, resume from transcript](https://github.com/nedsnodes/nedsnodes/issues/116)
+status: design of record; its issue was deleted on GitHub
 design-as-of: 2026-09-11
 kind: design
 ---
@@ -20,8 +20,7 @@ The recovery half already exists and its resume path is proven on both machines
 (2026-09-02) —
 [`scripts/recover-crashed-seats.py`](../../scripts/recover-crashed-seats.py)
 checks that a seat is dead, picks its last real transcript by a heuristic, and
-resumes it under a supervisor. What is missing is everything that decides to call it at boot, and
-one property of how it calls the launcher.
+resumes it under a supervisor.
 
 **The manual path works today and needs none of this:** after any reboot,
 `python3 scripts/recover-crashed-seats.py <seat>...` restores the named seats
@@ -62,7 +61,7 @@ same section restates one standing rule.
 ## Ruled 2026-08-20 — the shape of the procedure
 
 **Detection.** `/var/run/reboot-required`, the file Ubuntu creates when a package
-update needs a restart. Runtime staleness gets no trigger; it defers to the
+update needs a restart. Agent-binary staleness gets no trigger; it defers to the
 normal reincarnation.
 
 *Ruled 2026-09-02: the second signal is dropped.* The 2026-08-20 form named two
@@ -123,7 +122,7 @@ both machines." That is superseded — see the 2026-09-02 ruling below.*
 This design previously used five names for one program — the boot-time consumer,
 the boot-time script, the boot-time relaunch, the restarter, and `restart-claude`
 — without ever saying they were the same thing. `restart-claude` was also
-actively misleading: it reads as restarting the Claude *runtime*, which is
+actively misleading: it reads as restarting *Claude Code*, which is
 issue [Claude auto-update purges the running version under live fleet sessions — updates need a drain-or-retain policy](https://github.com/nedsnodes/nedsnodes/issues/62)'s subject, not this
 one. The single name is `restart-live-seats-at-login`: what it does, and when.
 Checked for collisions 2026-09-02 — nothing in `scripts/`, and no occurrence in
@@ -349,13 +348,14 @@ reincarnate)."*
 
 Two halves, and they come apart:
 
-- **Supervised, so it can reincarnate** — already satisfied. The supervisor runs
-  *inside* the seat's tmux session, so a seat recovered headless still reincarnates
-  normally. Detached does not mean unsupervised.
-- **Interactive and visible** — not satisfied. `recover-crashed-seats.py` calls
-  the launcher with a hardcoded `--no-attach`
+- **Supervised, so it can reincarnate.** The supervisor runs *inside* the seat's
+  tmux session, so a seat recovered headless still reincarnates normally.
+  Detached does not mean unsupervised.
+- **Interactive and visible.** On the Mac, without the flag
+  `--open-iterm-window-per-seat` below, `recover-crashed-seats.py` calls the
+  launcher with `--no-attach`
   ([`scripts/recover-crashed-seats.py`](../../scripts/recover-crashed-seats.py),
-  in `launch_seat`), so recovered seats live in tmux with no window on them.
+  in `launch_seat`), so a recovered seat lives in tmux with no window on it.
 
 **The fix belongs in the existing script, not a new one, as an opt-in flag
 rather than a change to its default.** The issue [Crash recovery for seats that died without a handoff: find the last live transcript, resume it supervised](https://github.com/nedsnodes/nedsnodes/issues/120) overview specifies it:
@@ -435,11 +435,9 @@ asked about, and it is handled in five steps:
 5. **Launching by hand is an answer.** `launch-claude-mac <seat>` or
    `launch-claude-ubuntu <seat>`, with no waiting handoff and no recorded clean
    exit, tries again to resume the last transcript and clears the parked mark.
-   Measured 2026-09-02: today that command starts an empty session, because the
-   supervisor's first launch takes a waiting handoff, or `--resume-session-id`
-   (which only `recover-crashed-seats.py` passes), or else the prompt "No
-   handoff exists yet; ask what to work on" — so launching a crashed seat by
-   hand discards its context on both machines. A recorded clean exit still gives
+   Without this step, a crashed seat launched by hand would start empty and lose
+   its context, because only `recover-crashed-seats.py` passes the supervisor
+   `--resume-session-id`. A recorded clean exit still gives
    a fresh session. A resume that fails again is reported in the terminal and
    the summary offered there. This reaches into the supervisor's first-launch
    path; the launchers inherit it.
@@ -510,7 +508,6 @@ have helped: seats run in tmux and do not register in utmp.
    handling a seat it cannot bring back as ruled above. Both halves are built:
    PR [restart-live-seats-at-login launches the seats it decides on, and a Mac LaunchAgent runs it at login (#116 step 4)](https://github.com/nedsnodes/nedsnodes/pull/354), the Mac LaunchAgent,
    and PR [A systemd user unit runs restart-live-seats-at-login at boot on the box (#116 step 4, box half)](https://github.com/nedsnodes/nedsnodes/pull/358), the box systemd unit.
-   Next: the failed-seat handling above.
 
    **Its tests must not reboot the user's Mac** (ruled 2026-09-11): injected
    boot time and clock, `launchctl kickstart`, a throwaway canary seat.
@@ -650,9 +647,9 @@ have helped: seats run in tmux and do not register in utmp.
   something evidently ran there — was put to the user and approved, then
   withdrawn when it was measured rather than assumed. Every seat on either
   machine with a seat directory and no state file: the Mac's `seat-t` and
-  `seatub`, both with no transcripts at all, and ned-box's `ghi-guide-agent`, with
-  five. `ghi-guide-agent` is the only seat the rule would ever have surfaced, and it
-  is precisely the wrong one — `scripts/ghi-guide-agent-ask.py` runs it as a one-shot
+  `seatub`, both with no transcripts at all, and ned-box's `ghi-guide`, with
+  five. `ghi-guide` is the only seat the rule would ever have surfaced, and it
+  is precisely the wrong one — `scripts/ghi-guide-ask.py` runs it as a one-shot
   `claude -p` over ssh, never under `handoff-supervisor.py` and never in tmux.
   It has a seat directory because it follows the agents-root convention and
   transcripts because `claude -p` writes them. So **having transcripts does not
@@ -742,5 +739,5 @@ Related: issue [Crash recovery for seats that died without a handoff: find the l
 `recover-crashed-seats.py`; issue [Run named agents on the Ubuntu box, reachable from iTerm2 by name: launch-claude with tmux attach-or-create, and the migration it requires](https://github.com/nedsnodes/nedsnodes/issues/45)
 owns the launchers; issue [Console text-insertion + stuck/waiting-state detection (operator tooling; captured from the comms backlog)](https://github.com/nedsnodes/nedsnodes/issues/27)
 owns the iTerm window opener and the keystroke rule;
-issue [Claude auto-update purges the running version under live fleet sessions — updates need a drain-or-retain policy](https://github.com/nedsnodes/nedsnodes/issues/62) is the Claude
-*runtime* updating under a live session, which is a different problem.
+issue [Claude auto-update purges the running version under live fleet sessions — updates need a drain-or-retain policy](https://github.com/nedsnodes/nedsnodes/issues/62) is *Claude Code*
+updating under a live session, which is a different problem.

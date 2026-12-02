@@ -9,7 +9,7 @@ ONLY A PROMPT THE USER TYPED claims, so only an agent-session he can see claims.
 agent-session claims nothing: Claude Code sets CLAUDE_CODE_SESSION_ATTENDED to "0" for its hooks, even when it
 inherited "1" from the agent-seat that started it, and a caller's headless child may also carry
 NEDSNODES_SESSION_REINCARNATION_OWNED_BY_CALLER; either silences the hook, as
-nn-systems/general-tools/agent-session-unattended-by-user-check-common.py decides. A missing CLAUDE_CODE_SESSION_ATTENDED does not. The transcript cannot
+nn-systems/general-tools/agent_session_unattended_by_user_check__common.py decides. A missing CLAUDE_CODE_SESSION_ATTENDED does not. The transcript cannot
 tell: on a session's first prompt Claude Code may not have written the prompt's record when this hook runs.
 In an attended agent-session Claude Code also starts this hook for a background-task notice and for another
 agent-session's message. The transcript's newest record carrying `turnOrigin` decides, `human` for his own, when
@@ -39,7 +39,10 @@ module the other walk-me-through hooks use, and its additionalContext tells the 
 FAILURES. A payload that is not JSON: one line on stderr, exit 1. A failure claiming alerts: a systemMessage, which
 Claude Code shows the user, says that alerts may be waiting unseen, since an alert is how a program reaches
 him, and that an agent on ned-box should fix the cause; additionalContext tells the agent what failed and
-that the user has been told.
+that the user has been told. A transcript the hook cannot read, or a record in it record_text cannot read: the
+prompt's opening decides, as above, and additionalContext, ahead of any other, says so and what to do, on every
+prompt whose transcript it reads, typed or not and alerts claimed or not, since no other hook reports the error on
+every one. typed_by_user_and_transcript_read_error gives the short-answer hook the same decision and error.
 
 Tool-messages-to-agent follow
 docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
@@ -54,19 +57,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
 INSERT_PROGRAM = HERE / "walk-me-through-user-alert-insert-as-unnumbered-item-after-waiting-item-and-record-in-walk-minutes.py"
 ALERTS_MODULE_FILE = (CHECKOUT / "nn-systems" / "general-tools"
-                      / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+                      / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 LAUNCHED_AGENT_SESSION_ENVIRONMENT_FILE = (CHECKOUT / "nn-systems" / "handoff"
-                                           / "handoff-supervisor-launched-agent-session-environment-variable-names-common.py")
-TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude-code-session-transcript-records-read-backward-common.py"
+                                           / "handoff_supervisor_launched_agent_session_environment_variable_names__common.py")
+TRANSCRIPT_READER_FILE = CHECKOUT / "scripts" / "claude_code_session_transcript_records_read_backward__common.py"
 SPEAKER_TEST_FILE = CHECKOUT / "scripts" / "search-user-messages-in-transcripts.py"
 # At most half this hook's timeout in .claude/settings.json, so a stalled insert is reported, not killed with
 # the hook after the alerts are claimed; a test checks.
 INSERT_TIMEOUT_SECONDS = 5
 USER_TURN_ORIGIN = "human"
-ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
+ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check__common.py"
 # How Claude Code opens a background-task notice, another agent-session's message and a subagent's hand-back.
 NOT_TYPED_PROMPT_OPENINGS = ("<task-notification>", "<cross-session-message", "<agent-message",
                              "Another Claude session sent a message", "A peer session sent a message")
@@ -89,7 +92,7 @@ INSERT_FAILED_LINES = (
     "Then do what that command prints, and act on the user's prompt.",
     "If you cannot fix the cause now, act on the user's prompt: an alert no walk-minutes name is offered again "
     "on the user's first prompt, 30 minutes or more after this one, in the agent-session of the agent-seat the "
-    "alert names, or of merge-lane-1 when it names none.",
+    "alert names, or of {seat_when_alert_names_none} when it names none.",
 )
 WALK_OPEN_LINES = (
     "Before you act on the user's prompt, add the alerts to approval-walk {walk} as items placed after the whole of "
@@ -106,7 +109,7 @@ NO_WALK_LINES = (
     "and its text from the alert's file.",
     "As soon as you create its walk-minutes, write these lines into them, one per alert; an alert that no "
     "walk-minutes name 30 minutes after this prompt is offered again on the user's next prompt in the "
-    "agent-session of the agent-seat the alert names, or of merge-lane-1 when it names none:",
+    "agent-session of the agent-seat the alert names, or of {seat_when_alert_names_none} when it names none:",
 )
 USER_ALERT_LINE = "  #user_alert {id}"
 WALK_UNKNOWN_LINE = ("The hook could not tell whether an approval-walk is open in this checkout, because reading "
@@ -120,6 +123,24 @@ CLAIM_FAILED_LINES = (
     "be waiting in {directory} where nobody sees it: {error}.",
     "The hook has shown the user this sentence, so do not repeat it: \"{user_sentence}\"",
 )
+TRANSCRIPT_READ_FAILED_LINES = (
+    "The user-alerts hook could not read this agent-session's transcript {path}: {error}. So it judged by how the "
+    "prompt opens whether the user typed it, counted it as {whose}, and {claim}. No other hook reports this "
+    "error on every prompt.",
+    "After you act on the user's prompt:",
+    "If the error is an OSError, such as a PermissionError: run `ls -l {path}`, and if the file is yours but not "
+    "readable, run `chmod u+r {path}`; if it is not yours, or the disk is at fault, tell the user: "
+    "\"{user_sentence}\"",
+    "If the error is a ValueError, a line that is not UTF-8 or not JSON: the transcript is damaged, so tell the "
+    "user: \"{user_sentence}\"",
+    "If the error is an AttributeError: read the newest record in that transcript that carries `turnOrigin`. If it "
+    "is a shape Claude Code writes in normal use, change record_text in {hook} to read it, on an nn-topic-branch "
+    "with a test; if the record is damaged, tell the user: \"{user_sentence}\"",
+)
+TRANSCRIPT_READ_FAILED_USER_SENTENCE = ("On ned-box, the hook that brings program alerts into your approval-walk could "
+                                        "not read this agent-session's transcript ({error}), so it judged from how "
+                                        "your prompt opens whether you typed it. No alert is lost: one it claimed "
+                                        "that no approval-walk records is offered again after 30 minutes.")
 CLAIM_FAILED_USER_SENTENCE = ("The hook that brings program alerts into your approval-walk failed on ned-box "
                               "({error}), so a program's alert may be waiting unseen in {directory}. An agent on ned-box "
                               "should fix the cause.")
@@ -137,36 +158,44 @@ def record_text(record):
         return None  # a metadata record, such as a system turn_duration record, which holds no text
     message = record["message"]
     if not isinstance(message, dict):
-        # AttributeError, which both callers of typed_by_user handle as a failed transcript read.
         raise AttributeError(f"a transcript record's message is a {type(message).__name__}, not an object")
     content = message.get("content")
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(block.get("text", "") for block in content
-                       if isinstance(block, dict) and block.get("type") == "text")
+        texts = [block.get("text", "") for block in content if isinstance(block, dict) and block.get("type") == "text"]
+        unreadable = next((text for text in texts if not isinstance(text, str)), "")
+        if unreadable != "":
+            raise AttributeError(f"a transcript record's text block holds {type(unreadable).__name__}, not a string")
+        return "".join(texts)
     return None
 
 
-def typed_by_user(payload):
+def typed_by_user_and_transcript_read_error(payload):
+    """(whether the user typed the prompt, the error reading the transcript or None)."""
     prompt = payload.get("prompt") or ""
     speaker_test = load_module("search_user_messages_in_transcripts", SPEAKER_TEST_FILE)
     if speaker_test.user_turn_text_is_compaction_summary_or_launch_prompt(prompt):
-        return False
+        return False, None
+    by_opening = not prompt.lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
     transcript = payload.get("transcript_path")
     if transcript and Path(transcript).expanduser().is_file():
-        reader = load_module("claude_code_session_transcript_records_read_backward_common", TRANSCRIPT_READER_FILE)
-        for record in reader.records_newest_first(Path(transcript).expanduser()):
-            if "turnOrigin" in record:
-                if record_text(record) == prompt:
-                    return record["turnOrigin"] == USER_TURN_ORIGIN
-                break
-    return not prompt.lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
+        reader = load_module("claude_code_session_transcript_records_read_backward__common", TRANSCRIPT_READER_FILE)
+        try:
+            for record in reader.records_newest_first(Path(transcript).expanduser()):
+                if "turnOrigin" in record:
+                    if record_text(record) == prompt:
+                        return record["turnOrigin"] == USER_TURN_ORIGIN, None
+                    break
+        # AttributeError: a record record_text cannot read, such as a message that is not an object.
+        except (OSError, ValueError, AttributeError) as error:
+            return by_opening, error
+    return by_opening, None
 
 
 def open_walk_name(cwd):
     """The open approval-walk's name, or None when none is open in cwd's checkout."""
-    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                               WALK_FINDER_FILE)
     top = walk_finder.checkout_top(Path(cwd))
     if top is None or not (top / walk_finder.WALK_DIRECTORY).is_dir():
@@ -175,12 +204,13 @@ def open_walk_name(cwd):
     return None if walk is None else walk[0].name[:-len(walk_finder.MINUTES_SUFFIX)]
 
 
-def context_for(alerts, claimed_directory, cwd):
+def context_for(alerts, claimed_directory, cwd, seat_when_alert_names_none):
     lines = [CLAIMED_OPENING_LINE.format(count=len(alerts))]
     lines += [ALERT_LINE.format(title=alert.get("title"), id=alert.get("id"),
                                 path=claimed_directory / f"{alert.get('id')}.json") for alert in alerts]
     ids = " ".join(str(alert.get("id")) for alert in alerts)
-    no_walk_lines = list(NO_WALK_LINES) + [USER_ALERT_LINE.format(id=alert.get("id")) for alert in alerts]
+    no_walk_lines = [line.format(seat_when_alert_names_none=seat_when_alert_names_none) for line in NO_WALK_LINES]
+    no_walk_lines += [USER_ALERT_LINE.format(id=alert.get("id")) for alert in alerts]
 
     def walk_lines(walk):
         return [line.format(program=INSERT_PROGRAM, cwd=cwd, ids=ids, walk=walk) for line in WALK_OPEN_LINES]
@@ -191,10 +221,11 @@ def context_for(alerts, claimed_directory, cwd):
                          + walk_lines("<its name>") + [IF_NO_WALK] + no_walk_lines)
     if walk is None:
         return "\n".join(lines + no_walk_lines)
-    return "\n".join(lines + insert_lines(walk, cwd, [str(alert.get("id")) for alert in alerts]))
+    return "\n".join(lines + insert_lines(walk, cwd, [str(alert.get("id")) for alert in alerts],
+                                          seat_when_alert_names_none))
 
 
-def insert_lines(walk, cwd, alert_ids):
+def insert_lines(walk, cwd, alert_ids, seat_when_alert_names_none):
     """Run INSERT_PROGRAM on alert_ids, and say what it did or how it failed."""
     arguments = [sys.executable, str(INSERT_PROGRAM), "--cwd", str(cwd), *alert_ids]
     command = " ".join(shlex.quote(argument) for argument in ["python3", *arguments[1:]])
@@ -208,16 +239,17 @@ def insert_lines(walk, cwd, alert_ids):
             return [line.format(walk=walk, command=command, output=result.stdout.rstrip("\n"))
                     for line in INSERTED_LINES]
         code, error_text = result.returncode, (result.stderr or result.stdout).strip() or "nothing"
-    return [line.format(walk=walk, code=code, error=error_text, command=command) for line in INSERT_FAILED_LINES]
+    return [line.format(walk=walk, code=code, error=error_text, command=command,
+                        seat_when_alert_names_none=seat_when_alert_names_none) for line in INSERT_FAILED_LINES]
 
 
 def headless(environment):
-    return load_module("agent_session_unattended_by_user_check_common",
+    return load_module("agent_session_unattended_by_user_check__common",
                        ATTENDANCE_CHECK_FILE).agent_session_unattended_by_user(environment)
 
 
 def agent_seat_of_agent_session(environment, session_id):
-    launched = load_module("handoff_supervisor_launched_agent_session_environment_variable_names_common",
+    launched = load_module("handoff_supervisor_launched_agent_session_environment_variable_names__common",
                            LAUNCHED_AGENT_SESSION_ENVIRONMENT_FILE)
     return launched.handoff_supervisor_launched_agent_session_agent_seat_name_or_empty_for_another_session(environment, session_id) or None
 
@@ -226,15 +258,26 @@ def output_for(payload, environment, user_alerts=None):
     """Return the hook's output for the payload as a dict, or None."""
     if sys.platform != "linux" or headless(environment):
         return None
-    try:
-        typed = typed_by_user(payload)
-    except AttributeError:
-        # A record record_text cannot read; the short-answer hook falls back the same way and reports the error.
-        typed = not (payload.get("prompt") or "").lstrip().startswith(NOT_TYPED_PROMPT_OPENINGS)
-    if not typed:
-        return None
+    typed, transcript_error = typed_by_user_and_transcript_read_error(payload)
+    output = claim_output(payload, environment, user_alerts) if typed else None
+    if transcript_error is None:
+        return output
+    path = payload.get("transcript_path")
+    claim = ("the lines below say what it claimed" if output else "claimed no alert, since none was pending" if typed
+             else "claimed no alert")
+    lines = [line.format(path=path, error=repr(transcript_error), whose="his" if typed else "not his", claim=claim,
+                         user_sentence=TRANSCRIPT_READ_FAILED_USER_SENTENCE.format(error=repr(transcript_error)),
+                         hook=Path(__file__).resolve()) for line in TRANSCRIPT_READ_FAILED_LINES]
+    output = output or {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
+    specific = output["hookSpecificOutput"]
+    specific["additionalContext"] = "\n".join(lines + [specific["additionalContext"]]).rstrip("\n")
+    return output
+
+
+def claim_output(payload, environment, user_alerts):
+    """The output for a prompt the user typed: the claimed alerts' context, a failed claim's, or None."""
     user_alerts = user_alerts or load_module(
-        "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common", ALERTS_MODULE_FILE)
+        "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common", ALERTS_MODULE_FILE)
     directory = user_alerts.user_alerts_directory()
     try:
         user_alerts.user_alerts_claimed_delete_if_recorded_in_approval_walk_minutes_else_release_to_pending_after_30_minutes()
@@ -249,7 +292,8 @@ def output_for(payload, environment, user_alerts=None):
     else:
         if not alerts:
             return None
-        context = context_for(alerts, directory / "claimed", payload.get("cwd") or os.getcwd())
+        context = context_for(alerts, directory / "claimed", payload.get("cwd") or os.getcwd(),
+                              user_alerts.USER_ALERT_AGENT_SEAT_WHEN_ALERT_NAMES_NONE)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
 

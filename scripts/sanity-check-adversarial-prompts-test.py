@@ -1179,7 +1179,7 @@ def main():
     # not available, so it should fall back to opus in that case"), so the cell
     # tries Fable 5.2 and falls back to Opus 5.5. The three ways an attempt can
     # produce no review are the house chain's (run_model_chain in
-    # nn-systems/cold-read/cold-read-cell-common.py). No model is called: the
+    # nn-systems/cold-read/cold_read_cell__common.py). No model is called: the
     # launch is replaced for the length of these cases and answers per model.
     runner_chain = load_runner()
     fable, opus = runner_chain.CLAUDE_MODEL_CHAIN
@@ -1488,8 +1488,11 @@ def main():
     runner_launch = load_runner()
     launches = []
 
+    launch_inputs = []
+
     def capture_launch(command, *arguments, **keywords):
         launches.append((list(command), keywords.get("cwd")))
+        launch_inputs.append((command[0], keywords.get("input")))
         return subprocess.CompletedProcess(list(command), 0, "a review\n", "")
 
     review_checkout = pathlib.Path("/a/review/copy/of/the/commit")
@@ -1512,6 +1515,12 @@ def main():
           launch_error is None and len(codex_commands) == 1
           and codex_commands[0][codex_commands[0].index("-C") + 1] == str(review_checkout),
           f"error {launch_error!r}, codex commands {codex_commands}")
+    # Linux refuses any one argument over 131,072 bytes (MAX_ARG_STRLEN) with E2BIG.
+    check("a codex cell gets its prompt on stdin, with `-` as its last argument",
+          launch_error is None and len(codex_commands) == 1 and codex_commands[0][-1] == "-"
+          and "a prompt no model ever sees" not in codex_commands[0]
+          and ("codex", "a prompt no model ever sees") in launch_inputs,
+          f"error {launch_error!r}, codex commands {codex_commands}, inputs {launch_inputs}")
 
     # Cases 29-33 drive main() over a scratch repository with the agent-binaries
     # replaced, so no model is called. A text carrying every adversarial prompt's required
@@ -1780,6 +1789,11 @@ def main():
             launched.append("claude") or (0, any_adversarial_prompt_report, "a-test-model", ""))
         driven.run_codex = lambda prompt, checkout=None: (
             launched.append("codex") or (0, any_adversarial_prompt_report, "a-test-model", ""))
+        code, out, err = drive_main(driven, [
+            "--target", "docs/design.md", "--adversarial-prompt", "fresh-eyes"])
+        check("fresh-eyes alone requires the problem statement before starting a run",
+              code == 2 and "--problem-statement" in err and not out and not launched
+              and not driven.RECORDS_ROOT.exists(), (code, out, err, launched))
         code, out, err = drive_main(driven, [
             "--target", "docs/design.md", "--adversarial-prompt", "fresh-eyes",
             "--adversarial-prompt", "cut"])

@@ -42,12 +42,12 @@ import sys
 import time
 from pathlib import Path
 
-SHELL_READER_PATH = Path(__file__).resolve().with_name("shell-command-tree-sitter-bash-reader-common.py")
+SHELL_READER_PATH = Path(__file__).resolve().with_name("shell_command_tree_sitter_bash_reader__common.py")
 # Set when the shell reader's file fails to load: main() then gives the failure line for a push.
 shell_reader_load_error = None
 try:
     _shell_reader_spec = importlib.util.spec_from_file_location(
-        "shell_command_tree_sitter_bash_reader_common", SHELL_READER_PATH)
+        "shell_command_tree_sitter_bash_reader__common", SHELL_READER_PATH)
     shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
     _shell_reader_spec.loader.exec_module(shell_reader)
 except Exception as error:  # Any load failure must give the one line, not a crash on every command.
@@ -59,7 +59,8 @@ CITATION_CHECK_PROGRAMS = ("scripts/dangling-path-citation-check.py",
                            "scripts/stale-code-citation-check.py")
 GIT_TIMEOUT_SECONDS = 10
 # All git calls of one hook run share this budget, which stays below the hook's
-# timeout in .claude/settings.json: a hook killed at its timeout adds nothing.
+# timeout in .claude/guard-hooks/bash-guard-hooks-dispatcher-guard-list.json: the
+# dispatcher stops a hook at its timeout and says so, but the reminder is lost.
 GIT_BUDGET_SECONDS = 20.0
 # The reminder names this many changed files and counts the rest.
 NAMED_FILE_LIMIT = 5
@@ -104,7 +105,8 @@ REMINDER_TEMPLATE = (
     "not exist; the second reports each line-number citation in a design "
     "document whose cited code changed after the document's design-as-of "
     "date. Each exits 0 when it finds nothing and 1 when it reports a "
-    "finding.\n"
+    "finding. Exit 2 means the check was incomplete. Read any findings "
+    "it could confirm as well as the reported error.\n"
     "If either program reports a finding, do not push a correction on its "
     "own: put the fix in the pull request's next fix-round, or, if the pull "
     "request merges with no fix-round, in a new pull request."

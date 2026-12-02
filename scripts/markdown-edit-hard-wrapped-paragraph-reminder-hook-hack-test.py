@@ -57,7 +57,7 @@ specification = importlib.util.spec_from_file_location(
     "markdown_edit_hard_wrapped_paragraph_reminder_hook_hack", str(HOOK_PATH))
 hook = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(hook)
-parser_common = hook.markdown_commonmark_parser_with_tables_common()
+parser_common = hook.markdown_commonmark_parser_with_tables__common()
 
 # ---------------------------------------------------------------------------
 # The detector, called directly.
@@ -748,7 +748,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     blocked_home = tmp / "blocked-home"
     blocked_state = blocked_home / parser_common.INSTALL_STATE_DIRECTORY.relative_to(Path.home())
     blocked_state.mkdir(parents=True)
-    (blocked_state / parser_common.python_libraries_pinned_requirements_install_if_missing_then_import_common().INSTALL_FAILURE_FILE_NAME
+    (blocked_state / parser_common.python_libraries_pinned_requirements_install_if_missing_then_import__common().INSTALL_FAILURE_FILE_NAME
      ).write_text("pip: blocked by the test", encoding="utf-8")
     blocked_packages = tmp / "blocked-packages"
     (blocked_packages / "markdown_it").mkdir(parents=True)
@@ -815,7 +815,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
         capture_output=True, text=True, check=False, env=CLEAN_ENVIRONMENT)
     check("a shared git-helper module that fails to load is reported on stderr, exit 1",
           reported(result, "FileNotFoundError")
-          and "edited-file-path-within-checkout-root-and-git-check-ignore-common.py" in result.stderr,
+          and "edited_file_path_within_checkout_root_and_git_check_ignore__common.py" in result.stderr,
           f"exit {result.returncode}: {result.stdout + result.stderr}")
 
     outside_file = tmp / "outside" / "elsewhere.md"

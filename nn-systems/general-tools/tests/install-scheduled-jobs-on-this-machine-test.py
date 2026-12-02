@@ -26,6 +26,7 @@ import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 GENERAL_TOOLS = Path(__file__).resolve().parent.parent
 REPOSITORY_ROOT = GENERAL_TOOLS.parent.parent
@@ -96,8 +97,7 @@ NED_BOX_CRASH_RESTART_WATCHER_LINE = (
 NED_BOX_IDLE_SWEEP_LINE = (
     "* * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
     "agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.py >> "
-    "/home/nedlern/.claude/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-"
-    "write.log 2>&1")
+    "/home/nedlern/.claude/agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write.log 2>&1")
 NED_BOX_REMOTE_CONTROL_RECONNECT_WATCHER_LINE = (
     "* * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/handoff/"
     "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher.py >> "
@@ -137,12 +137,11 @@ MAC_REMOTE_CONTROL_RECONNECT_WATCHER_LINE = (
     "* * * * * /opt/homebrew/bin/python3 /Users/el/Projects/nedsnodes/nn-systems/handoff/"
     "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher.py >> "
     "/Users/el/.claude/handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher.log 2>&1")
-# The prune of the guarded-file hook's copies of committed versions or of removed checkouts, last in the table.
+# The prune of the guarded-file hook's copies of committed versions or of removed checkouts.
 NED_BOX_GUARDED_FILE_PRUNE_LINE = (
     "0 7 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
     "guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.py >> "
-    "/home/nedlern/.claude/guarded-file-versions-and-approvals-store-copies-of-committed-"
-    "versions-or-removed-checkouts-prune.log 2>&1")
+    "/home/nedlern/.claude/guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.log 2>&1")
 # The deletion of exited agent-sessions' Claude Code temp folders, on ned-box alone.
 NED_BOX_TEMP_FOLDERS_DELETE_LINE = (
     "30 7 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
@@ -153,20 +152,22 @@ NED_BOX_TEMP_FOLDERS_DELETE_LINE = (
 NED_BOX_CREDENTIAL_FILES_CHECK_LINE = (
     "45 7 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/cold-read/"
     "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py >> "
-    "/home/nedlern/.claude/cold-read-cell-credential-files-outside-denied-directories-daily-check-"
-    "user-alert-write.log 2>&1")
+    "/home/nedlern/.claude/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.log 2>&1")
 # The weekly count of each hook rule ID in both machines' transcripts, on ned-box alone.
 NED_BOX_HOOK_RULE_IDS_WEEKLY_COUNT_LINE = (
     "30 5 * * 1 /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
     "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.py >> "
-    "/home/nedlern/.claude/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-"
-    "never-seen-rules-report.log 2>&1")
+    "/home/nedlern/.claude/claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report.log 2>&1")
+# The weekly count of the reminder-cooldown's events, on ned-box alone.
+NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE = (
+    "0 6 * * 1 /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
+    "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.py >> "
+    "/home/nedlern/.claude/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.log 2>&1")
 # The one count of cold-read-fast-read finding outcomes, 14 days after its first run, on ned-box alone.
 NED_BOX_FINDING_OUTCOMES_COUNT_LINE = (
     "15 8 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/cold-read/"
     "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run.py >> "
-    "/home/nedlern/.claude/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-"
-    "cron-run.log 2>&1")
+    "/home/nedlern/.claude/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run.log 2>&1")
 # The no-sandbox test suites' run on main in a quiet gap, on ned-box alone.
 NED_BOX_NO_SANDBOX_SUITES_LINE = (
     "*/10 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
@@ -178,8 +179,7 @@ NED_BOX_GHI_MD_EDIT_PULL_REQUESTS_MERGE_LINE = (
     "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.py >> "
     "/home/nedlern/.claude/merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.log 2>&1")
 MAC_GUARDED_FILE_PRUNE_PLIST = {
-    "Label": "com.nedsnodes.guarded-file-versions-and-approvals-store-copies-of-committed-"
-             "versions-or-removed-checkouts-prune",
+    "Label": "com.nedsnodes.guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune",
     "ProgramArguments": ["/opt/homebrew/bin/python3",
                          "/Users/el/Projects/nedsnodes/nn-systems/general-tools/"
                          "guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.py"],
@@ -187,16 +187,19 @@ MAC_GUARDED_FILE_PRUNE_PLIST = {
         "PATH": "/Users/el/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:"
                 "/usr/sbin:/sbin"},
     "StartCalendarInterval": {"Hour": 7, "Minute": 0},
-    "StandardOutPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-"
-                       "copies-of-committed-versions-or-removed-checkouts-prune.log",
-    "StandardErrorPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-"
-                         "copies-of-committed-versions-or-removed-checkouts-prune.log",
+    "StandardOutPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.log",
+    "StandardErrorPath": "/Users/el/.claude/guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.log",
 }
 # The nn-shared-database's nightly backup on ned-box and its copy to the Mac.
 NED_BOX_NN_SHARED_DATABASE_BACKUP_LINE = (
     "15 2 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/nn-shared-database/"
     "nn-shared-database-nightly-backup-with-integrity-check.py >> "
     "/home/nedlern/.claude/nn-shared-database-nightly-backup-with-integrity-check.log 2>&1")
+# The hourly file-name list of ned-box's newest Timeshift snapshot, which a bare-name backup search reads.
+NED_BOX_TIMESHIFT_FILE_NAME_LIST_LINE = (
+    "20 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
+    "timeshift-newest-snapshot-file-name-list-write.py >> "
+    "/home/nedlern/.claude/timeshift-newest-snapshot-file-name-list-write.log 2>&1")
 MAC_NN_SHARED_DATABASE_BACKUP_COPY_PLIST = {
     "Label": "com.nedsnodes.nn-shared-database-newest-backup-copy-to-mac",
     "ProgramArguments": ["/opt/homebrew/bin/python3",
@@ -349,32 +352,28 @@ check("the table's jobs are the two typed by hand before this program, the workt
       "cold-read-cell is denied, the weekly count of each hook rule ID in both machines' "
       "transcripts, the one count of cold-read-fast-read finding outcomes, the deletion of "
       "old agent-seat terminal captures, the open-pull-request watcher's poll, the standing "
-      "user-rulings store's each-minute add, and no other",
-      sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-"
-                            "user-alerts-write",
+      "user-rulings store's each-minute add, the hourly file-name list of the newest "
+      "Timeshift snapshot, the weekly count of the reminder-cooldown's events, and no other",
+      sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write",
                             "agent-seat-terminal-captures-older-than-seven-days-delete",
-                            "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-"
-                            "and-never-seen-rules-report",
+                            "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report",
                             "claude-code-temp-folders-of-exited-agent-sessions-delete",
                             "clean-worktrees",
-                            "cold-read-cell-credential-files-outside-denied-directories-daily-"
-                            "check-user-alert-write",
-                            "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-"
-                            "cron-run",
-                            "guarded-file-versions-and-approvals-store-copies-of-committed-"
-                            "versions-or-removed-checkouts-prune",
+                            "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write",
+                            "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run",
+                            "guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune",
                             "handoff-agent-crash-watcher",
-                            "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-"
-                            "tmux-typing-watcher",
+                            "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher",
                             "log-store-session-dialogs-refresh",
                             "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge",
                             "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job",
                             "nn-shared-database-newest-backup-copy-to-mac",
                             "nn-shared-database-nightly-backup-with-integrity-check",
                             "no-sandbox-test-suites-run-on-main-in-a-quiet-gap",
+                            "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write",
                             "scheduled-full-test-run-of-main",
-                            "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-"
-                            "anchor-list-for-hooks-write",
+                            "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write",
+                            "timeshift-newest-snapshot-file-name-list-write",
                             "transcript-mirror-to-log-store",
                             "uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner"],
       sorted(real_jobs))
@@ -402,8 +401,7 @@ remote_control_watcher = real_jobs[
 remote_control_watcher_documentation = (
     REPOSITORY_ROOT / remote_control_watcher["program"]).read_text(encoding="utf-8")
 guarded_file_prune_documentation = (
-    REPOSITORY_ROOT / real_jobs["guarded-file-versions-and-approvals-store-copies-of-"
-                                "committed-versions-or-removed-checkouts-prune"]["program"]).read_text(encoding="utf-8")
+    REPOSITORY_ROOT / real_jobs["guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune"]["program"]).read_text(encoding="utf-8")
 temp_folders_delete = real_jobs["claude-code-temp-folders-of-exited-agent-sessions-delete"]
 check("the temp-folder deletion runs on ned-box alone, at 07:30, and its program documents the "
       "table's line",
@@ -449,6 +447,18 @@ check("the count of cold-read-fast-read finding outcomes runs on ned-box alone, 
       and "nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py"
       in (REPOSITORY_ROOT / finding_outcomes_count["program"]).read_text(encoding="utf-8"),
       installer.cron_line(ned_box, finding_outcomes_count, finding_outcomes_count["on"]["ned-box"]))
+reminder_cooldown_weekly_count = real_jobs["reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write"]
+reminder_cooldown_weekly_count_documentation = (
+    REPOSITORY_ROOT / reminder_cooldown_weekly_count["program"]).read_text(encoding="utf-8")
+check("the weekly count of the reminder-cooldown's events runs on ned-box alone, Mondays at 06:00, and its "
+      "program documents the table's line and names this installer",
+      list(reminder_cooldown_weekly_count["on"]) == ["ned-box"]
+      and installer.cron_line(ned_box, reminder_cooldown_weekly_count, reminder_cooldown_weekly_count["on"]["ned-box"])
+      == NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE
+      and f"    {NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE}\n" in reminder_cooldown_weekly_count_documentation
+      and "nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py"
+      in reminder_cooldown_weekly_count_documentation,
+      installer.cron_line(ned_box, reminder_cooldown_weekly_count, reminder_cooldown_weekly_count["on"]["ned-box"]))
 terminal_captures_delete = real_jobs["agent-seat-terminal-captures-older-than-seven-days-delete"]
 terminal_captures_delete_documentation = (
     REPOSITORY_ROOT / terminal_captures_delete["program"]).read_text(encoding="utf-8")
@@ -528,8 +538,7 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
       and printed.getvalue().splitlines() == [
           "machine: ned-box (linux, /home/nedlern)",
           "transcript-mirror-to-log-store — cron line:", NED_BOX_MIRROR_LINE,
-          "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-"
-          "hooks-write — cron line:", NED_BOX_STANDING_USER_RULINGS_STORE_LINE,
+          "standing-user-rulings-store-add-from-transcripts-and-walk-minutes-then-index-file-and-anchor-list-for-hooks-write — cron line:", NED_BOX_STANDING_USER_RULINGS_STORE_LINE,
           "log-store-session-dialogs-refresh — cron line:", NED_BOX_SESSION_DIALOGS_LINE,
           "scheduled-full-test-run-of-main — cron line:", NED_BOX_FULL_TEST_RUN_LINE,
           "no-sandbox-test-suites-run-on-main-in-a-quiet-gap — cron line:",
@@ -547,20 +556,22 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
           "line:", NED_BOX_GUARDED_FILE_PRUNE_LINE,
           "nn-shared-database-nightly-backup-with-integrity-check — cron line:",
           NED_BOX_NN_SHARED_DATABASE_BACKUP_LINE,
+          "timeshift-newest-snapshot-file-name-list-write — cron line:",
+          NED_BOX_TIMESHIFT_FILE_NAME_LIST_LINE,
           "claude-code-temp-folders-of-exited-agent-sessions-delete — cron line:",
           NED_BOX_TEMP_FOLDERS_DELETE_LINE,
-          "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-"
-          "merge — cron line:", NED_BOX_GHI_MD_EDIT_PULL_REQUESTS_MERGE_LINE,
+          "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge — cron line:", NED_BOX_GHI_MD_EDIT_PULL_REQUESTS_MERGE_LINE,
           "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write"
           " — cron line:", NED_BOX_CREDENTIAL_FILES_CHECK_LINE,
-          "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-"
-          "report — cron line:", NED_BOX_HOOK_RULE_IDS_WEEKLY_COUNT_LINE,
+          "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report — cron line:", NED_BOX_HOOK_RULE_IDS_WEEKLY_COUNT_LINE,
           "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run — cron "
           "line:", NED_BOX_FINDING_OUTCOMES_COUNT_LINE,
           "agent-seat-terminal-captures-older-than-seven-days-delete — cron line:",
           NED_BOX_TERMINAL_CAPTURES_DELETE_LINE,
           "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job — cron line:",
-          NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE],
+          NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE,
+          "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write — cron line:",
+          NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE],
       (exit_code, printed.getvalue(), errors.getvalue()))
 printed, errors = io.StringIO(), io.StringIO()
 with redirect_stdout(printed), redirect_stderr(errors):
@@ -570,8 +581,7 @@ clean_heading = ("clean-worktrees — launchd job, /Users/el/Library/LaunchAgent
                  "com.nedsnodes.clean-worktrees.plist:\n")
 owner_check_heading = (
     "uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner — launchd job, "
-    "/Users/el/Library/LaunchAgents/com.nedsnodes.uncommitted-work-snapshot-hook-"
-    "scheduled-check-that-real-claude-session-is-recorded-as-owner.plist:\n")
+    "/Users/el/Library/LaunchAgents/com.nedsnodes.uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner.plist:\n")
 remote_control_watcher_heading = (
     "handoff-agent-seat-remote-control-lost-at-claude-login-reconnect-by-tmux-typing-watcher — cron line:\n")
 full_test_run_part, _, clean_and_owner_check_part = mac_printed.partition(clean_heading)
@@ -579,19 +589,15 @@ clean_and_watcher_part, _, owner_check_and_prune_part = clean_and_owner_check_pa
 clean_part, _, remote_control_watcher_part = clean_and_watcher_part.partition(
     remote_control_watcher_heading)
 prune_heading = ("guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune — "
-                 "launchd job, /Users/el/Library/LaunchAgents/com.nedsnodes.guarded-file-"
-                 "versions-and-approvals-store-copies-of-committed-versions-or-removed-"
-                 "checkouts-prune.plist:\n")
+                 "launchd job, /Users/el/Library/LaunchAgents/com.nedsnodes.guarded-file-versions-and-approvals-store-copies-of-committed-versions-or-removed-checkouts-prune.plist:\n")
 owner_check_part, _, prune_and_backup_copy_part = owner_check_and_prune_part.partition(prune_heading)
 backup_copy_heading = ("nn-shared-database-newest-backup-copy-to-mac — launchd job, "
-                       "/Users/el/Library/LaunchAgents/com.nedsnodes.nn-shared-database-"
-                       "newest-backup-copy-to-mac.plist:\n")
+                       "/Users/el/Library/LaunchAgents/com.nedsnodes.nn-shared-database-newest-backup-copy-to-mac.plist:\n")
 prune_part, _, backup_copy_and_captures_delete_part = prune_and_backup_copy_part.partition(
     backup_copy_heading)
 captures_delete_heading = (
     "agent-seat-terminal-captures-older-than-seven-days-delete — launchd job, "
-    "/Users/el/Library/LaunchAgents/com.nedsnodes.agent-seat-terminal-captures-older-than-"
-    "seven-days-delete.plist:\n")
+    "/Users/el/Library/LaunchAgents/com.nedsnodes.agent-seat-terminal-captures-older-than-seven-days-delete.plist:\n")
 backup_copy_part, _, captures_delete_part = backup_copy_and_captures_delete_part.partition(
     captures_delete_heading)
 check("--print as the Mac prints the mirror's cron line, the full test run's and the worktree "
@@ -634,11 +640,11 @@ check("--help ends with the docstring's exit-codes paragraph and prints nothing 
       and " ".join(help_text.split()).endswith(
           "Exit codes: 0 done, or for --check every job matches; 1 a step failed after this "
           "program began changing the machine, or for --check a job differs or is not in the "
-          "table, or for --remove-not-in-table a crontab line was KEPT; 2 not run — a bad "
+          "table, or for --remove-not-in-table a crontab line was KEPT or a plist could not be read; 2 not run — a bad "
           "invocation, a table this program cannot use, a machine the table does not name, a "
           "job's program missing, a crontab that could not be read, or a shell parser that "
           "could not be installed; or for --check, a job not checked because `launchctl print` "
-          "could not report it, or a crontab line it could not read.")
+          "could not report it, or a crontab line or plist it could not read.")
       and "WHY THIS EXISTS" not in help_text and "THE TABLE is " not in help_text
       and "user-ruled" not in help_text, help_text)
 check("--check's help names both reasons for exit 1",
@@ -695,7 +701,7 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(["--check"] + TWO_JOBS, NED_BOX, stub)
     check("--check on a crontab holding the table's lines says each job matches, exits 0 and "
           "writes nothing",
-          exit_code == 0 and printed.count("matches: ") == 2 and "DIFFERS" not in printed
+          exit_code == 0 and printed.count("matches: ") == 2 and "#scheduled_job_differs_from_table" not in printed
           and stub.crontab_writes == [] and stub.commands == [["crontab", "-l"]],
           (exit_code, printed, errors, stub.commands))
     stub = MachineStub(crontab=as_installed_today)
@@ -983,9 +989,9 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(["--check"] + TWO_JOBS, NED_BOX, stub)
     check("--check names a missing line and a differing line, exits 1 and writes nothing",
           exit_code == 1 and stub.crontab_writes == []
-          and "DIFFERS: transcript-mirror-to-log-store — the crontab holds no line for "
+          and "install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table transcript-mirror-to-log-store — the crontab holds no line for "
               "transcript-mirror-to-log-store.py" in printed
-          and f"DIFFERS: scheduled-full-test-run-of-main — the crontab holds {differing_full_test_run}, "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table scheduled-full-test-run-of-main — the crontab holds {differing_full_test_run}, "
               f"not the table's line: {BOX_FULL_TEST_RUN}.\n" in printed,
           (exit_code, printed, errors))
     check("and tells the agent what to do in each of the two cases, one instruction a line",
@@ -998,7 +1004,7 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(
         ["--check", "--job", "runs-on-ned-box-alone"], NED_BOX, MachineStub(crontab=None))
     check("--check for a user with no crontab reports the job's line missing, exit 1",
-          exit_code == 1 and "DIFFERS: runs-on-ned-box-alone" in printed, (exit_code, printed))
+          exit_code == 1 and "install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table runs-on-ned-box-alone" in printed, (exit_code, printed))
 
     # --- cron: remove -----------------------------------------------------
     stub = MachineStub(crontab=as_installed_today)
@@ -1161,8 +1167,8 @@ with tempfile.TemporaryDirectory() as temporary:
     check("--check on the Mac before the scheduled run is installed: the mirror matches, the "
           "launchd job is not there and not loaded, exit 1, nothing written",
           exit_code == 1 and "matches: transcript-mirror-to-log-store — cron." in printed
-          and f"DIFFERS: scheduled-full-test-run-of-main — {plist_path} is not there." in printed
-          and f"DIFFERS: scheduled-full-test-run-of-main — launchd has no job {LABEL} loaded in "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table scheduled-full-test-run-of-main — {plist_path} is not there." in printed
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table scheduled-full-test-run-of-main — launchd has no job {LABEL} loaded in "
               f"{DOMAIN}." in printed
           and not LAUNCH_AGENTS.exists() and stub.crontab_writes == []
           and stub.launchctl_verbs() == ["print"],
@@ -1314,9 +1320,9 @@ with tempfile.TemporaryDirectory() as temporary:
           and "installed:" not in printed, (exit_code, printed, errors))
     exit_code, printed, errors = run_main(["--check"] + FULL_TEST_RUN_JOB, MAC, stub)
     check("--check whose launchctl print fails with other than service-not-found reports the "
-          "job NOT CHECKED with print's exit and error, not as unloaded, and exits 2",
+          "job #scheduled_job_state_could_not_be_checked with print's exit and error, not as unloaded, and exits 2",
           exit_code == 2
-          and (f"NOT CHECKED: scheduled-full-test-run-of-main — `launchctl print {TARGET}` exited 5, "
+          and (f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked scheduled-full-test-run-of-main — `launchctl print {TARGET}` exited 5, "
                f"which is neither 0 (loaded) nor 113 (no such job loaded), with the error: "
                f"Could not print: injected launchctl failure; so whether launchd has {LABEL} "
                f"loaded is unknown.") in errors
@@ -1337,13 +1343,13 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(["--check"] + FULL_TEST_RUN_JOB, MAC, stub)
     check_rerun = f"{SCRIPT_PATH.resolve()} --check --job scheduled-full-test-run-of-main"
     check("--check whose launchctl print fails printing no error ends with the rerun and with "
-          "when to stop, which is NOT CHECKED again, not a DIFFERS line, and exits 2",
+          "when to stop, which is #scheduled_job_state_could_not_be_checked again, not a #scheduled_job_differs_from_table line, and exits 2",
           exit_code == 2 and errors.splitlines()[-3:] == [
               f"Run `{check_rerun}` once more, on this machine; it tries this job alone.",
-              "A DIFFERS line is not this failure: it is drift the check found, and does not "
+              "A #scheduled_job_differs_from_table line is not this failure: it is drift the check found, and does not "
               "count as the rerun failing.",
               installer.next_step_lines.agent_instruction_if_rerun_fails_too_stop_and_report_both_runs_line(
-                  "NOT CHECKED: scheduled-full-test-run-of-main")], (exit_code, errors))
+                  "install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked scheduled-full-test-run-of-main")], (exit_code, errors))
     exit_code, printed, errors = run_main(["--install"] + FULL_TEST_RUN_JOB, MAC, stub)
     install_rerun = f"{SCRIPT_PATH.resolve()} --install --job scheduled-full-test-run-of-main"
     check("--install whose launchctl print fails printing no error ends with the rerun and "
@@ -1424,31 +1430,31 @@ with tempfile.TemporaryDirectory() as temporary:
     check("--check reports a cron line that runs a program from the clone and is no job's "
           "line of the table, exit 1, and writes nothing",
           exit_code == 1 and stub.crontab_writes == [] and printed.count("matches: ") == 3
-          and f"NOT IN THE TABLE: the crontab line {retired_line} — no job of the table names "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table the crontab line {retired_line} — no job of the table names "
               f"it for this machine.\n" in printed
-          and printed.count("NOT IN THE TABLE: ") == 1 and "DIFFERS" not in printed,
+          and printed.count("install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table ") == 1 and "#scheduled_job_differs_from_table" not in printed,
           (exit_code, printed, errors))
     check("and not a commented-out line, a line running a program outside the clone, or "
           "another user's comment",
           commented_retired not in printed and foreign_line not in printed
           and "nedsmessenger" not in printed, printed)
-    check("and says what to do with a job NOT IN THE TABLE, one instruction a line",
+    check("and says what to do with a job marked #scheduled_job_not_in_table, one instruction a line",
           printed.splitlines()[-4] == (
-              f"When every job NOT IN THE TABLE is retired, run `{SCRIPT_PATH.resolve()} "
+              f"When every job marked #scheduled_job_not_in_table is retired, run `{SCRIPT_PATH.resolve()} "
               "--remove-not-in-table` on this machine; it removes all of them.")
           and printed.splitlines()[-3] == (
               "When only some are retired, first add the others' entries to "
               f"{FIXTURE_TABLE_PATH} through a pull request.")
           and printed.splitlines()[-2] == (
-              "When a job NOT IN THE TABLE should still run, add its entry to "
+              "When a job marked #scheduled_job_not_in_table should still run, add its entry to "
               f"{FIXTURE_TABLE_PATH} through a pull request, before the next pull into this "
-              "machine's reference-checkout, which takes off every job NOT IN THE TABLE.")
+              "machine's reference-checkout, which takes off every job marked #scheduled_job_not_in_table.")
           and printed.splitlines()[-1] == (
               "To learn whether a job was retired on purpose, run "
               f"`git log -p -- {FIXTURE_TABLE_PATH}` in the clone."), printed)
     exit_code, printed, errors = run_main(["--check"] + TWO_JOBS, NED_BOX, stub)
     check("--check limited by --job does not look for jobs the table does not name",
-          exit_code == 0 and "NOT IN THE TABLE" not in printed, (exit_code, printed))
+          exit_code == 0 and "#scheduled_job_not_in_table" not in printed, (exit_code, printed))
 
     exit_code, printed, errors = run_main(["--remove-not-in-table"], NED_BOX, stub)
     check("--remove-not-in-table takes out exactly that line, in one crontab write, and "
@@ -1466,12 +1472,12 @@ with tempfile.TemporaryDirectory() as temporary:
           (exit_code, printed))
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
     check("and --check then finds every job matching and nothing outside the table, exit 0",
-          exit_code == 0 and "NOT IN THE TABLE" not in printed, (exit_code, printed))
+          exit_code == 0 and "#scheduled_job_not_in_table" not in printed, (exit_code, printed))
     exit_code, printed, errors = run_main(
         ["--remove-not-in-table", "--job", "scheduled-full-test-run-of-main"], NED_BOX, stub)
     check("--remove-not-in-table with --job is refused before anything is read",
           exit_code == 2 and "--remove-not-in-table takes no --job: it removes every job "
-                             "--check reports NOT IN THE TABLE" in errors,
+                             "--check marks #scheduled_job_not_in_table" in errors,
           (exit_code, errors))
     stub = MachineStub(crontab=None)
     stub.exit_codes["crontab-write"] = 1
@@ -1517,14 +1523,14 @@ with tempfile.TemporaryDirectory() as temporary:
     check("--check reports a line that runs a program from the clone, directly, through env "
           "or at reboot, and not a line that sets PATH to the clone, only reads or writes "
           "a file there, or gives env or an interpreter an option such as `env -C <clone>/data`",
-          printed.count("NOT IN THE TABLE: ") == 3
-          and all(f"NOT IN THE TABLE: the crontab line {line} — " in printed for line in runs)
+          printed.count("install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table ") == 3
+          and all(f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table the crontab line {line} — " in printed for line in runs)
           and not any(line in printed for line in not_runs), (exit_code, printed))
     unread = [env_option_takes_a_clone_directory, interpreter_option]
     check("and names on stderr each line that gives env or an interpreter an option as NOT "
           "CHECKED, and exits 2, not 1 or 0",
-          exit_code == 2 and errors.count("NOT CHECKED: the crontab line ") == 2
-          and all(f"NOT CHECKED: the crontab line {line} — it gives an interpreter or env an "
+          exit_code == 2 and errors.count("install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked the crontab line ") == 2
+          and all(f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked the crontab line {line} — it gives an interpreter or env an "
                   f"option" in errors for line in unread)
           and f"add its job to {FIXTURE_TABLE_PATH} through a pull request" in errors,
           (exit_code, errors))
@@ -1532,9 +1538,9 @@ with tempfile.TemporaryDirectory() as temporary:
         line + "\n" for line in [BOX_MIRROR, BOX_FULL_TEST_RUN, BOX_ALONE, interpreter_option]).encode())
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
     check("--check with every job matching and one line it cannot read does not report a clean "
-          "result: it names the line NOT CHECKED and exits 2",
-          exit_code == 2 and printed.count("matches: ") == 3 and "NOT IN THE TABLE" not in printed
-          and f"NOT CHECKED: the crontab line {interpreter_option} — " in errors,
+          "result: it marks the line #scheduled_job_state_could_not_be_checked and exits 2",
+          exit_code == 2 and printed.count("matches: ") == 3 and "#scheduled_job_not_in_table" not in printed
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked the crontab line {interpreter_option} — " in errors,
           (exit_code, printed, errors))
     exit_code, printed, errors = run_main(["--check"] + TWO_JOBS, NED_BOX, stub)
     check("and --check limited by --job does not read that line",
@@ -1545,15 +1551,15 @@ with tempfile.TemporaryDirectory() as temporary:
         line + "\n" for line in [BOX_MIRROR, BOX_FULL_TEST_RUN, BOX_ALONE, interpreter_option,
                                  defines_a_function, no_program_after_interpreter]).encode())
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
-    check("each NOT CHECKED line names its one cause: the option line its option, the function "
+    check("each #scheduled_job_state_could_not_be_checked line names its one cause: the option line its option, the function "
           "line its function, the line with no program after its interpreter that, and none "
           "another's",
           exit_code == 2
-          and f"NOT CHECKED: the crontab line {no_program_after_interpreter} — it names no "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked the crontab line {no_program_after_interpreter} — it names no "
               f"program after its interpreter or env, so whether" in errors
-          and f"NOT CHECKED: the crontab line {interpreter_option} — it gives an interpreter or "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked the crontab line {interpreter_option} — it gives an interpreter or "
               f"env an option, which may take the next word, so whether" in errors
-          and f"NOT CHECKED: the crontab line {defines_a_function} — it defines a function, "
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_state_could_not_be_checked the crontab line {defines_a_function} — it defines a function, "
               f"whose body may never run, so whether" in errors
           and errors.count("it defines a function") == 1
           and errors.count("it gives an interpreter or env an option") == 1
@@ -1565,10 +1571,10 @@ with tempfile.TemporaryDirectory() as temporary:
     stub = MachineStub(crontab="".join(
         line + "\n" for line in [BOX_MIRROR, full_test_run_behind_an_option, BOX_ALONE]).encode())
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
-    check("a table job's own line that gives its interpreter an option is that job's DIFFERS, "
-          "exit 1, and not NOT CHECKED",
+    check("a table job's own line that gives its interpreter an option is that job's #scheduled_job_differs_from_table, "
+          "exit 1, and not #scheduled_job_state_could_not_be_checked",
           full_test_run_behind_an_option != BOX_FULL_TEST_RUN and exit_code == 1
-          and "DIFFERS: scheduled-full-test-run-of-main" in printed and "NOT CHECKED" not in errors,
+          and "install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table scheduled-full-test-run-of-main" in printed and "#scheduled_job_state_could_not_be_checked" not in errors,
           (full_test_run_behind_an_option, exit_code, printed, errors))
     stub = MachineStub(crontab="".join(
         line + "\n" for line in [path_setting, BOX_MIRROR, BOX_FULL_TEST_RUN, BOX_ALONE]
@@ -1582,16 +1588,16 @@ with tempfile.TemporaryDirectory() as temporary:
 
     # A retired line that runs a program file of the same name as a cron job
     # of the table is found as that job's line, the way an install finds it:
-    # --check reports it as that job's DIFFERS, and --install replaces it.
+    # --check reports it as that job's #scheduled_job_differs_from_table, and --install replaces it.
     same_file_other_arguments = BOX_FULL_TEST_RUN.replace(
         "scheduled-full-test-run-of-main.py", "scheduled-full-test-run-of-main.py --a-retired-argument")
     stub = MachineStub(crontab=(f"{BOX_MIRROR}\n{BOX_FULL_TEST_RUN}\n{BOX_ALONE}\n"
                                 f"{same_file_other_arguments}\n").encode())
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
-    check("a retired line running a table job's program file is that job's DIFFERS, not NOT "
-          "IN THE TABLE",
-          exit_code == 1 and "NOT IN THE TABLE" not in printed
-          and f"DIFFERS: scheduled-full-test-run-of-main — the crontab holds {BOX_FULL_TEST_RUN}; "
+    check("a retired line running a table job's program file is that job's "
+          "#scheduled_job_differs_from_table, not #scheduled_job_not_in_table",
+          exit_code == 1 and "#scheduled_job_not_in_table" not in printed
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table scheduled-full-test-run-of-main — the crontab holds {BOX_FULL_TEST_RUN}; "
               f"{same_file_other_arguments}, not the table's line" in printed,
           (exit_code, printed))
     exit_code, printed, errors = run_main(["--install"], NED_BOX, stub)
@@ -1605,7 +1611,7 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(["--check"], MAC, stub)
     check("a cron line for a job the table gives this machine as a launchd job is NOT IN THE "
           "TABLE: the table names no cron line for it here",
-          exit_code == 1 and f"NOT IN THE TABLE: the crontab line {stray_full_test_run_line}" in printed,
+          exit_code == 1 and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table the crontab line {stray_full_test_run_line}" in printed,
           (exit_code, printed))
 
     LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
@@ -1624,10 +1630,10 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(["--check"], MAC, stub)
     check("--check reports a plist this program wrote whose label the table does not name, "
           "exit 1",
-          exit_code == 1 and f"NOT IN THE TABLE: {retired_plist_path}, label "
+          exit_code == 1 and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table {retired_plist_path}, label "
                              f"com.nedsnodes.a-retired-job — no job of the table names it for "
                              f"this machine.\n" in printed
-          and printed.count("NOT IN THE TABLE: ") == 1 and printed.count("matches: ") == 2,
+          and printed.count("install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table ") == 1 and printed.count("matches: ") == 2,
           (exit_code, printed))
     check("and not a plist of the same shape and label prefix that another program wrote, "
           "or anyone else's",
@@ -1682,7 +1688,7 @@ with tempfile.TemporaryDirectory() as temporary:
     check("a plist this program wrote is found when the table names no launchd job and no "
           "launchd_path; a plist written before the marker line is not",
           installer.plists_not_in_table(mac_without_launchd_path, [], marked_dir)
-          == [(last_retired_path, "com.nedsnodes.the-last-launchd-job")])
+          == ([(last_retired_path, "com.nedsnodes.the-last-launchd-job")], []))
     no_launchd_table = json.loads(FIXTURE_TABLE_PATH.read_text(encoding="utf-8"))
     for job in no_launchd_table["jobs"]:
         job["on"] = {machine_name: placement for machine_name, placement
@@ -1703,7 +1709,56 @@ with tempfile.TemporaryDirectory() as temporary:
           and f"removed: not in the table — deleted {last_retired_path}.\n" in printed,
           (exit_code, printed, errors))
     check("and nothing is looked for on a machine that is not macOS",
-          installer.plists_not_in_table(table["machines"]["ned-box"], [], marked_dir) == [])
+          installer.plists_not_in_table(table["machines"]["ned-box"], [], marked_dir) == ([], []))
+
+    unreadable_plist = marked_dir / "unreadable.plist"
+    unreadable_plist.symlink_to(marked_dir / "missing-target")
+    LAUNCH_AGENTS = marked_dir
+    try:
+        for mode, expected_code in (("--check", 2), ("--remove-not-in-table", 1)):
+            code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
+            check(f"{mode} names an unreadable plist and leaves it alone",
+                  code == expected_code and str(unreadable_plist) in errors
+                  and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors)
+                  and "absent: no crontab line" not in output and unreadable_plist.is_symlink(),
+                  (code, output, errors))
+    finally:
+        LAUNCH_AGENTS = saved_launch_agents
+
+    blocked_dir = root / "unlistable-LaunchAgents"
+    blocked_dir.mkdir()
+    original_iterdir = Path.iterdir
+
+    def iterdir_with_unlistable_launch_agents(path):
+        if path == blocked_dir:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_iterdir(path)
+
+    LAUNCH_AGENTS = blocked_dir
+    try:
+        with patch.object(Path, "iterdir", iterdir_with_unlistable_launch_agents):
+            for mode, expected_code in (("--check", 2), ("--remove-not-in-table", 1)):
+                code, output, errors = run_main([mode], MAC, stub, no_launchd_table_path)
+                check(f"{mode} reports that LaunchAgents could not be listed",
+                      code == expected_code and str(blocked_dir) in errors
+                      and "Permission denied" in errors and "absent: no crontab line" not in output
+                      and (mode != "--check" or f"{installer.NOT_CHECKED_HASHTAG} could not read a plist: " in errors),
+                      (code, output, errors))
+    finally:
+        LAUNCH_AGENTS = saved_launch_agents
+
+    file_in_place_of_launch_agents = root / "file-in-place-of-LaunchAgents"
+    file_in_place_of_launch_agents.touch()
+    for path, description in ((root / "missing-LaunchAgents", "a missing LaunchAgents directory"),
+                              (file_in_place_of_launch_agents, "a file in place of LaunchAgents")):
+        LAUNCH_AGENTS = path
+        try:
+            code, output, errors = run_main(["--remove-not-in-table"], MAC, stub, no_launchd_table_path)
+            check(f"{description} has no plists to remove",
+                  code == 0 and "absent: no crontab line" in output and not errors,
+                  (code, output, errors))
+        finally:
+            LAUNCH_AGENTS = saved_launch_agents
 
     plist_path.write_bytes(plistlib.dumps(expected_plist, sort_keys=False))
     stub.loaded.add(TARGET)
@@ -1711,7 +1766,7 @@ with tempfile.TemporaryDirectory() as temporary:
     check("a plist that says what the table says but lacks this program's line is a "
           "difference of its own, so --install rewrites it with the line",
           exit_code == 1 and (
-              f"DIFFERS: scheduled-full-test-run-of-main — {plist_path} says what the table says "
+              f"install-scheduled-jobs-on-this-machine: #scheduled_job_differs_from_table scheduled-full-test-run-of-main — {plist_path} says what the table says "
               "but lacks the line marking it as written by this installer; --install adds "
               "that line.\n") in printed
           and "does not say what the table says" not in printed
@@ -1788,8 +1843,8 @@ with tempfile.TemporaryDirectory() as temporary:
     exit_code, printed, errors = run_main(["--check"], NED_BOX, stub)
     check("--check reports a retired job piped to logger, and a line that also runs another job, "
           "saying --remove-not-in-table leaves that line in place",
-          exit_code == 1 and printed.count("NOT IN THE TABLE: ") == 2
-          and f"NOT IN THE TABLE: the crontab line {mixed} — " in printed
+          exit_code == 1 and printed.count("install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table ") == 2
+          and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table the crontab line {mixed} — " in printed
           and "leaves the line in place" in printed and "take the retired job off that line by hand"
           in printed, (exit_code, printed))
     exit_code, printed, errors = run_main(["--remove-not-in-table"], NED_BOX, stub)
@@ -1837,7 +1892,7 @@ with tempfile.TemporaryDirectory() as temporary:
                 check("with tree-sitter-bash missing, the installer has the shell module install "
                       "it, then reads the crontab and reports the retired line",
                       install_calls == [True] and exit_code == 1
-                      and f"NOT IN THE TABLE: the crontab line {runs_directly} — " in printed,
+                      and f"install-scheduled-jobs-on-this-machine: #scheduled_job_not_in_table the crontab line {runs_directly} — " in printed,
                       (install_calls, exit_code, printed, errors))
             else:
                 check("when that install fails, --remove-not-in-table writes no crontab, exits 2 "

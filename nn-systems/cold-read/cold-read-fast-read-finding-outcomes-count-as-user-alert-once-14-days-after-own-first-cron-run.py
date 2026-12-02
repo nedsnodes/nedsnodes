@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Fourteen days after this program's own first run, count how often each cold-read-fast-read question's findings
-were applied and declined, and write the table as one user-alert, which becomes an item of the user's
-approval-walk; then do nothing on every later run.
+"""On the first run at least 14 days (14 times 24 hours) after this program's own first run, count how often each
+cold-read-fast-read question's findings were applied and declined, and write that count, a table with a row per
+question, as one user-alert, which becomes an item of the user's approval-walk; every later run only says that the
+alert was written before.
 
     python3 <this file>
 
@@ -10,16 +11,32 @@ which nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py install
     15 8 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/cold-read/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run.py >> /home/nedlern/.claude/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run.log 2>&1
 
 Cron has no schedule that runs once, so the program keeps its own state, in STATE_RELATIVE_TO_HOME under the home
-directory read from HOME: `first-run.json`, written on its first run with that time, which starts the 14 days; and
-`user-alert-written.json`, written once the alert is, naming it, after which every run only says so. The count is
+directory read from HOME: `first-run.json`, written on its first run with that time, which starts the 14 days;
+`user-alert-written.json`, written once the alert is, with the alert's id, after which every run only says the alert
+was written before; and
+`failed-count-task.json`, with the id of the task a failed count wrote, as the next paragraph says. The count is
 nn-systems/cold-read/cold-read-fast-read-finding-outcomes-applied-and-declined-count-per-question.py's, over the
 log-store's cold-read-records, and the alert is written through
-nn-systems/general-tools/user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py. The
+nn-systems/general-tools/user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py. The
 alert's action asks for this job's removal from the table, since it has done its one count.
 
+A count that cannot be made is not the user's to hear of: it becomes a pending task on OWNING_AGENT_SEAT's task
+list, `~/.claude/tasks/nedsnodes-<OWNING_AGENT_SEAT>-tasks/`, one task however many days it fails, and a user-alert
+only when that task cannot be written. The program records the task's id in `failed-count-task.json` and reads only
+that task, never the rest of the list, so a task file it did not write that cannot be read delays nothing. When an
+agent has marked that task completed or deleted it, the next failed count writes a new one. The first run that makes
+the count marks that task completed, before it writes the count's user-alert. When `failed-count-task.json` cannot be
+read, as when it is empty, a failed count writes a new task and records that task's id in its place, and a count that
+is made writes its user-alert and names the file, since it cannot tell which task to mark completed.
+
+Two cases are not handled. The program trusts the recorded id without checking the task's subject, so a task of
+another program that reused the id would be marked completed. And a task file the program cannot look at, as when the
+task list's directory denies search, is taken as deleted.
+
 Exit status: 0 when the program waits, wrote the alert, or wrote it before. 1 when the count could not be made,
-writing a user-alert saying so, and trying again on the next day's run; or when an alert or the state file could
-not be written. Its output goes to the cron log above.
+trying again on the next day's run; when `first-run.json` cannot be read; or when a task, an alert or a state file
+could not be written, or the earlier failed count's task could not be marked completed. Its output
+goes to the cron log above.
 """
 import argparse
 import datetime
@@ -34,6 +51,7 @@ JOB_NAME = "cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-day
 STATE_RELATIVE_TO_HOME = Path(".local") / "state" / "nedsnodes" / JOB_NAME
 FIRST_RUN_FILE_NAME = "first-run.json"
 USER_ALERT_WRITTEN_FILE_NAME = "user-alert-written.json"
+FAILED_COUNT_TASK_FILE_NAME = "failed-count-task.json"
 DAYS_AFTER_FIRST_RUN = 14
 
 
@@ -46,9 +64,15 @@ def _load(name, path):
 
 outcomes_count = _load("cold_read_fast_read_finding_outcomes_applied_and_declined_count_per_question",
                        HERE / "cold-read-fast-read-finding-outcomes-applied-and-declined-count-per-question.py")
+agent_seat_task_list = _load(
+    "agent_seat_task_list_new_pending_task_write__common",
+    HERE.parent / "general-tools" / "agent_seat_task_list_new_pending_task_write__common.py")
+agent_seat_task_file = _load(
+    "agent_seat_task_list_task_file_rewrite__common",
+    HERE.parent / "general-tools" / "agent_seat_task_list_task_file_rewrite__common.py")
 user_alerts = _load(
-    "user_alerts_pending_and_claimed_files_write_claim_release_and_delete_common",
-    HERE.parent / "general-tools" / "user-alerts-pending-and-claimed-files-write-claim-release-and-delete-common.py")
+    "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common",
+    HERE.parent / "general-tools" / "user_alerts_pending_and_claimed_files_write_claim_release_and_delete__common.py")
 
 COUNT_TITLE = "How often agents applied each cold-read-fast-read question's findings, over two weeks"
 COUNT_TEXT_OPENING = (
@@ -62,10 +86,111 @@ COUNT_ACTION = (
     f"agent on ned-box should also remove the job {JOB_NAME} from "
     "nn-systems/general-tools/scheduled-jobs-on-each-machine.json in a pull request, since it has made its one count "
     "and only says so on each later run.")
+OWNING_AGENT_SEAT = "cold-read-improvement"
+# No date or error in the subject, which stays the same on each failed day's task.
+THIS_PROGRAM_ON_NED_BOX = f"/home/nedlern/Projects/nedsnodes/{THIS_PROGRAM}"
+FAILED_TASK_SUBJECT = (f"The two-week count of cold-read-fast-read finding outcomes could not be made: run "
+                       f"{THIS_PROGRAM_ON_NED_BOX} by hand on ned-box and fix the cause")
 FAILED_TITLE = "The two-week count of cold-read-fast-read finding outcomes could not be made"
 FAILED_ACTION = (
-    f"An agent on ned-box can run python3 {THIS_PROGRAM} by hand, read the error it prints, and fix its cause; the job "
+    f"An agent on ned-box can run python3 {THIS_PROGRAM_ON_NED_BOX} by hand, read the error it prints, and fix its cause; the job "
     "tries again each day, and writes the count's user-alert once a run succeeds.")
+
+
+def owning_agent_seat_task_list_directory():
+    return Path.home() / ".claude" / "tasks" / f"nedsnodes-{OWNING_AGENT_SEAT}-tasks"
+
+
+def failed_count_task_record():
+    return state_directory() / FAILED_COUNT_TASK_FILE_NAME
+
+
+def failed_count_task_id_recorded():
+    """Return the task id FAILED_COUNT_TASK_FILE_NAME records, or None when there is no such file. Raises OSError,
+    ValueError and KeyError."""
+    record = failed_count_task_record()
+    if not record.is_file():
+        return None
+    return json.loads(record.read_text(encoding="utf-8"))["task_id"]
+
+
+def failed_count_task_file(task_id):
+    return owning_agent_seat_task_list_directory() / f"{task_id}.json"
+
+
+def failed_count_task_open(task_id):
+    """Return the task with that id when it is on the list and not marked completed; otherwise None. Raises OSError
+    and ValueError."""
+    task_file = failed_count_task_file(task_id)
+    if not task_file.is_file():
+        return None
+    task = json.loads(task_file.read_text(encoding="utf-8"))
+    return None if task.get("status") == "completed" else task
+
+
+def failed_count_task_or_user_alert_write(text):
+    """Write the failed count as a pending task for OWNING_AGENT_SEAT, unless the task an earlier failed count wrote
+    is still open, and record its id; when the task cannot be written, write a user-alert instead. Print which, on
+    stderr."""
+    list_directory, record = owning_agent_seat_task_list_directory(), failed_count_task_record()
+    try:
+        open_task_id = failed_count_task_id_recorded()
+    except (OSError, ValueError, KeyError) as record_error:
+        print(f"The state file {record}, which records the id of the task an earlier failed count wrote, could not be "
+              f"read ({record_error!r}), so this run writes a new task and records its id in that file in place of "
+              f"what it holds.", file=sys.stderr)
+        open_task_id = None
+    if open_task_id is not None:
+        try:
+            still_open = failed_count_task_open(open_task_id) is not None
+        except (OSError, ValueError) as task_read_error:
+            print(f"Task #{open_task_id}'s file {failed_count_task_file(open_task_id)}, which an earlier failed count "
+                  f"wrote, could not be read ({task_read_error!r}), so this run writes a new task.", file=sys.stderr)
+            still_open = False
+        if still_open:
+            print(f"Task #{open_task_id} in {list_directory}, which an earlier failed count wrote for agent-seat "
+                  f"{OWNING_AGENT_SEAT}, is still open, so this run's failed count writes no new task; that task already says "
+                  f"to run python3 {THIS_PROGRAM_ON_NED_BOX} by hand on ned-box and fix the cause.", file=sys.stderr)
+            return
+    try:
+        list_directory.mkdir(parents=True, exist_ok=True)
+        try:
+            task_id = agent_seat_task_list.agent_seat_task_list_new_pending_task_write(
+                list_directory, FAILED_TASK_SUBJECT, f"{text}\n\n{FAILED_ACTION} That run marks this task completed.")
+        except agent_seat_task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as linked_error:
+            task_id = linked_error.task_id
+            print(f"Wrote task #{task_id} in {list_directory} for agent-seat {OWNING_AGENT_SEAT}. The task-list "
+                  f"writer then failed to update the list's .highwatermark ({linked_error!r}), but the task stands, so "
+                  f"no user-alert is written and nothing needs doing about the failed update.", file=sys.stderr)
+        else:
+            print(f"Wrote task #{task_id} in {list_directory} for agent-seat {OWNING_AGENT_SEAT}.", file=sys.stderr)
+    except OSError as task_error:
+        print(f"The task for {OWNING_AGENT_SEAT} saying so could not be written, so a user-alert is written "
+              f"instead: {task_error!r}", file=sys.stderr)
+        try:
+            user_alerts.user_alert_write_to_pending(FAILED_TITLE, text, FAILED_ACTION)
+        except OSError as alert_error:
+            print(f"The user-alert saying so could not be written either, so no alert reached pending/: "
+                  f"{alert_error!r}", file=sys.stderr)
+        return
+    try:
+        write_json(record, {"task_id": str(task_id)})
+    except OSError as error:
+        print(f"Task #{task_id} was written in {list_directory}, but the state file {record}, which records the task's "
+              f"id, could not be written ({error!r}). So the next failed two-week count of cold-read-fast-read finding "
+              f"outcomes writes another task and tries this file again, and a count that is made leaves task "
+              f"#{task_id} open, for an agent of {OWNING_AGENT_SEAT} to mark completed. Fix the cause the error names.",
+              file=sys.stderr)
+
+
+def failed_count_open_task_mark_completed(task_id):
+    """Mark the task with that id completed when it is open; return whether it was. Raises OSError and ValueError."""
+    task = failed_count_task_open(task_id)
+    if task is None:
+        return False
+    agent_seat_task_file.agent_seat_task_list_task_file_rewrite(failed_count_task_file(task_id),
+                                                               {**task, "status": "completed"})
+    return True
 
 
 def state_directory():
@@ -114,12 +239,31 @@ def main(argv=None):
     except outcomes_count.RecordsDirectoryUnreadable as error:
         text = f"No finding outcomes were counted: {error.args[0]}"
         print(text, file=sys.stderr)
-        try:
-            user_alerts.user_alert_write_to_pending(FAILED_TITLE, text, FAILED_ACTION)
-        except OSError as alert_error:
-            print(f"The user-alert saying so could not be written either, so no alert reached pending/: "
-                  f"{alert_error!r}", file=sys.stderr)
+        failed_count_task_or_user_alert_write(text)
         return 1
+    try:
+        task_id = failed_count_task_id_recorded()
+    except (OSError, ValueError, KeyError) as error:
+        print(f"The state file {failed_count_task_record()}, which records the id of the task an earlier failed count "
+              f"wrote, could not be read ({error!r}), so this run cannot tell which task to mark completed and writes "
+              f"the count's user-alert without doing so. A task in {owning_agent_seat_task_list_directory()} whose "
+              f"subject is {FAILED_TASK_SUBJECT!r} and whose status is not completed is that task: an agent of "
+              f"{OWNING_AGENT_SEAT} marks it completed.", file=sys.stderr)
+        task_id = None
+    if task_id is not None:
+        task_file = failed_count_task_file(task_id)
+        try:
+            completed = failed_count_open_task_mark_completed(task_id)
+        except (OSError, ValueError) as error:
+            print(f"The two-week count of cold-read-fast-read finding outcomes was made, but task #{task_id}, which an "
+                  f"earlier failed count wrote, could not be read or marked completed in its file {task_file} "
+                  f"({error!r}), so the count's user-alert was not written. Each day's run makes the count again and "
+                  f"retries, and fails the same way until the cause the error names is fixed. Fix it, or set the "
+                  f"task's \"status\" to \"completed\" in that file; the next run, or python3 {THIS_PROGRAM_ON_NED_BOX} "
+                  f"run by hand on ned-box, then writes the alert, exits 0 and prints that it wrote it.", file=sys.stderr)
+            return 1
+        if completed:
+            print(f"Marked task #{task_id} of {OWNING_AGENT_SEAT}, an earlier failed count, completed.")
     text = COUNT_TEXT_OPENING + table + (
         "\nThese outcomes files could not be read, so the table leaves them out:\n" + "\n".join(unreadable)
         if unreadable else "")

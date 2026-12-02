@@ -472,6 +472,33 @@ with tempfile.TemporaryDirectory() as workspace:
     check("a semicolon inside a backtick span does not end the sentence",
           findings == ["number 9999 not found in real-script.py"], str(findings))
 
+    # A suffixless file can disappear between the directory scan and reading its shebang.
+    vanished = root / "vanished-program"
+    unchecked = {}
+    check("a shebang that cannot be read leaves the candidate unchecked and unclassified",
+          not lint.is_program(vanished, unchecked) and bool(unchecked.get(vanished)), unchecked)
+    try:
+        lint.is_program(vanished, None)
+    except FileNotFoundError as error:
+        check("a caller without a collector receives the shebang read error for the vanished file",
+              error.filename == str(vanished), error)
+    else:
+        check("a caller without a collector receives the shebang read error", False)
+    unreadable = root / "scripts" / "unreadable.py"
+    unreadable.write_bytes(b"\xff")
+    claims = root / "claims.md"
+    claims.write_text("Run `scripts/unreadable.py --mode`.\n"
+                      "The limit in `scripts/unreadable.py` is `38`.\n"
+                      "Published on 2026-02-30.\n", encoding="utf-8")
+    for damaged in (root / "damaged.md", root / "damaged.json"):
+        damaged.write_bytes(b"\xff")
+        run = subprocess.run([sys.executable, str(LINT_SCRIPT), str(damaged), str(claims)],
+                             capture_output=True, text=True)
+        check(f"invalid UTF-8 in {damaged.suffix} and a cited source preserves independent findings",
+              run.returncode == 2 and "2026-02-30" in run.stdout
+              and str(damaged) in run.stderr and run.stderr.count(str(unreadable)) == 1
+              and "Traceback" not in run.stderr, (run.returncode, run.stdout, run.stderr))
+
     # --- JSON duplicate keys ----------------------------------------------
     good_json = root / "good.json"
     good_json.write_text('{"a": 1, "b": {"c": 2}}', encoding="utf-8")
@@ -620,9 +647,16 @@ with tempfile.TemporaryDirectory() as frozen_workspace:
 # top of the ordinary ones; any other Markdown file does not.
 OVERVIEW_NAME = "docs/nedsnodes-wiki/nedsnodes-demo-architecture-overview.md"
 OVERVIEW_PATH_MODULE = LINT_SCRIPT.with_name(
-    "architecture-overview-path-template-and-checked-against-commit-reader-common.py")
+    "architecture_overview_path_template_and_checked_against_commit_reader__common.py")
 REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT = (
-    "nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
+    "nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py")
+
+
+def overview_settings_restored(root):
+    (root / ".claude" / "settings.json").write_text(
+        '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": '
+        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/scripts/registered-hook.py"}]}]}}',
+        encoding="utf-8")
 
 
 def overview_repository(root: Path):
@@ -630,10 +664,7 @@ def overview_repository(root: Path):
     (root / "scripts").mkdir()
     (root / "nn-systems" / "demo").mkdir(parents=True)
     (root / ".claude").mkdir()
-    (root / ".claude" / "settings.json").write_text(
-        '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": '
-        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/scripts/registered-hook.py"}]}]}}',
-        encoding="utf-8")
+    overview_settings_restored(root)
     for name in ("registered-hook.py", "unregistered-hook.py"):
         (root / "scripts" / name).write_text("print()\n", encoding="utf-8")
     (root / "scripts" / "lock-holder.py").write_text(
@@ -664,6 +695,39 @@ with tempfile.TemporaryDirectory() as overview_workspace:
     check("a hook registered under no event is reported",
           findings == ["hook scripts/unregistered-hook.py is not registered under "
                        "Stop in .claude/settings.json"], str(findings))
+    dispatcher = lint.bash_guard_hooks_dispatcher()
+    check("the lint names the dispatcher by the path the dispatcher gives itself",
+          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH == dispatcher.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH,
+          lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
+    (root / ".claude" / "settings.json").write_text(
+        '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": '
+        '"python3 \\"$CLAUDE_PROJECT_DIR\\"/' + lint.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH + '"}]}]}}',
+        encoding="utf-8")
+    guard_list = root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH
+    guard_list.parent.mkdir(parents=True, exist_ok=True)
+    guard_list.write_text('{"guards": [{"path": "scripts/registered-hook.py", "timeout_seconds": 30}]}',
+                          encoding="utf-8")
+    findings = problems_for(
+        "- `scripts/registered-hook.py`, a `PreToolUse` hook: does a thing.\n"
+        "- `scripts/unregistered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)
+    check("a guard the Bash guard hooks dispatcher's guard list names is registered, and a guard it does not name "
+          "is not",
+          findings == ["hook scripts/unregistered-hook.py is not registered under PreToolUse in .claude/settings.json"],
+          str(findings))
+    guard_list.write_text('{"guards": [{"path": "scripts/registered-hook.py"}]}', encoding="utf-8")
+    unchecked = {}
+    check("a guard list the dispatcher refuses: the hook's registration is unchecked, with the dispatcher's refusal",
+          lint.registered_hook_commands(root, unchecked) is None
+          and "holds the entry" in unchecked.get(guard_list, ""), str(unchecked))
+    try:
+        lint.registered_hook_commands(root, None)
+        raised = None
+    except dispatcher.BashGuardHooksDispatcherGuardListUnreadable as error:
+        raised = error
+    check("a guard list the dispatcher refuses, with no collector: the dispatcher's refusal is raised",
+          raised is not None and "holds the entry" in str(raised), str(raised))
+    guard_list.unlink()
+    overview_settings_restored(root)
     with tempfile.TemporaryDirectory() as outside_workspace:
         outside = Path(outside_workspace) / "nedsnodes-demo-architecture-overview.md"
         outside.write_text("- `scripts/unregistered-hook.py`, a `Stop` hook.\n",
@@ -808,6 +872,11 @@ def run_lint_with_fake_gh(gh_source):
             (root / "scripts" / script.name).write_text(
                 script.read_text(encoding="utf-8"), encoding="utf-8")
         (root / "nn-systems" / "demo" / "unnamed-program.py").write_text("", encoding="utf-8")
+        guard_hooks = LINT_SCRIPT.resolve().parents[1] / ".claude" / "guard-hooks"
+        (root / ".claude" / "guard-hooks").mkdir()
+        for name in ("bash-guard-hooks-dispatcher.py", "guard_hook_crash_fail_open_with_notice__common.py"):
+            (root / ".claude" / "guard-hooks" / name).write_text(
+                (guard_hooks / name).read_text(encoding="utf-8"), encoding="utf-8")
         (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).parent.mkdir(parents=True)
         (root / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).write_text(
             (LINT_SCRIPT.resolve().parents[1] / REPOSITORY_NAMES_MODULE_PATH_IN_CHECKOUT).read_text(encoding="utf-8"), encoding="utf-8")

@@ -28,7 +28,7 @@ Recommendation: approve.
 Recommendation: approve.
 ```
 
-On main at fe6194a84, `approval_walk_item_text_as_shown_to_user(text, parser, units, unit, "2")`, called with that walk-document's text, in `nn-systems/skills/walk-me-through/walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py`, returns item 2's copy with the line `#new "Hide the old rows."` in it. So the item page and the agent's message show the user that proposed text with item 2.
+On main at fe6194a84, `approval_walk_item_text_as_shown_to_user(text, parser, units, unit, "2")`, called with that walk-document's text, in `nn-systems/skills/walk-me-through/walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py`, returns item 2's copy with the line `#new "Hide the old rows."` in it. So the item page and the agent's message show the user that proposed text with item 2.
 
 Then the walk check program's check step, `nn-systems/skills/walk-me-through/walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py check`, run in a checkout holding that walk-document and its walk-minutes, exits 0 and prints `no proposed text marked`. It runs no fast read: the test suite's fast-read stand-in records no call. The close step it then names records the user's answer with no fast read of the text he approved.
 
@@ -42,7 +42,7 @@ Two functions each decided which lines of the walk-document belong to an item th
 
 Pull request [Walk check: collect an item's marks from the line ranges its shown copy uses](https://github.com/nedsnodes/nedsnodes/pull/4244) merged on 2026-11-23 at 09:31:01Z. It moved the range rule into one finder function, `approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line`, which the shown copy and the check both read, and added the test above. That test passes on main at 3ed355cdf, in a run of its whole suite that exited 0.
 
-One finding from that pull request's review is fixed by its follow-up, the open pull request [Walk item page test: pin the blank lines below a shared setext heading's indented further line](https://github.com/nedsnodes/nedsnodes/pull/4382).
+One finding from that pull request's review is fixed by its follow-up, pull request [Walk item page test: pin the blank lines below a shared setext heading's indented further line](https://github.com/nedsnodes/nedsnodes/pull/4382), which merged on 2026-11-23 at 12:06:44Z.
 
 Three other findings from that review still hold on main and were not fixed, because `CLAUDE.md`'s rule for proposing a guard is not met:
 

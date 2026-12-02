@@ -51,3 +51,11 @@ The full cold read of the edit that dropped item 3 found these problems in text 
 - Item 4's daily job does not say what it does when GitHub cannot answer for a link, and it misses a follow-up closed as completed or as a duplicate without its cause being fixed.
 - Item 4's one check of the older not-fixed lines has no date marking when the link became required, no completion record, and no rule for a cause outside the code.
 - This GHI-MD uses several words the glossary spells differently or does not define, such as "head commit", "ruling", "not-fixed line" and "/advisor".
+
+## Provisional additions (not yet vetted by the user)
+
+**Task #483 of agent-seat cold-read-improvement: In GHI-MD 1154's next edit, delete the Deferred-decisions bullet on where the pattern answer goes (item 2 is current)**
+
+Moved here from that agent-seat's task list at a session-handoff.
+
+    PR 4950 merged 2026-11-29; ghi-issue-write.py edit ran for 1058 and 1349. The bullet is line 47 of docs/issues/1154-ask-for-the-root-cause-at-the-moments.md. Before deleting: the accepted item 12 (walk pr-1636-reviewer-rule-on-workarounds-the-root-cause-fix-makes-useless-2026-10-19, minutes line 35) says the pattern answer lives in the answers-file entry; reconfirm a later ruling made item 2 current (merge-lane reviews of 2026-11-29 ask for it in the fix commit's message). No edit of 1154 is planned: nothing to do until one is.

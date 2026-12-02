@@ -252,7 +252,7 @@ import typing
 # has hyphens.
 _record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names",
-    pathlib.Path(__file__).with_name("cold-read-record-names-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_record_names__common.py"))
 record_names = importlib.util.module_from_spec(_record_names_spec)
 _record_names_spec.loader.exec_module(record_names)
 RECORDS_DIR = record_names.RECORDS_DIR
@@ -347,7 +347,7 @@ What each kind holds and how its files are named is decided by its owner,
 in the nedschorus repository, which this machine also clones:
 
 - `cold-read-records/` -- cold-read-records, named by
-  `nn-systems/cold-read/cold-read-record-names-common.py`
+  `nn-systems/cold-read/cold_read_record_names__common.py`
 - `sanity-check-records/` -- the /sanity-check skill's records, shipped by
   `scripts/sanity-check-record-ship.py`
 - `walk/` -- approval-walk files, named by the walk-me-through skill, shipped
@@ -376,13 +376,14 @@ in the nedschorus repository, which this machine also clones:
   machine's scheduled check that the work-snapshot hook finds a real claude
   session, written by
   `nn-systems/handoff/uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner.py`
-- `ghi-guide-agent-proposed-improvements-or-changes/` -- ghi-guide-agent's ruling questions
+- `ghi-guide-agent-proposed-improvements-or-changes/` -- ghi-guide's ruling questions
   about GHI-MDs, each a proposed-improvements-or-changes-file settled in
   place, written by `scripts/ghi-issue-write.py`
 - `guarded-file-versions-and-approvals/` -- each machine's log of every
   version of a guarded file, with its git blob id and the time it was seen, a
-  copy of each version its checkout's branch HEAD did not hold, and the record
-  of which versions the user approved, written by
+  copy of each version that neither its checkout's branch HEAD nor, at the
+  same path, its checkout's local origin/main held, and the record of which
+  versions the user approved, written by
   `.claude/guard-hooks/guarded-file-unapproved-change-afterward-backup-and-ask-hook.py`
 - `bash-guards-replay-changed-verdict-or-failed-run-log-directories/` -- the
   step logs and differences files of each invocation that exited 1 or 2, one
@@ -634,6 +635,27 @@ class FirstLineUnreadable(Exception):
 def utc_text_of_epoch_seconds(seconds: int) -> str:
     return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime(
         "%Y-%m-%d %H:%M:%SZ")
+
+
+def cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(host, local_triage_path, stored_triage_path) -> str:
+    """The `diff` of a checkout's triage file with the log-store's, for the rule 4 refusal.
+
+    From the Mac the log-store's copy is fetched into a temporary file first,
+    and `diff` runs only when the fetch exits 0: piped straight into `diff`, a
+    failed fetch reads as an empty log-store copy, every line of the
+    checkout's copy opens `<`, and the refusal's "no line opens `>`" then says
+    to replace the log-store's rulings with it. A failed `mktemp` or fetch
+    exits 2, the code `diff` gives for trouble, never its own code, which can
+    be 1 and would read as "they differ". The temporary file is removed
+    however the fetch or `diff` ends, keeping `diff`'s exit. The subshell keeps
+    `exit` from closing the user's shell.
+    """
+    if not host:
+        return shlex.join(["diff", str(local_triage_path), str(stored_triage_path)])
+    return (f"(stored=$(mktemp) || exit 2; if ssh {shlex.quote(host)} cat "
+            f"{shlex.quote(str(stored_triage_path))} > \"$stored\"; then "
+            f"diff {shlex.quote(str(local_triage_path))} \"$stored\"; code=$?; "
+            f"else code=2; fi; rm -f \"$stored\"; exit $code)")
 
 
 def local_first_line(path: pathlib.Path) -> str:
@@ -1505,39 +1527,13 @@ def ship_one(host, records_path: pathlib.PurePosixPath, record_dir: pathlib.Path
     if outcome["differing"]:
         return refuse(outcome["differing"])
     added, stored = outcome["added"], outcome["stored"]
-    if outcome.get("triage_newer_in_store"):
-        store_seconds, local_seconds = outcome["triage_newer_in_store"]
-        stored_triage_path = store_dir / triage_name
-        local_triage_path = record_dir / triage_name
-        compare = (f"ssh {shlex.quote(host)} cat {shlex.quote(str(stored_triage_path))} | "
-                   f"diff {shlex.quote(str(local_triage_path))} -" if host
-                   else shlex.join(["diff", str(local_triage_path), str(stored_triage_path)]))
-        fetch = shlex.join((["scp", f"{host}:{stored_triage_path}"] if host
-                            else ["cp", str(stored_triage_path)]) + [str(local_triage_path)])
-        ship_again = shlex.join([sys.argv[0], str(record_dir)])
-        print(f"REFUSED: {name} — the log-store's {triage_name} in {citation} was modified "
-              f"at {utc_text_of_epoch_seconds(store_seconds)}, after this checkout's "
-              f"{local_triage_path} at {utc_text_of_epoch_seconds(local_seconds)}, and "
-              f"holds other content, so the log-store's copy was kept and not replaced by "
-              f"this older one"
-              f"{'; the other new files were added, and a later shipment finds them already there' if added else ''}. "
-              f"Compare the two with `{compare}`: of its output, lines opening `>` hold "
-              f"text only the log-store's copy has, and lines opening `<` text only this "
-              f"checkout's copy has; its other lines are position headers. If no line opens "
-              f"`<`, replace this checkout's copy with the log-store's with `{fetch}`; "
-              f"nothing else is needed, and shipping again says nothing new. If "
-              f"lines open both `<` and `>`, edit this checkout's copy so it keeps the "
-              f"log-store's `>` text that is still wanted, then ship again with "
-              f"`{ship_again}`: the edited copy is newer, so it replaces the log-store's. "
-              f"If no line opens `>`, or this checkout's copy should replace the "
-              f"log-store's as it is, run `touch {shlex.quote(str(local_triage_path))}` to "
-              f"make it the newer, then ship again. From now on, edit "
-              f"a record's {triage_name} in a checkout and ship it, never in the "
-              f"log-store directly: an edit made only in the log-store leaves every "
-              f"checkout's copy older, and the next shipment from one meets this refusal.")
-        return EXIT_REFUSED
     displaced_triage_digest = outcome["displaced"]
-    if displaced_triage_digest is not None and triage_name in added:
+    # A triage file this shipment found absent and another placed before this
+    # one's link is the store's, kept by rule 4 when it is the newer: it is
+    # judged by the triage refusal below, not as an added file another
+    # shipment took.
+    if ((displaced_triage_digest is not None or outcome.get("triage_newer_in_store"))
+            and triage_name in added):
         added.remove(triage_name)
     if displaced_triage_digest is not None:
         triage_relative = triage_name
@@ -1575,6 +1571,39 @@ def ship_one(host, records_path: pathlib.PurePosixPath, record_dir: pathlib.Path
               f"{', '.join(missing)}. {rerun}")
         sys.stderr.write(placed.stderr)
         return EXIT_FAILED
+    if outcome.get("triage_newer_in_store"):
+        store_seconds, local_seconds = outcome["triage_newer_in_store"]
+        stored_triage_path = store_dir / triage_name
+        local_triage_path = record_dir / triage_name
+        compare = cold_read_triage_file_local_copy_against_log_store_copy_diff_shell_command(host, local_triage_path, stored_triage_path)
+        fetch = shlex.join((["scp", f"{host}:{stored_triage_path}"] if host
+                            else ["cp", str(stored_triage_path)]) + [str(local_triage_path)])
+        ship_again = shlex.join([sys.argv[0], str(record_dir)])
+        print(f"REFUSED: {name} — the log-store's {triage_name} in {citation} was modified "
+              f"at {utc_text_of_epoch_seconds(store_seconds)}, after this checkout's "
+              f"{local_triage_path} at {utc_text_of_epoch_seconds(local_seconds)}, and "
+              f"holds other content, so the log-store's copy was kept and not replaced by "
+              f"this older one"
+              f"{'; the other new files were added, and a later shipment finds them already there' if added else ''}. "
+              f"Compare the two with `{compare}`: of its output, lines opening `>` hold "
+              f"text only the log-store's copy has, and lines opening `<` text only this "
+              f"checkout's copy has; its other lines are position headers. An exit other "
+              f"than 0 (the same) or 1 (they differ) means the comparison did not run, "
+              f"whatever it printed, as 2 does when `mktemp` or fetching the "
+              f"log-store's copy failed: fix the error it names and compare again before "
+              f"doing anything below. If no line opens "
+              f"`<`, replace this checkout's copy with the log-store's with `{fetch}`; "
+              f"nothing else is needed, and shipping again says nothing new. If "
+              f"lines open both `<` and `>`, edit this checkout's copy so it keeps the "
+              f"log-store's `>` text that is still wanted, then ship again with "
+              f"`{ship_again}`: the edited copy is newer, so it replaces the log-store's. "
+              f"If no line opens `>`, or this checkout's copy should replace the "
+              f"log-store's as it is, run `touch {shlex.quote(str(local_triage_path))}` to "
+              f"make it the newer, then ship again. From now on, edit "
+              f"a record's {triage_name} in a checkout and ship it, never in the "
+              f"log-store directly: an edit made only in the log-store leaves every "
+              f"checkout's copy older, and the next shipment from one meets this refusal.")
+        return EXIT_REFUSED
     if not added and displaced_triage_digest is None:
         return nothing_new()
     summary = []

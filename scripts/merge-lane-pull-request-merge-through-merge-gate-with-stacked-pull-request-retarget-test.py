@@ -71,7 +71,6 @@ _spec.loader.exec_module(program)
 
 PULL_REQUEST = "10"
 HEAD = "a" * 40
-SINCE = "2026-10-09T21:00:00Z"
 BRANCH = "topic-of-pull-request-10"
 TOKEN = "merge-lane-merge-test-token-not-a-credential"
 EXPECTED_MERGE = ["pr", "merge", PULL_REQUEST, "--repo", "nedsnodes/nedsnodes", "--merge",
@@ -138,9 +137,14 @@ FAKE_RUNNER = r'''#!/usr/bin/env python3
 import json, os, sys
 # The merge program reads this line to tell that the runner compares with every commit given:
 # def suites_selected_since_every_commit(
+import time
 directory = os.environ["MERGE_LANE_MERGE_TEST_DIRECTORY"]
 with open(os.path.join(directory, "runner-calls.log"), "a") as log:
     log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}) + "\n")
+hold = os.path.join(directory, "runner-holds-in-" + os.path.basename(os.getcwd()))
+held_since = time.monotonic()
+while os.path.exists(hold) and time.monotonic() - held_since < 120:
+    time.sleep(0.05)
 answer = os.path.join(directory, "runner")
 if "--only-suites-named" in sys.argv and os.path.exists(answer + "-rerun.out"):
     answer += "-rerun"
@@ -195,6 +199,19 @@ while True:
     child.stdin.flush()
 child.stdin.close()
 sys.exit(child.wait())
+'''
+# Runs the program as a process of its own, with the fakes run_case patches into the module,
+# so that a process the program starts in the background has them too.
+MERGE_PROGRAM_IN_A_PROCESS_OF_ITS_OWN = r'''import importlib.util, os, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("merge_lane_pull_request_merge", sys.argv[1])
+program = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(program)
+directory = Path(os.environ["MERGE_LANE_MERGE_TEST_DIRECTORY"])
+program.common.run_all_test_suites.DEFAULT_RECORDED_INPUTS_DIRECTORY = (
+    directory / "home" / ".cache" / "nedsnodes-test-suite-recorded-inputs")
+program.SURVIVING_MUTANT_TEST_PRS_GO_AHEAD_PROGRAM = directory / "bin" / "go-ahead.py"
+sys.exit(program.main(sys.argv[2:], wait=lambda seconds: None))
 '''
 FAKE_GO_AHEAD = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -302,7 +319,8 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
              origin_files=None, before_the_program_runs=None,
              merge_commit_new_to_the_clone=False,
              another_fetch_races_the_after_merge_fetch=False,
-             go_ahead_answer=GO_AHEAD_COUNT_ONLY):
+             go_ahead_answer=GO_AHEAD_COUNT_ONLY, in_a_process_of_its_own=False,
+             extra_arguments=()):
     """Run main() once; return (exit code, output, gh calls, gate calls, waits).
 
     Each "MERGE_COMMIT" in routes becomes origin's commit, and each "ORIGIN"
@@ -329,6 +347,10 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
     another_fetch_races_the_after_merge_fetch: as merge_commit_new_to_the_clone, and the
     clone's upload-pack is COMPETING_FETCH_UPLOAD_PACK.
     go_ahead_answer: (output, exit code) of the fake go-ahead program.
+    in_a_process_of_its_own: the program runs as a process of its own, through
+    MERGE_PROGRAM_IN_A_PROCESS_OF_ITS_OWN, its output going to the case's merge-program.out,
+    and the waits are not listed.
+    extra_arguments: given to the program after the directory options.
 
     review_tools_state: "at-main", "behind-main" (origin/main moved on after the
     clone, by a commit that adds new-on-main.txt), "no-origin" (the clone's
@@ -454,13 +476,16 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
     output = io.StringIO()
     if before_the_program_runs is not None:
         before_the_program_runs(directory)
+    argv = [PULL_REQUEST, HEAD, *extra_arguments, "--review-tools-worktree-at-main",
+            str(review_tools), "--merge-lane-review-worktrees-directory", str(review_worktrees),
+            "--merge-lane-worktrees-and-outputs-directory", str(directory / "outputs")]
     try:
-        with contextlib.redirect_stdout(output):
-            exit_code = program.main([PULL_REQUEST, HEAD, SINCE, "--review-tools-worktree-at-main",
-                                      str(review_tools), "--merge-lane-review-worktrees-directory",
-                                      str(review_worktrees),
-                                      "--merge-lane-worktrees-and-outputs-directory",
-                                      str(directory / "outputs")], wait=waits.append)
+        if in_a_process_of_its_own:
+            exit_code = merge_program_process_run(directory, argv)
+            output.write((directory / "merge-program.out").read_text())
+        else:
+            with contextlib.redirect_stdout(output):
+                exit_code = program.main(argv, wait=waits.append)
     finally:
         runner.DEFAULT_RECORDED_INPUTS_DIRECTORY = saved_default
         program.SURVIVING_MUTANT_TEST_PRS_GO_AHEAD_PROGRAM = saved_go_ahead
@@ -475,6 +500,17 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
     gate_log = directory / "gate-calls.log"
     gate_calls = gate_log.read_text().splitlines() if gate_log.exists() else []
     return exit_code, output.getvalue(), gh_calls, gate_calls, waits
+
+
+def merge_program_process_run(directory, argv, output_name="merge-program.out"):
+    """Run the program as a process of its own, in run_case's environment; return its exit
+    code, its output in directory/output_name."""
+    wrapper = directory / "bin" / "merge-program-in-a-process-of-its-own.py"
+    wrapper.write_text(MERGE_PROGRAM_IN_A_PROCESS_OF_ITS_OWN)
+    with open(directory / output_name, "w") as output:
+        return subprocess.run([sys.executable, str(wrapper), str(PROGRAM.resolve()), *argv],
+                              stdout=output, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              env=dict(os.environ), timeout=120).returncode
 
 
 def head_test_run_record(commit, exit_code, started="2026-11-07T21:07:48Z"):
@@ -559,14 +595,16 @@ def recording_in_store(store, directory, suite, blob):
     root = subprocess.run(["git", "-C", str(directory / "origin-seed"), "rev-list",
                            "--max-parents=0", "HEAD"], capture_output=True, text=True,
                           env=GIT_ENVIRONMENT, check=True).stdout.split()[0]
-    path = runner.recording_file_for(store / root[:16], suite)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
+    recording = {
         "format": runner.RECORDED_INPUTS_FORMAT_VERSION, "suite": suite, "exit": 0,
         "seconds": 1.0, "skipped_cases": 0, "skipped_cases_this_machine_cannot_run": 0,
         "reads": {suite: blob}, "looked_for": {}, "lists": {},
         "git_commands_on_the_checkout": [], "git_calls_run_from_the_checkout": [],
-        "files_fingerprint": "unused without git calls"}))
+        "files_fingerprint": "unused without git calls"}
+    path = (runner.suite_recordings_directory(store / root[:16], suite)
+            / (runner.recording_inputs_key(recording) + ".json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(recording))
     return path
 
 
@@ -1025,6 +1063,21 @@ def suite_selection_main_commit_cases(scratch):
             input="not a commit\n", capture_output=True, text=True, env=GIT_ENVIRONMENT,
             check=True).stdout.strip()
 
+    def recorded_by_a_later_commit_and_earliest_failed_at_one_the_branch_holds(directory):
+        # Main's later commit recorded the test first, and a run of the commit the branch was cut
+        # from, finishing later, found it failing too.
+        failed_suites_record_written(directory)
+        record = failed_suites_record_of(directory)
+        cut_from = git_output(directory / "review-tools", "rev-parse", "HEAD")
+        later = subprocess.run(
+            ["git", *GIT_IDENTITY, "-C", str(directory / "review-tools"), "commit-tree",
+             "HEAD^{tree}", "-p", cut_from, "-m", "main's later commit"],
+            capture_output=True, text=True, env=GIT_ENVIRONMENT, check=True).stdout.strip()
+        for fields in record["scripts/broken-test.py"]["failed_tests"].values():
+            fields.update(commit=later, earliest_failed_commit=cut_from, last_failed_commit=later)
+        failed_suites_record_file(directory).write_text(json.dumps(record))
+        failed_suites_as_written.append(record)
+
     def one_recorded_and_one_new_case(directory):
         failed_suites_record_written(directory, tests=["case recorded"])
         failed_suites_as_written.append(failed_suites_record_of(directory))
@@ -1033,6 +1086,11 @@ def suite_selection_main_commit_cases(scratch):
 
     for name, runner_output, expected_exit, expected_lines, unexpected in (
             ("failed-into-another-branch-only-what-main-fails", RUNNER_FAILED, 0,
+             ["the test run of 'stacked-topic-branch' at ",
+              "failed only tests already on the failed suites record"],
+             ["STOP", "main may be broken"]),
+            ("failed-into-another-branch-recorded-later-but-earliest-failed-commit-held",
+             RUNNER_FAILED, 0,
              ["the test run of 'stacked-topic-branch' at ",
               "failed only tests already on the failed suites record"],
              ["STOP", "main may be broken"]),
@@ -1047,11 +1105,11 @@ def suite_selection_main_commit_cases(scratch):
              ["STOP: merged, but the test run of 'stacked-topic-branch' at ",
               "failed tests that are not main's failures", TELL_AUTHOR_AND_USER,
               "is on the failed suites record, ",
-              ", which keeps the main commit whose test run recorded it first, ",
+              ", which keeps the earliest main commit known to fail it, ",
               ". 'stacked-topic-branch' does not hold that commit, so this program counts the "
               "failure as 'stacked-topic-branch''s own. It may still be main's: when two of "
-              "main's after-merge test runs overlap, the later commit's run can record the "
-              "test first, though the earlier commit fails it too.\n",
+              "main's after-merge test runs overlap, the run of an earlier commit that fails "
+              "it too may not have finished yet.\n",
               "If that test passes there, 'stacked-topic-branch' broke it: the author fixes it on "
               "'stacked-topic-branch'.\n",
               "If scripts/broken-test.py is not in that commit, main gained it after "
@@ -1068,11 +1126,11 @@ def suite_selection_main_commit_cases(scratch):
              ["STOP: merged, but the test run of 'stacked-topic-branch' at ",
               "failed tests that are not main's failures", TELL_AUTHOR_AND_USER],
              ["main may be broken", "nothing is needed",
-              "which keeps the main commit whose test run recorded it first"]),
+              "which keeps the earliest main commit known to fail it"]),
             ("failed-into-another-branch-first-failing-commit-unknown", RUNNER_FAILED, 3,
              ["STOP: pull request 10 merged into 'stacked-topic-branch', but git could not say "
-              "whether 'stacked-topic-branch' holds ffffffffffff, the main commit whose test run "
-              "first failed scripts/broken-test.py: case a, so this program counts the failure of every "
+              "whether 'stacked-topic-branch' holds ffffffffffff, the earliest main commit known "
+              "to fail scripts/broken-test.py: case a, so this program counts the failure of every "
               "test first failed there as 'stacked-topic-branch''s own, not main's; the STOP this "
               "program prints last lists those failures among the ones that are not main's. "
               "`git rev-list --first-parent --parents "
@@ -1089,6 +1147,8 @@ def suite_selection_main_commit_cases(scratch):
                 recorded_at_commit(commit_the_branch_does_not_hold),
             "failed-into-another-branch-main-took-the-cut-from-commit-in-by-a-merge":
                 recorded_at_commit(commit_the_branch_holds_only_through_its_second_parent),
+            "failed-into-another-branch-recorded-later-but-earliest-failed-commit-held":
+                recorded_by_a_later_commit_and_earliest_failed_at_one_the_branch_holds,
             "failed-into-another-branch-recorded-suite-new-case": one_recorded_and_one_new_case,
             "failed-into-another-branch-first-failing-commit-unknown":
                 # Two tests first failed at one commit: one git fault, one STOP.
@@ -1179,13 +1239,13 @@ def before_the_merge_queue_stop_line(output):
 
 
 def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
-    stop_file_name = program.MERGE_QUEUE_STOP_FILE_NAME
+    stop_file_name = "merge-queue-stopped.txt"
     exit_code, output, _, _, _ = run_case(
         scratch, "passes-leaves-no-stop-file", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT))
     outputs = scratch / "passes-leaves-no-stop-file" / "outputs"
     check("a merge that exits 0 writes no merge queue stop file, and leaves the lock file",
           exit_code == 0 and not (outputs / stop_file_name).exists()
-          and (outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME).is_file(),
+          and (outputs / "merge-program.lock").is_file(),
           f"exit {exit_code}\n{output}")
 
     exit_code, output, _, _, _ = run_case(
@@ -1291,12 +1351,277 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
     queue_program = Path(program.__file__).resolve().with_name(
         "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
     outputs = scratch / "stop-file-present" / "outputs"
+    specification = importlib.util.spec_from_file_location("merge_queue_program", queue_program)
+    queue = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(queue)
+
+    def printed_start_command():
+        return shlex.split(next(line for line in output.splitlines() if "run: python3 " in line)
+                           .split("run: ", 1)[1])
+    check("with an outputs directory other than the default, no runnable command is printed: it "
+          "says to run the queue program's merge-batch-start with the two directories that started "
+          "the merge batch, naming the outputs directory, and names no stopped notice",
+          "run: python3 " not in output and f"python3 {shlex.quote(str(queue_program))} "
+          f"merge-batch-start with the two directories that started the merge batch" in output
+          and shlex.quote(str(outputs)) in output and "stopped notice says" not in output, output)
+    saved_default = program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY
+    program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = (
+        scratch / "stop-file-present-default-outputs" / "outputs")
+    try:
+        exit_code, output, _, _, _ = run_case(
+            scratch, "stop-file-present-default-outputs", [(GATE_PASSED, 0)],
+            default_routes(STACKED_AND_NOT), before_the_program_runs=stop_file_present)
+    finally:
+        program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = saved_default
+    words = printed_start_command()
+    parsed = queue.parse_arguments(words[2:])
     check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
           "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
-          f"run: python3 {queue_program} --merge-program-outputs-directory "
-          f"{shlex.quote(str(outputs))} merge-batch-start\n" in output
+          words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
           and queue_program.is_file() and "stopped notice says" not in output,
           output)
+    check("with the default outputs directory, the printed command names neither directory, and the "
+          "queue program takes it with both defaults",
+          words[1:] == [str(queue_program), "merge-batch-start"]
+          and parsed.merge_program_outputs_directory == saved_default
+          and parsed.merge_batches_directory == queue.DEFAULT_MERGE_BATCHES_DIRECTORY, str(words))
+
+
+def background_run_record_once_ended(record_file):
+    """Return the record once its run has ended, or the last one read after 60 seconds."""
+    deadline = time.monotonic() + 60
+    while True:
+        record = program.after_merge_test_run_in_background_record_read(record_file)
+        if not record["still_going"] or time.monotonic() > deadline:
+            return record
+        time.sleep(0.05)
+
+
+def lock_free(lock_path):
+    with open(lock_path, "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return True
+
+
+def after_merge_test_run_in_background_cases(scratch):
+    name = "two-merge-programs-at-once"
+    directory = scratch / name
+    record_file = directory / "records" / "1-pr10.json"
+    hold = directory / "runner-holds-in-pr10-merge-commit-on-main-worktree"
+
+    def runner_held(directory):
+        (directory / "records").mkdir()
+        hold.write_text("")
+    exit_code, output, _, gate_calls, _ = run_case(
+        scratch, name, [(GATE_PASSED, 0)], default_routes([]), in_a_process_of_its_own=True,
+        extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+        before_the_program_runs=runner_held)
+    record = program.after_merge_test_run_in_background_record_read(record_file)
+    outputs = directory / "outputs"
+    check("with a record file, the merge program exits 5 once merged, while its after-merge "
+          "test run goes on, and has freed merge-program.lock",
+          exit_code == program.EXIT_MERGED_AND_AFTER_MERGE_TEST_RUN_GOES_ON_IN_BACKGROUND
+          and "goes on in the background as process" in output and record["still_going"]
+          and "exit_code" not in record and record["pull_request"] == 10
+          and record["output_file"] == str(record_file.with_suffix(".out"))
+          and lock_free(outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME),
+          f"exit {exit_code} {record}\n{output}")
+
+    # A second real merge program merges another pull request while the first one's run goes on,
+    # after main has moved, so it checks out origin/main where the first run's worktree is.
+    seed = directory / "origin-seed"
+    git("commit", "-q", "--allow-empty", "-m", "main moves on", cwd=seed)
+    git("push", "-q", str(directory / "origin.git"), "HEAD:main", cwd=seed)
+    (directory / "gate-last.out").write_text(
+        GATE_PASSED.replace("#10", "#11").replace("gh pr merge 10", "gh pr merge 11"))
+    saved = dict(os.environ)
+    os.environ.update(PATH=f"{directory / 'bin'}{os.pathsep}{saved['PATH']}",
+                      HOME=str(directory / "home"), MERGE_LANE_MERGE_TEST_DIRECTORY=str(directory))
+    try:
+        second_exit = merge_program_process_run(
+            directory, ["11", HEAD, "--review-tools-worktree-at-main",
+                        str(directory / "review-tools"), "--merge-lane-review-worktrees-directory",
+                        str(directory / "review-worktrees"),
+                        "--merge-lane-worktrees-and-outputs-directory", str(outputs)],
+            output_name="second-merge-program.out")
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    second_output = (directory / "second-merge-program.out").read_text()
+    first_still_going = program.after_merge_test_run_in_background_record_read(record_file)
+    check("a second merge program merges and tests main while the first one's after-merge test "
+          "run, whose record is outside the directory a merge program waits on, is still going",
+          second_exit == 0 and RUNNER_PASSED_SUMMARY in second_output
+          and "checked out origin/main in " in second_output
+          and len((directory / "gate-calls.log").read_text().splitlines()) == 2
+          and first_still_going["still_going"] and hold.exists(),
+          f"exit {second_exit} {first_still_going}\n{second_output}")
+
+    hold.unlink()
+    record = background_run_record_once_ended(record_file)
+    run_output = record_file.with_suffix(".out").read_text()
+    check("the first run, once let go, ends, writes the merge program's exit code 0 to its record "
+          "and all it printed to its output file, and removes its worktree",
+          record.get("exit_code") == 0 and RUNNER_PASSED_SUMMARY in run_output
+          and "removed the worktree" in run_output
+          and not (directory / "review-worktrees" / "pr10-merge-commit-on-main-worktree").exists(),
+          f"{record}\n{run_output}")
+    check("the run in the background runs the go-ahead program, the fake one the case gave",
+          len(go_ahead_calls_of(scratch, name)) == 2 and GO_AHEAD_COUNT_ONLY[0] in run_output,
+          go_ahead_calls_of(scratch, name))
+
+    name = "background-run-fails"
+    directory = scratch / name
+    record_file = directory / "records" / "1-pr10.json"
+    exit_code, output, _, _, _ = run_case(
+        scratch, name, [(GATE_PASSED, 0)], default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+        in_a_process_of_its_own=True,
+        extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+        before_the_program_runs=lambda directory: (directory / "records").mkdir())
+    record = background_run_record_once_ended(record_file)
+    run_output = record_file.with_suffix(".out").read_text()
+    stop_file = directory / "outputs" / program.MERGE_QUEUE_STOP_FILE_NAME
+    check("a failed run in the background records exit 3, then writes the stop file",
+          exit_code == 5 and record.get("exit_code") == 3
+          and "FAIL scripts/broken-test.py" in run_output and stop_file.is_file()
+          and stop_file.read_text().startswith("pull request 10's merge program exited 3, "),
+          f"exit {exit_code} {record}\n{output}\n{run_output}")
+
+    for name, what_failed, before in (
+            ("background-output-file-unopenable", "its output file",
+             lambda directory: None),
+            ("background-record-unwritable", "its record",
+             lambda directory: (directory / "records" / "1-pr10.json").mkdir(parents=True))):
+        directory = scratch / name
+        record_file = directory / "records" / "1-pr10.json"
+        exit_code, output, _, _, _ = run_case(
+            scratch, name, [(GATE_PASSED, 0)], default_routes([]), in_a_process_of_its_own=True,
+            extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+            before_the_program_runs=before)
+        check(f"when {what_failed} cannot be written, the merge program says so, runs the "
+              f"after-merge test run itself, and exits 3 though it passed, writing the stop file",
+              exit_code == 3 and f"could not be started in the background: {what_failed}" in output
+              and RUNNER_PASSED_SUMMARY in output
+              and (directory / "outputs" / program.MERGE_QUEUE_STOP_FILE_NAME).exists()
+              and len(runner_calls(scratch, name)) == 1,
+              f"exit {exit_code}\n{output}")
+
+    name = "background-exit-code-unwritable"
+    directory = scratch / name
+    records = directory / "records"
+    record_file = records / "1-pr10.json"
+    hold = directory / "runner-holds-in-pr10-merge-commit-on-main-worktree"
+
+    def records_made_and_runner_held(directory):
+        records.mkdir()
+        hold.write_text("")
+    exit_code, output, _, _, _ = run_case(
+        scratch, name, [(GATE_PASSED, 0)], default_routes([]), in_a_process_of_its_own=True,
+        extra_arguments=["--after-merge-test-run-in-background-record-file", str(record_file)],
+        before_the_program_runs=records_made_and_runner_held)
+    records.chmod(0o500)
+    try:
+        hold.unlink()
+        record = background_run_record_once_ended(record_file)
+    finally:
+        records.chmod(0o700)
+    run_output = record_file.with_suffix(".out").read_text()
+    check("a run whose exit code cannot be written says so, and its record reads as ended with "
+          "no exit code",
+          exit_code == 5 and not record["still_going"] and "exit_code" not in record
+          and "STOP: this after-merge test run's exit code, 0, could not be written" in run_output,
+          f"{record}\n{run_output}")
+
+
+def background_runs_waited_for_without_the_option_cases(scratch):
+    """A run in the background still going, then the merge program run without the option."""
+    def run_still_going_then(end):
+        seen = {}
+
+        def before(directory):
+            outputs = directory / "outputs"
+            records = outputs / program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME
+            records.mkdir(parents=True)
+            record_file = records / "1-pr9.json"
+            holder = open(record_file.with_suffix(".out"), "w")
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            record_file.write_text(json.dumps({
+                "pull_request": 9, "merge_commit": "9" * 40, "process_id": 4242,
+                "output_file": str(record_file.with_suffix(".out"))}))
+
+            def ended():
+                time.sleep(1)
+                seen["lock held"] = not lock_free(outputs / program.MERGE_PROGRAM_RUN_LOCK_FILE_NAME)
+                seen["gate not run"] = not (directory / "gate-calls.log").exists()
+                end(record_file, outputs)
+                fcntl.flock(holder, fcntl.LOCK_UN)
+                holder.close()
+            threading.Thread(target=ended, daemon=True).start()
+        return before, seen
+
+    def exit_code_recorded(code):
+        def end(record_file, outputs):
+            record = json.loads(record_file.read_text())
+            record_file.write_text(json.dumps({**record, "exit_code": code}))
+        return end
+
+    def moved_into_handled(record_file, outputs):
+        (record_file.parent / "handled").mkdir()
+        os.replace(record_file, record_file.parent / "handled" / record_file.name)
+
+    def passed_and_stop_file_written(record_file, outputs):
+        exit_code_recorded(0)(record_file, outputs)
+        (outputs / program.MERGE_QUEUE_STOP_FILE_NAME).write_text("stopped by a run\n")
+
+    for name, end, merges, says in (
+            ("waits-for-a-background-run-that-passes", exit_code_recorded(0), True, ""),
+            ("waits-for-a-background-run-that-fails", exit_code_recorded(3), False,
+             "after-merge test run in the background, of " + "9" * 40 + ", process 4242, "
+             "exited 3, so main may be failing; its record is "),
+            ("waits-for-a-background-run-killed", lambda *_: None, False,
+             "ended with no exit code recorded, as when it is killed, so main may be failing; "
+             "its record is "),
+            ("waits-for-a-background-run-whose-record-is-handled-meanwhile", moved_into_handled,
+             True, ""),
+            ("waits-for-a-background-run-that-writes-the-stop-file",
+             passed_and_stop_file_written, False, "stopped by a run")):
+        before, seen = run_still_going_then(end)
+        exit_code, output, gh_calls, gate_calls, _ = run_case(
+            scratch, name, [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
+            before_the_program_runs=before)
+        waited = (seen.get("lock held") and seen.get("gate not run")
+                  and "waiting, holding " in output and "1-pr9.json" in output)
+        if merges:
+            check(f"{name}: run without the option, the merge program waits, holding "
+                  f"merge-program.lock, for the run in the background, then merges",
+                  waited and exit_code == 0 and len(gate_calls) == 1,
+                  f"exit {exit_code} {seen}\n{output}")
+        else:
+            check(f"{name}: run without the option, the merge program waits, holding "
+                  f"merge-program.lock, for the run in the background, then merges nothing "
+                  f"and exits 2, saying why",
+                  waited and exit_code == 2 and says in output and "STOP: not merged: " in output
+                  and ("its record is " not in says or "1-pr9.out" in output)
+                  and gate_calls == [] and index_of(argvs(gh_calls), ["pr", "merge"]) is None,
+                  f"exit {exit_code} {seen}\n{output}")
+
+    def record_unreadable(directory):
+        records = (directory / "outputs"
+                   / program.AFTER_MERGE_TEST_RUNS_IN_BACKGROUND_RECORDS_DIRECTORY_NAME)
+        records.mkdir(parents=True)
+        (records / "1-pr9.json").write_text("not a record\n")
+    exit_code, output, gh_calls, gate_calls, _ = run_case(
+        scratch, "background-run-record-unreadable", [(GATE_PASSED, 0)],
+        default_routes(STACKED_AND_NOT), before_the_program_runs=record_unreadable)
+    check("a record of a run in the background that cannot be read makes the merge program "
+          "merge nothing and exit 2, naming the record",
+          exit_code == 2 and "1-pr9.json of an after-merge test run in the background could "
+                             "not be read" in output
+          and gate_calls == [] and index_of(argvs(gh_calls), ["pr", "merge"]) is None,
+          f"exit {exit_code}\n{output}")
 
 
 def failed_suites_kept_in_view_cases(scratch):
@@ -1794,6 +2119,55 @@ def failed_suites_kept_in_view_cases(scratch):
                   "repair_task_id"] is None,
               f"exit {exit_code}\n{output}\n{record}")
 
+        def task_write_reports_a_linked_task_then_fails(*_):
+            raise program.task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(
+                7, OSError("disk full"))
+
+        program.task_write.agent_seat_task_list_new_pending_task_write = (
+            task_write_reports_a_linked_task_then_fails)
+        try:
+            exit_code, output, _, _, _ = run_case(
+                scratch, "failed-suite-writer-reports-linked-task", [(GATE_PASSED, 0)],
+                default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+                before_the_program_runs=author_seat_made)
+        finally:
+            program.task_write.agent_seat_task_list_new_pending_task_write = saved_write
+        record = failed_suites_record_of(scratch / "failed-suite-writer-reports-linked-task")
+        check("the task id the writer's linked-then-failed error carries is the one the record and "
+              "the STOP name, with no task file read to find it",
+              exit_code == 3
+              and "STOP: merged, but the task writer wrote repair task #7 to" in output
+              and "the repair task could not be written" not in output
+              and record["scripts/broken-test.py"]["failed_tests"]["scripts/broken-test.py"][
+                  "repair_task_id"] == 7,
+              f"exit {exit_code}\n{output}\n{record}")
+
+        saved_mark_write = program.task_write.agent_seat_task_list_high_water_mark_write
+
+        def task_list_replaced_after_the_link(list_directory, value):
+            Path(list_directory).rename(Path(list_directory).with_name("moved-away-tasks"))
+            Path(list_directory).mkdir()
+            raise OSError("the task list was replaced")
+
+        program.task_write.agent_seat_task_list_high_water_mark_write = (
+            task_list_replaced_after_the_link)
+        try:
+            exit_code, output, _, _, _ = run_case(
+                scratch, "failed-suite-task-list-replaced-after-link", [(GATE_PASSED, 0)],
+                default_routes([]), runner_answer=(RUNNER_FAILED, 1),
+                before_the_program_runs=author_seat_made)
+        finally:
+            program.task_write.agent_seat_task_list_high_water_mark_write = saved_mark_write
+        directory = scratch / "failed-suite-task-list-replaced-after-link"
+        record = failed_suites_record_of(directory)
+        check("a task list replaced between the link and the high-water mark write: the repair "
+              "task is reported as not written, and the record names no task",
+              exit_code == 3 and "the repair task could not be written" in output
+              and "the task writer wrote repair task" not in output
+              and record["scripts/broken-test.py"]["failed_tests"]["scripts/broken-test.py"][
+                  "repair_task_id"] is None,
+              f"exit {exit_code}\n{output}\n{record}")
+
         def mark_unwritable_after_the_task_is_linked(directory):
             # A directory at .highwatermark makes the writer's rename onto it raise after it has
             # linked the task file, however the writer names its partial file.
@@ -2113,7 +2487,7 @@ def failed_suites_kept_in_view_cases(scratch):
     runs = iter(range(1000))
 
     def kept_in_view_directly(last_failed_commit, tested_commit, junit,
-                              test="scripts/x-test.py"):
+                              test="scripts/x-test.py", first_recorded=None, earliest=None):
         run = next(runs)
         home = scratch / f"direct-home-{run}"
         log_dir = scratch / f"direct-logs-{run}"
@@ -2125,11 +2499,15 @@ def failed_suites_kept_in_view_cases(scratch):
             record = (home / ".local" / "state" / "nedsnodes"
                       / "failed-after-merge-test-suites-on-main.json")
             record.parent.mkdir(parents=True)
-            record.write_text(json.dumps({"scripts/x-test.py": {"failed_tests": {test: {
-                "commit": older if last_failed_commit != "0" * 40 else last_failed_commit,
+            fields = {
+                "commit": first_recorded or (
+                    older if last_failed_commit != "0" * 40 else last_failed_commit),
                 "last_failed_commit": last_failed_commit, "pull_request": "9", "log": None,
                 "failed_at": "2026-11-20T17:18:00Z", "repair_task_agent_seat": None,
-                "repair_task_id": None}}}}))
+                "repair_task_id": None}
+            if earliest is not None:
+                fields["earliest_failed_commit"] = earliest
+            record.write_text(json.dumps({"scripts/x-test.py": {"failed_tests": {test: fields}}}))
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
                 kept = program.failed_suites_kept_in_view(
@@ -2158,8 +2536,10 @@ def failed_suites_kept_in_view_cases(scratch):
           f"{worked} {left}\n{output}")
     worked, left, output = kept_in_view_directly("0" * 40, newer, passed)
     check("a commit git cannot judge keeps the test and is a STOP",
-          not worked and "scripts/x-test.py" in left and "STOP: merged, but scripts/x-test.py stays"
-          in output, f"{worked} {left}\n{output}")
+          not worked and "scripts/x-test.py" in left
+          and "STOP: merged, but scripts/x-test.py stays" in output
+          and f"whether the commit it last failed at, {'0' * 40}, is an ancestor of the merge "
+              f"commit, {newer}: " in output and "earliest commit" not in output, f"{worked} {left}\n{output}")
 
     still_failing = x_suite('<testcase name="scripts/x-test.py"><failure message="x"/></testcase>')
     worked, left, _ = kept_in_view_directly(older, newer, still_failing)
@@ -2171,6 +2551,41 @@ def failed_suites_kept_in_view_cases(scratch):
           worked and refreshed["last_failed_commit"] == newer and refreshed["commit"] == older
           and worked_after and "scripts/x-test.py" in left_after,
           f"{left}\n{left_after}\n{output}")
+
+    worked, left, output = kept_in_view_directly(newer, older, still_failing,
+                                                 first_recorded=newer, earliest=newer)
+    lowered = left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"]
+    check("runs finishing out of order: a failure the newer commit's run recorded first, which "
+          "the older commit's run then fails too, keeps the older commit as the earliest main "
+          "commit failing it, and the newer as the commit that recorded it",
+          worked and lowered["earliest_failed_commit"] == older and lowered["commit"] == newer
+          and lowered["last_failed_commit"] == newer, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly(newer, newer, still_failing,
+                                                 first_recorded=newer, earliest=older)
+    check("a failure at a commit later than the earliest one known leaves the earliest as it was",
+          worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
+              "earliest_failed_commit"] == older, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly(newer, older, still_failing,
+                                                 first_recorded=newer, earliest="0" * 40)
+    check("an earliest commit git cannot judge is left as it was and is a STOP that names it, not "
+          "the commit the test last failed at",
+          not worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
+              "earliest_failed_commit"] == "0" * 40
+          and "STOP: merged, but scripts/x-test.py stays" in output
+          and f"whether the merge commit, {older}, is an ancestor of the earliest commit it is known "
+              f"to fail at, {'0' * 40}: " in output
+          and "it last failed at" not in output, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly("0" * 40, newer, still_failing,
+                                                 first_recorded="0" * 40, earliest="1" * 40)
+    check("when git can judge neither the last nor the earliest commit, one STOP names both",
+          not worked and output.count("STOP: merged, but scripts/x-test.py stays") == 1
+          and f"it last failed at, {'0' * 40}, " in output
+          and f"it is known to fail at, {'1' * 40}: " in output, f"{worked} {left}\n{output}")
+    worked, left, output = kept_in_view_directly(older, newer, still_failing)
+    check("a record written before earliest_failed_commit existed is read with it taken as the "
+          "test's commit, and written back with it",
+          worked and left["scripts/x-test.py"]["failed_tests"]["scripts/x-test.py"][
+              "earliest_failed_commit"] == older, f"{worked} {left}\n{output}")
 
     def newest_passing_written_directly(held, merge_commit, hold_the_lock_for=0.0,
                                         git_returncode=None):
@@ -2267,7 +2682,8 @@ def failed_suites_kept_in_view_cases(scratch):
     check("a recorded test stays unchanged when its suite, at a later commit, failed another "
           "case and stopped before this one with no traceback, as a shell suite under set -e does",
           worked and left.get("scripts/x-test.py", {}).get("failed_tests", {}).get("case a") == {
-              "commit": older, "last_failed_commit": older, "pull_request": "9", "log": None,
+              "commit": older, "earliest_failed_commit": older, "last_failed_commit": older,
+              "pull_request": "9", "log": None,
               "failed_at": "2026-11-20T17:18:00Z", "repair_task_agent_seat": None,
               "repair_task_id": None}
           and "left the failed suites record" not in output, f"{worked} {left}\n{output}")
@@ -2329,9 +2745,70 @@ def failed_suites_kept_in_view_cases(scratch):
     junit_file.write_text('<testsuites><testsuite name="scripts/x-test.py" judged="false" '
                           'ran_to_the_end="false"><testcase name="scripts/x-test.py">'
                           '<failure message="x"/></testcase></testsuite></testsuites>')
-    verdicts, error = program.run_verdicts_by_suite([], junit_file)
+    verdicts, error = program.common.run_all_test_suites.run_verdicts_by_suite([], junit_file)
     check("a suite NOT RUN or stopped by the run gives no verdict, not even a failure",
           verdicts == {} and error is None, f"{verdicts} {error}")
+
+
+def gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch):
+    gateway_errors = ({"exit": 1, "stdout": "[cut", "stderr": "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)\n"},
+                      {"exit": 1, "stdout": "[cut", "stderr": "gh: Bad Gateway (HTTP 502)\n"})
+    not_found = {"exit": 1, "stderr": "gh: Branch not found (HTTP 404)\n"}
+    branch_on_github = {"stdout": json.dumps({"name": BRANCH})}
+    merge_failed = {"exit": 1, "stderr": "non-200 OK status code: 502 Bad Gateway\n"}
+
+    def calls_of(gh_calls, *prefix):
+        return [argv for argv in argvs(gh_calls) if argv[:len(prefix)] == list(prefix)]
+
+    for number, error in enumerate(gateway_errors):
+        for route, what, answers, other_routes, command, expected in (
+                ("view-branches", "the pull request's branch", lambda routes: [error, routes["view-branches"]], {},
+                 ["pr", "view"], 3),
+                ("pr list", "the open pull requests", lambda routes: [error, routes["pr list"]], {},
+                 ["pr", "list"], 2),
+                ("view-state", "the state after the merge", lambda routes: [error, routes["view-state"]], {},
+                 ["pr", "view"], 3),
+                ("api-read-branch", "the merged branch", lambda routes: [error, not_found],
+                 {"pr merge": merge_failed}, ["api"], 2),
+                ("api-read-branch", "the merged branch after its delete failed",
+                 lambda routes: [branch_on_github, error, not_found],
+                 {"pr merge": merge_failed, "api-delete-branch": {"exit": 1, "stderr": "HTTP 422\n"}}, ["api"], 4)):
+            routes = {**default_routes(STACKED_AND_NOT), **other_routes}
+            routes[route] = answers(routes)
+            exit_code, output, gh_calls, _, _ = run_case(
+                scratch, f"gateway-error-{number}-{what.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+            calls = calls_of(gh_calls, *command)
+            check(f"a read of {what} that fails once with `{error['stderr'].strip()}` is run once more, "
+                  f"and the program exits 0",
+                  exit_code == 0 and len(calls) == expected and len(calls_of(gh_calls, "pr", "merge")) == 1
+                  and "STOP" not in output, f"exit {exit_code}\n{output}\n{json.dumps(calls)}")
+
+    for name, error, tries in (("twice with HTTP 504", gateway_errors[0]["stderr"], 2),
+                               ("with HTTP 401", "HTTP 401: Bad credentials (https://api.github.com/graphql)\n", 1)):
+        routes = default_routes(STACKED_AND_NOT)
+        routes["pr list"] = {"exit": 1, "stderr": error}
+        exit_code, output, gh_calls, _, _ = run_case(
+            scratch, f"list-fails-{name.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+        check(f"an open pull request list that fails {name} is run {tries} time(s) in all and stops before the "
+              f"merge, exit 2, quoting gh's error",
+              exit_code == 2 and len(calls_of(gh_calls, "pr", "list")) == tries
+              and not calls_of(gh_calls, "pr", "merge")
+              and f"could not be found: {error}{RERUN_ONCE_THEN}{TELL_THE_USER_WITH_THE_GH_ERROR}" in output,
+              f"exit {exit_code}\n{output}")
+
+    for write, prefix, other_routes, code, message in (
+            ("pr edit", ["pr", "edit"], {}, 2, "could not retarget pull request #20"),
+            ("pr merge", ["pr", "merge"], {"view-state": {"stdout": '{"state":"OPEN","mc":null}\n'}}, 1,
+             "STOP: not merged: pull request 10 is OPEN after the merge command ran"),
+            ("api-delete-branch", ["api", f"repos/nedsnodes/nedsnodes/git/refs/heads/{BRANCH}"],
+             {"pr merge": merge_failed, "api-read-branch": branch_on_github}, 3,
+             f"STOP: merged, but the branch {BRANCH} is still on GitHub and could not be deleted")):
+        routes = {**default_routes(STACKED_AND_NOT), **other_routes, write: gateway_errors[0]}
+        exit_code, output, gh_calls, _, _ = run_case(
+            scratch, f"write-gateway-error-{write.replace(' ', '-')}", [(GATE_PASSED, 0)], routes)
+        check(f"a write, {write}, that fails with HTTP 504 is not run again, exit {code}",
+              exit_code == code and len(calls_of(gh_calls, *prefix)) == 1 and message in output
+              and gateway_errors[0]["stderr"].strip() in output, f"exit {exit_code}\n{output}")
 
 
 def main():
@@ -2359,7 +2836,7 @@ def main():
         check("the merge runs exactly the command the gate printed",
               merge is not None and calls[merge] == EXPECTED_MERGE, json.dumps(calls))
         check("the gate that runs is --review-tools-worktree-at-main's, not the one beside the program",
-              gate_calls == [f"{PULL_REQUEST} {HEAD} {SINCE}"], repr(gate_calls))
+              gate_calls == [f"{PULL_REQUEST} {HEAD}"], repr(gate_calls))
         check("every gh call carries the merge account's token, read from the gate's own file",
               gh_calls and all(call["gh_token"] == TOKEN for call in gh_calls),
               json.dumps(gh_calls))
@@ -2519,6 +2996,8 @@ def main():
                   f"{TELL_THE_USER_WITH_THE_GH_ERROR}" in output,
               f"exit {exit_code}\n{output}")
 
+        gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch)
+
         routes = default_routes(STACKED_AND_NOT, merge_exit=1)
         routes["view-state"] = {"stdout": '{"state":"OPEN","mc":null}\n'}
         exit_code, output, gh_calls, _, _ = run_case(
@@ -2542,6 +3021,21 @@ def main():
         check("a merge killed by a signal exits 1 and leaves the review worktrees in place",
               exit_code == 1 and (review_worktrees / "pr10-head").is_dir()
               and (review_worktrees / "pr10-merged").is_dir(), f"exit {exit_code}\n{output}")
+
+        exit_code, output, gh_calls, gate_calls, _ = run_case(
+            scratch, "reviewed-since-time-given", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
+            extra_arguments=["2026-10-09T21:00:00Z"])
+        check("a third argument, the reviewed-since time the gate once took, exits 2 before the gate "
+              "or gh runs, giving the form to use",
+              exit_code == 2 and gate_calls == [] and gh_calls == []
+              and output == "STOP: not merged: this program takes two arguments, the pull request number "
+                            "and the nn-head-commit, and was also given 2026-10-09T21:00:00Z.\n"
+                            "If that is a reviewed-since time, leave it out: merge-gate.sh works "
+                            "reviewed-since out from the pull request's reviews.\n"
+                            "Run it as: scripts/merge-lane-pull-request-merge-through-merge-gate-with-"
+                            "stacked-pull-request-retarget.py <pull request number> <the nn-head-commit, "
+                            "all 40 characters>\n",
+              f"exit {exit_code}\n{output}")
 
         exit_code, output, gh_calls, gate_calls, _ = run_case(
             scratch, "no-token", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
@@ -2574,7 +3068,7 @@ def main():
               and git_output(review_tools, "symbolic-ref", "-q", "HEAD", check=False) == ""
               and (review_tools / "new-on-main.txt").is_file()
               and (review_tools / "scripts" / "merge-gate.sh").is_file()
-              and gate_calls == [f"{PULL_REQUEST} {HEAD} {SINCE}"]
+              and gate_calls == [f"{PULL_REQUEST} {HEAD}"]
               and index_of(argvs(gh_calls), ["pr", "merge"]) is not None
               and printed_in_order(output,
                                    f"checked out origin/main in {review_tools}, which was at ",
@@ -2786,6 +3280,26 @@ def main():
                   scratch / "after-merge-passes" / "review-tools")),
               f"exit {exit_code}\n{output}")
 
+        name = "after-merge-runner-takes-the-merge-lane-flag"
+        exit_code, output, _, _, _ = run_case(
+            scratch, name, [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
+            origin_files={"scripts/run-all-test-suites.py":
+                          FAKE_RUNNER + "# takes --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight\n"})
+        calls = runner_calls(scratch, name)
+        check("when the runner at the merge commit takes --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, the "
+              "after-merge test run is given it; the fake runner of the case above, which "
+              "predates the flag, is not",
+              exit_code == 0 and len(calls) == 1
+              and calls[0]["argv"][:3] == ["--only-suites-whose-recorded-inputs-changed-since",
+                                           HEAD, "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"],
+              f"exit {exit_code}\n{output}\n{json.dumps(calls)}")
+        check("a runner that cannot be read is given no --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, so the "
+              "test run that starts it reports why",
+              program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
+                  scratch / name / "no-such-runner.py") == ()
+              and program.merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(
+                  scratch / name) == ())
+
         def head_test_run_recordings(directory):
             saved = directory / "outputs" / "hr" / "pr10" / "recorded-inputs"
             recording_in_store(saved, directory, RECORDED_SUITE,
@@ -2800,7 +3314,7 @@ def main():
         outputs = scratch / name / "outputs"
         store = outputs / "hr" / "store"
         saved = outputs / "hr" / "pr10" / "recorded-inputs"
-        adopted = sorted(path.name for path in store.glob("*/*.json"))
+        adopted = sorted(path.parent.name for path in store.glob("*/*/*.json"))
         adopted_line = (f"adopted 1 recordings into {store} from {saved}, where this pull "
                         f"request's head test runs saved their recordings; a recording is "
                         f"adopted only when its run passed and it matches the merge commit")
@@ -2809,15 +3323,15 @@ def main():
               "hr/store, one that read another copy of its suite is not, and "
               "hr/pr10/recorded-inputs is removed",
               exit_code == 0
-              and adopted == [RECORDED_SUITE.replace("/", "__") + ".json"]
+              and adopted == [RECORDED_SUITE.replace("/", "__")]
               and printed_in_order(output, adopted_line, "testing main at the merge commit")
               and not saved.exists(), f"exit {exit_code}\n{output}\n{adopted}")
         default = default_recorded_inputs_directory(scratch / name)
-        in_default = sorted(path.name for path in default.glob("*/*.json"))
+        in_default = sorted(path.parent.name for path in default.glob("*/*/*.json"))
         check("before the after-merge test run starts, and after hr/pr10/recorded-inputs is "
               "adopted, the recordings in hr/store that match the merge commit are adopted into "
               "the runner's default recorded-inputs directory, which the run selects by",
-              in_default == [RECORDED_SUITE.replace("/", "__") + ".json"]
+              in_default == [RECORDED_SUITE.replace("/", "__")]
               and printed_in_order(output, adopted_line,
                                    f"adopted 1 recordings into {default} from {store}, the "
                                    f"store merge-lane head test runs select by; a recording is adopted only when",
@@ -2840,10 +3354,10 @@ def main():
             origin_files={RECORDED_SUITE: "print('ok')\n"},
             before_the_program_runs=after_merge_test_run_recording)
         store = scratch / name / "outputs" / "hr" / "store"
-        adopted = sorted(path.name for path in store.glob("*/*.json"))
+        adopted = sorted(path.parent.name for path in store.glob("*/*/*.json"))
         check("after the after-merge test run, a recording in the runner's default "
               "recorded-inputs directory that matches the merge commit is adopted into hr/store",
-              exit_code == 0 and adopted == [RECORDED_SUITE.replace("/", "__") + ".json"]
+              exit_code == 0 and adopted == [RECORDED_SUITE.replace("/", "__")]
               and printed_in_order(output, "testing main at the merge commit",
                                    f"adopted 1 recordings into {store} from "
                                    f"{default_recorded_inputs_directory(scratch / name)}, "
@@ -2863,21 +3377,23 @@ def main():
             origin_files={RECORDED_SUITE: "print('ok')\n", STALE_SUITE: "print('ok')\n"},
             before_the_program_runs=stale_default_and_matching_store)
         default = default_recorded_inputs_directory(scratch / name)
-        found = {path.name: json.loads(path.read_text())["reads"]
-                 for path in default.glob("*/*.json")}
-        check("before the after-merge test run, a stale recording in the runner's default "
-              "recorded-inputs directory is replaced by the one in hr/store that matches the "
-              "merge commit, and a recording in hr/store that does not match is not adopted",
+        found = sorted((path.parent.name, json.loads(path.read_text())["reads"][RECORDED_SUITE])
+                       for path in default.glob("*/*/*.json"))
+        check("before the after-merge test run, the recording in hr/store that matches the "
+              "merge commit is adopted into the runner's default recorded-inputs directory "
+              "beside its outdated one, and a recording in hr/store that does not match is not "
+              "adopted",
               exit_code == 0
-              and found == {RECORDED_SUITE.replace("/", "__") + ".json": {
-                  RECORDED_SUITE: blob_of(scratch / name, RECORDED_SUITE)}}
+              and found == sorted([(RECORDED_SUITE.replace("/", "__"), "0" * 40),
+                                   (RECORDED_SUITE.replace("/", "__"),
+                                    blob_of(scratch / name, RECORDED_SUITE))])
               and printed_in_order(output, f"adopted 1 recordings into {default} from ",
                                    "testing main at the merge commit"),
               f"exit {exit_code}\n{output}\n{found}")
 
         def default_cannot_be_written(directory):
             stale_default_and_matching_store(directory)
-            for held in default_recorded_inputs_directory(directory).glob("*"):
+            for held in default_recorded_inputs_directory(directory).glob("**/"):
                 held.chmod(0o555)
 
         name = "recordings-not-adopted-into-the-default-store"
@@ -2887,7 +3403,7 @@ def main():
                 origin_files={RECORDED_SUITE: "print('ok')\n", STALE_SUITE: "print('ok')\n"},
                 before_the_program_runs=default_cannot_be_written)
         finally:
-            for held in default_recorded_inputs_directory(scratch / name).glob("*"):
+            for held in default_recorded_inputs_directory(scratch / name).glob("**/"):
                 held.chmod(0o755)
         default = default_recorded_inputs_directory(scratch / name)
         store = scratch / name / "outputs" / "hr" / "store"
@@ -3129,6 +3645,8 @@ def main():
               and not merge_commit_worktree.exists(), f"exit {exit_code}\n{output}")
 
         merge_program_lock_and_merge_queue_stop_file_cases(scratch)
+        after_merge_test_run_in_background_cases(scratch)
+        background_runs_waited_for_without_the_option_cases(scratch)
         failed_suites_kept_in_view_cases(scratch)
         suite_selection_main_commit_cases(scratch)
 

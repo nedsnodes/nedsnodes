@@ -153,7 +153,7 @@ if not SCAN_ONLY:
     check("a checkout whose skip lines are all counted exits 0",
           accepted.returncode == 0, accepted.stdout + accepted.stderr)
 
-listed = subprocess.run(["git", "-C", str(REPOSITORY), "ls-files", "--", "*-test.py", "*-test.sh"],
+listed = subprocess.run(["git", "-C", str(REPOSITORY), "ls-files", "--", "*-test.py", "*__test.py", "*-test.sh", "*__test.sh"],
                         capture_output=True, text=True)
 check("git lists the nn-test-suites", listed.returncode == 0 and listed.stdout.strip(),
       listed.stderr)
