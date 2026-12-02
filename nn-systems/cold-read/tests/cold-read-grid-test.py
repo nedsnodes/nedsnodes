@@ -1309,7 +1309,9 @@ try:
     bracketed_directory.mkdir()
     (bracketed_directory / "report.md").write_text("written\n", encoding="utf-8")
     clock_probe = scratch / "print-whether-the-clock-jumped.py"
-    clock_probe.write_text("import time\nprint(time.monotonic() > 10**8)\n", encoding="utf-8")
+    # CLOCK_MONOTONIC is not patched, so the difference is the jump alone, whatever the uptime.
+    clock_probe.write_text("import time\nprint(time.monotonic() - time.clock_gettime(time.CLOCK_MONOTONIC) > 10**8)\n",
+                           encoding="utf-8")
     bracket_launcher = scratch / "grid-with-clock-jumped-once-files-exist-in-bracketed-directory.py"
     bracket_launcher.write_text(GRID_WITH_CLOCK_JUMPED_ONCE_FILES_EXIST, encoding="utf-8")
     probe = subprocess.run(
@@ -1317,6 +1319,13 @@ try:
          str(10**9)], capture_output=True, text=True, timeout=60)
     check("the clock launcher counts the watched files in a directory whose name holds [ and ]",
           probe.stdout.strip() == "True", f"stdout {probe.stdout!r} stderr {probe.stderr[-500:]!r}")
+    # Two files are watched for and one exists, so the clock must not jump.
+    unjumped_probe = subprocess.run(
+        [sys.executable, str(bracket_launcher), str(clock_probe), str(bracketed_directory), "*.md", "2",
+         str(10**9)], capture_output=True, text=True, timeout=60)
+    check("the clock probe reports no jump when the launcher counts too few watched files",
+          unjumped_probe.stdout.strip() == "False",
+          f"stdout {unjumped_probe.stdout!r} stderr {unjumped_probe.stderr[-500:]!r}")
 
     # --- The deadline passes before the grid has made a record -----------------
     repository = build_scratch_repository(scratch, "checkout-deadline-before-any-record")
@@ -2406,7 +2415,8 @@ try:
           "a reviewer's, says to edit out only the reviewer's writing otherwise, all on the one line "
           "after the finding",
           len(fallback_next_step) == 2
-          and "whose every uncommitted change shows a reviewer wrote it" in fallback_next_step[1]
+          and "whose every uncommitted change shows a reviewer made it" in fallback_next_step[1]
+          and "`git status --untracked-files=all`" in fallback_next_step[1]
           and "delete only the reviewer's writing, by editing the file" in fallback_next_step[1]
           and "throws away every uncommitted change to the file" in fallback_next_step[1],
           grid_module.STOPPED_CELL_WRITE_CHECK_LINE)
