@@ -65,7 +65,7 @@ REPOSITORY_FILES = ("CLAUDE.md", "scripts/tool-one.py", "nn-systems/cold-read/co
                     "docs/issues/2118-ruling-agent-keeps-user-rulings.md", "SKILL.md", "CLAUDE",
                     "nn-systems/nn-shared-database/nn-shared-database-service.py",
                     "docs/cross-project/nedsnodes-ai-native-software-development-notes.md",
-                    KEPT_FILE)
+                    KEPT_FILE, "nn-systems/cold-read/cold_read_cell__common.py")
 
 
 def human(text, stamp, cwd=SEAT_DIRECTORY, **fields):
@@ -358,6 +358,44 @@ with tempfile.TemporaryDirectory() as directory:
     check("a system named in an old record by its old directory alone, with no file, is tagged under its new name",
           case.tags(old_record) == {"nn-systems/handoff/"}, case.tags(old_record))
 
+# A record written before the shared modules' snake_case rename names a module by its hyphenated name, and a tag
+# stored then keeps that name. The hyphenated names are built from parts, because a test that cites a removed path
+# fails branch-leaves-no-citations-of-removed-paths-test.py.
+MODULE_NAME_BEFORE_SNAKE_CASE_RENAME = "-".join(("cold", "read", "cell", "common"))
+MODULE_BEFORE_SNAKE_CASE_RENAME = f"nn-systems/cold-read/{MODULE_NAME_BEFORE_SNAKE_CASE_RENAME}.py"
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    old_record = f"see {MODULE_BEFORE_SNAKE_CASE_RENAME}"
+    case.transcript("ned-box", [human(old_record, "2026-10-24T00:00:00Z")])
+    case.run()
+    check("a shared module named by its hyphenated name in an old record is tagged under its snake_case name",
+          case.tags(old_record) == {"nn-systems/cold-read/", "nn-systems/cold-read/cold_read_cell__common.py"},
+          case.tags(old_record))
+    connection = sqlite3.connect(str(case.store_directory / program.STORE_FILE_NAME))
+    with connection:
+        connection.execute("UPDATE entry_tags SET tag = ? WHERE tag = 'nn-systems/cold-read/cold_read_cell__common.py'",
+                           (MODULE_BEFORE_SNAKE_CASE_RENAME,))
+    connection.close()
+    case.run()
+    check("a shared module tag stored under its hyphenated name makes an anchor under its snake_case name",
+          "/nn-systems/cold-read/cold_read_cell__common.py" in case.anchors()
+          and "/" + MODULE_BEFORE_SNAKE_CASE_RENAME not in case.anchors(), case.anchors())
+check("a shared module's hyphenated test name maps to its test's name after the snake_case rename",
+      program.shared_module_path_after_snake_case_rename(
+          f"nn-systems/cold-read/tests/{MODULE_NAME_BEFORE_SNAKE_CASE_RENAME}-test.py")
+      == "nn-systems/cold-read/tests/cold_read_cell__common__test.py")
+# Built from parts: the single-underscore names were the module's and its test's on this rename's own branch only.
+SINGLE_UNDERSCORE_NAME_STEM = "cold_read_cell" + "_common"
+check("a shared module's single-underscore name maps to its double-underscore name",
+      program.shared_module_path_after_snake_case_rename(f"nn-systems/cold-read/{SINGLE_UNDERSCORE_NAME_STEM}.py")
+      == "nn-systems/cold-read/cold_read_cell__common.py")
+check("a shared module's single-underscore test name maps to its double-underscore test name",
+      program.shared_module_path_after_snake_case_rename(f"nn-systems/cold-read/tests/{SINGLE_UNDERSCORE_NAME_STEM}-test.py")
+      == "nn-systems/cold-read/tests/cold_read_cell__common__test.py")
+check("a name already holding the double underscore comes back as it is",
+      program.shared_module_path_after_snake_case_rename("nn-systems/cold-read/cold_read_cell__common.py")
+      == "nn-systems/cold-read/cold_read_cell__common.py")
+
 # A file the rename kept under its old name is tagged, indexed and anchored under that name, which origin/main holds.
 with tempfile.TemporaryDirectory() as directory:
     case = Case(directory)
@@ -371,8 +409,8 @@ with tempfile.TemporaryDirectory() as directory:
 
 # The shared database's system and a file outside the wiki whose name had the old prefix, named by their old names in an old record.
 # The old paths are made from the rename's one list, so no line here cites a path the rename removed.
-path_names = load("project_rename_path_names_before_and_after_common",
-                  Path(__file__).resolve().with_name("project-rename-path-names-before-and-after-common.py"))
+path_names = load("project_rename_path_names_before_and_after__common",
+                  Path(__file__).resolve().with_name("project_rename_path_names_before_and_after__common.py"))
 SHARED_DATABASE_FILE_BEFORE_PROJECT_RENAME = path_names.convert_file_path_after_project_rename_to_path_before(
     "nn-systems/nn-shared-database/nn-shared-database-service.py")
 NOTES_FILE_BEFORE_PROJECT_RENAME = path_names.convert_file_path_after_project_rename_to_path_before(
@@ -629,17 +667,18 @@ with tempfile.TemporaryDirectory() as directory:
     index_path = case.store_directory / program.INDEX_FILE_NAME
     anchor_path = case.store_directory / program.ANCHOR_LIST_FILE_NAME
     earlier_index, earlier_anchors = index_path.read_bytes(), anchor_path.read_bytes()
-    case.transcript("ned-box", [human("kept, about AGENTS.md", "2026-10-22T00:00:00Z")])
+    case.transcript("ned-box", [human("kept, about scripts/tool-one.py", "2026-10-22T00:00:00Z")], append=True)
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
     result = case.run()
     check("an index file that cannot be written is reported FAILED, exit 1, the store keeps the entries, the "
-          "anchor list holds the anchors of the index file on disk, and the summary gives no count for the index",
+          "anchor list holds the anchors of the index file on disk, not the new entry's, and the summary gives no count for the index",
           earlier_run.returncode == 0 and result.returncode == 1
           and f"FAILED: the index file {index_path}:" in result.stderr
           and "FAILED: the anchor list" not in result.stderr
           and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
           and f"index file {index_path} not written;" in result.stdout
-          and sorted(entry[1] for entry in case.entries()) == ["earlier, about CLAUDE.md", "kept, about AGENTS.md"]
+          and sorted(entry[1] for entry in case.entries()) == ["earlier, about CLAUDE.md",
+                                                                 "kept, about scripts/tool-one.py"]
           and index_path.read_bytes() == earlier_index and anchor_path.read_bytes() == earlier_anchors
           and earlier_anchors == b"/CLAUDE.md\n", described(result))
 
@@ -662,7 +701,7 @@ with tempfile.TemporaryDirectory() as directory:
           and earlier_anchors == b"/.claude/skills/find-info/SKILL.md\n/CLAUDE.md\n/nn-systems/skills/\n"
           and result.returncode == 1
           and f"FAILED: the anchor list {anchor_path}: the index file {index_path} holds 1 entries, but its "
-              f"header's standing_entry_count is 2" in result.stderr
+              f"header's standing_entry_count is 2, and the two must be equal" in result.stderr
           and anchor_path.read_bytes() == earlier_anchors
           and f"anchor list {anchor_path} not written" in result.stdout, described(result))
 
@@ -678,14 +717,38 @@ with tempfile.TemporaryDirectory() as directory:
     split_run = case.run()
     stale_anchors = case.anchors()
     anchor_partial.rmdir()
+    case.transcript("ned-box", [human("third, about scripts/tool-one.py", "2026-10-23T00:00:00Z")], append=True)
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir()
     result = case.run()
     check("after a run that left the anchor list behind the index file, a run that cannot replace the index file "
-          "writes the anchor list from the index file on disk, so the two agree again",
+          "writes the anchor list from the index file on disk, not from this run's new entry, so the two agree again",
           split_run.returncode == 1 and stale_anchors == ["/CLAUDE.md"] and result.returncode == 1
           and case.anchors() == ["/.claude/skills/find-info/SKILL.md", "/CLAUDE.md", "/nn-systems/skills/"]
           and f"anchor list {case.store_directory / program.ANCHOR_LIST_FILE_NAME} holds 3 anchors" in result.stdout,
           described(result) + f" stale {stale_anchors}, now {case.anchors()}")
+
+
+# The index file is replaced; the anchor list is written from this run's anchors, with no read of the file on disk.
+with tempfile.TemporaryDirectory() as directory:
+    case = Case(directory)
+    case.transcript("ned-box", [human("first, about CLAUDE.md", "2026-10-21T00:00:00Z")])
+    real_anchors_in_index_file = program.anchors_in_index_file
+
+    def index_file_unreadable(path):
+        raise OSError(5, "Input/output error")
+
+    program.anchors_in_index_file = index_file_unreadable
+    stdout, stderr = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            exit_code = program.run(case.log_store, case.agents, case.checkout)
+    finally:
+        program.anchors_in_index_file = real_anchors_in_index_file
+    anchors = case.anchors() if (case.store_directory / program.ANCHOR_LIST_FILE_NAME).exists() else None
+    check("after the index file is replaced, the anchor list is written from this run's anchors, so an index file "
+          "that cannot be read back fails nothing",
+          exit_code == 0 and stderr.getvalue() == "" and anchors == ["/CLAUDE.md"],
+          f"exit {exit_code}: {stderr.getvalue()} anchors {anchors}")
 
 
 class StderrNotWritable(io.StringIO):
@@ -750,13 +813,15 @@ with tempfile.TemporaryDirectory() as directory:
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
     result = case.run()
     failed_line = f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:"
+    # The full header, because the temporary directory's path can hold the word Traceback.
+    traceback_header = "Traceback (most recent call last):"
     check("when the run-history write fails after an output write did, the output's FAILED line and its follow-up "
           "text are printed before the run-history error, and the run exits 1",
           earlier_run.returncode == 0 and result.returncode == 1 and failed_line in result.stderr
           and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
-          and "database or disk is full" in result.stderr and "Traceback" in result.stderr
-          and result.stderr.index(failed_line) < result.stderr.index("Traceback")
-          and result.stderr.index(f"`python3 {PROGRAM.resolve()}` once more") < result.stderr.index("Traceback"),
+          and "database or disk is full" in result.stderr and traceback_header in result.stderr
+          and result.stderr.index(failed_line) < result.stderr.index(traceback_header)
+          and result.stderr.index(f"`python3 {PROGRAM.resolve()}` once more") < result.stderr.index(traceback_header),
           described(result))
 
 # The anchor list cannot be written after the index file was replaced, in a --failures-only run as cron makes.

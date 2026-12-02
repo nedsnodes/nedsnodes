@@ -314,7 +314,7 @@ def loaded(name, path):
 
 
 GUARD_DECISION_FILE_NAMES = ("instruction-file-guard.py",
-                             "draft-document-place-directories-definition-and-membership-common.py")
+                             "draft_document_place_directories_definition_and_membership__common.py")
 _guard_version = None
 
 
@@ -336,9 +336,9 @@ def snapshots():
 
 
 def saved_copy_put_back():
-    return loaded("saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole_common",
+    return loaded("saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common",
                   CLONE_ROOT / "nn-systems" / "general-tools"
-                  / "saved-copy-put-back-at-path-staged-beside-and-swapped-in-whole-common.py")
+                  / "saved_copy_put_back_at_path_staged_beside_and_swapped_in_whole__common.py")
 
 
 # ---------------------------------------------------------------- hashes and checked lines
@@ -1713,8 +1713,8 @@ def approve(pairs, cwd: Path):
         raise Refused(f"{cwd} is in no checkout, so there is no {APPROVAL_MARKER_NAME} to read; "
                       "run this command from your session's checkout")
     marker = checkout / APPROVAL_MARKER_NAME
-    words = loaded("guard_approval_marker_common",
-                   HOOK_PATH.parent / "guard-approval-marker-common.py").read_marker_approval(marker)
+    words = loaded("guard_approval_marker__common",
+                   HOOK_PATH.parent / "guard_approval_marker__common.py").read_marker_approval(marker)
     if words is None:
         raise Refused(f"there is no approval in {marker}. Show the user each change and ask him; "
                       f"if he approves, write his words into {marker} and run this command again")

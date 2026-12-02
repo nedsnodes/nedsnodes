@@ -56,9 +56,9 @@ HOOK_MODULE = importlib.util.module_from_spec(HOOK_MODULE_SPEC)
 HOOK_MODULE_SPEC.loader.exec_module(HOOK_MODULE)
 
 _rule_failure_lines_spec = importlib.util.spec_from_file_location(
-    "rule_enforcing_nn_test_suite_failure_message_closing_lines_text_common",
+    "rule_enforcing_nn_test_suite_failure_message_closing_lines_text__common",
     REPOSITORY_ROOT / "nn-systems" / "general-tools"
-    / "rule-enforcing-nn-test-suite-failure-message-closing-lines-text-common.py")
+    / "rule_enforcing_nn_test_suite_failure_message_closing_lines_text__common.py")
 RULE_FAILURE_LINES = importlib.util.module_from_spec(_rule_failure_lines_spec)
 _rule_failure_lines_spec.loader.exec_module(RULE_FAILURE_LINES)
 
@@ -221,11 +221,11 @@ with tempfile.TemporaryDirectory() as temporary_directory:
               "A basename, other than SKILL.md, README.md and .gitkeep, belongs to one "
               "tracked file, so the file can be cited by its basename."),
           repr(padded_warning_lines[0]))
-    check("line 3 tells a draft's writer to end its name -draft and keep the tracked file",
+    check("line 3 tells a draft's writer to name it <subject>__draft.<extension> and keep the tracked file",
           padded_warning_lines[2] == (
               "If the file you wrote is a draft of a new version of "
-              "scripts/cold-read-grid.py, rename the file you wrote so its name ends "
-              "-draft before the extension, or at the end of a name that has none; tell "
+              "scripts/cold-read-grid.py, rename the file you wrote to "
+              "<subject>__draft.<extension>, or to <subject>__draft for a name with no extension; tell "
               "whoever expects the old path the new one; and leave "
               "scripts/cold-read-grid.py as it is."),
           repr(padded_warning_lines[2]))

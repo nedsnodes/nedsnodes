@@ -252,7 +252,7 @@ import typing
 # has hyphens.
 _record_names_spec = importlib.util.spec_from_file_location(
     "cold_read_record_names",
-    pathlib.Path(__file__).with_name("cold-read-record-names-common.py"))
+    pathlib.Path(__file__).with_name("cold_read_record_names__common.py"))
 record_names = importlib.util.module_from_spec(_record_names_spec)
 _record_names_spec.loader.exec_module(record_names)
 RECORDS_DIR = record_names.RECORDS_DIR
@@ -347,7 +347,7 @@ What each kind holds and how its files are named is decided by its owner,
 in the nedschorus repository, which this machine also clones:
 
 - `cold-read-records/` -- cold-read-records, named by
-  `nn-systems/cold-read/cold-read-record-names-common.py`
+  `nn-systems/cold-read/cold_read_record_names__common.py`
 - `sanity-check-records/` -- the /sanity-check skill's records, shipped by
   `scripts/sanity-check-record-ship.py`
 - `walk/` -- approval-walk files, named by the walk-me-through skill, shipped
@@ -376,7 +376,7 @@ in the nedschorus repository, which this machine also clones:
   machine's scheduled check that the work-snapshot hook finds a real claude
   session, written by
   `nn-systems/handoff/uncommitted-work-snapshot-hook-scheduled-check-that-real-claude-session-is-recorded-as-owner.py`
-- `ghi-guide-agent-proposed-improvements-or-changes/` -- ghi-guide-agent's ruling questions
+- `ghi-guide-agent-proposed-improvements-or-changes/` -- ghi-guide's ruling questions
   about GHI-MDs, each a proposed-improvements-or-changes-file settled in
   place, written by `scripts/ghi-issue-write.py`
 - `guarded-file-versions-and-approvals/` -- each machine's log of every

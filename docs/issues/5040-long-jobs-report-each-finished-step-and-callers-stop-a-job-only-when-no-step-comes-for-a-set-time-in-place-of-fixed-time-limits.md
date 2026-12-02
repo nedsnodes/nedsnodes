@@ -7,7 +7,7 @@ kind: design
 
 ## Why
 
-Today a caller gives each long job one fixed time limit. For example, `scripts/ghi-issue-write.py` waits up to 2,220 seconds for ghi-guide-agent's first answer after a fresh start. That figure is an estimate of the worst case: 220 file reads at 8.2 seconds each. The one fresh start timed since then read 1 file and answered in 6 seconds (unverified). A fixed limit therefore has to be sized for a rare worst case, and a job that is stuck keeps its caller waiting for the whole limit.
+Today a caller gives each long job one fixed time limit. For example, `scripts/ghi-issue-write.py` waits up to 2,220 seconds for ghi-guide's first answer after a fresh start. That figure is an estimate of the worst case: 220 file reads at 8.2 seconds each. The one fresh start timed since then read 1 file and answered in 6 seconds (unverified). A fixed limit therefore has to be sized for a rare worst case, and a job that is stuck keeps its caller waiting for the whole limit.
 
 The user proposed the change below on 2026-11-24, while reading item 21 of approval-walk reboot-test-undecided-items-carried-over-from-git-worktrees-redesign-approval-walk-2026-11-22 (its minutes, line 174, at nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/reboot-test-undecided-items-carried-over-from-git-worktrees-redesign-approval-walk-2026-11-22-minutes.md). Item 92 of the same approval-walk, settled on 2026-11-26, files this GHI and brings its design back to him for approval.
 
@@ -22,11 +22,11 @@ The user proposed the change below on 2026-11-24, while reading item 21 of appro
 
 ## Jobs it could cover
 
-ghi-guide-agent questions, cold-read and sanity-check reviewers, merge-lane review runs, and scheduled jobs.
+ghi-guide questions, cold-read and sanity-check reviewers, merge-lane review runs, and scheduled jobs.
 
 ## Related GHIs
 
-- [GHI 46](https://github.com/nedsnodes/nedsnodes/issues/46): ghi-guide-agent's design gives a question one overall timeout. As precedent it names a function that runs headless `claude -p` under three watchdogs, and it defers several watchdogs until the single timeout proves too blunt. Read that section of `docs/issues/46-ghi-guide-agent.system.design.md` before designing a new watcher.
+- [GHI 46](https://github.com/nedsnodes/nedsnodes/issues/46): ghi-guide's design gives a question one overall timeout. As precedent it names a function that runs headless `claude -p` under three watchdogs, and it defers several watchdogs until the single timeout proves too blunt. Read that section of `docs/issues/46-ghi-guide-agent.system.design.md` before designing a new watcher.
 - [GHI 2466](https://github.com/nedsnodes/nedsnodes/issues/2466), item 2.3: an agy cold-read-cell ends its read at agy's result line in stream-json output, and keeps the 30-minute limit when no result line comes. That stream of lines is a likely place to read finished steps from.
 - [GHI 27](https://github.com/nedsnodes/nedsnodes/issues/27): it warns that killing a slow but working agent-session is worse than leaving a wedged one.
 - [GHI 1983](https://github.com/nedsnodes/nedsnodes/issues/1983), closed: it set fixed time limits on every program that the Bash guard hooks under `.claude/guard-hooks/` start.

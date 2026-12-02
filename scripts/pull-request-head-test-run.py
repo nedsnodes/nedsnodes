@@ -74,9 +74,9 @@ try:
     run_all_test_suites = scheduled_full_test_run_of_main.run_all_test_suites
     EXIT_CHECKOUT_REFUSED = run_all_test_suites.EXIT_COULD_NOT_RUN
     git_output = module_loaded_by_path(
-        "git_machine_readable_output_runner_and_parser_common",
+        "git_machine_readable_output_runner_and_parser__common",
         REPOSITORY_ROOT / "nn-systems" / "general-tools"
-        / "git-machine-readable-output-runner-and-parser-common.py")
+        / "git_machine_readable_output_runner_and_parser__common.py")
 except Exception:
     if __name__ != "__main__":
         raise
@@ -269,6 +269,8 @@ def parse_arguments(argv):
     parser.add_argument("--recorded-inputs-directory")
     parser.add_argument("--save-recorded-inputs-to-directory")
     parser.add_argument("--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout")
+    parser.add_argument("--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout",
+                        action="store_true")
     return parser.parse_args(argv)
 
 
@@ -360,6 +362,9 @@ def main(argv=None, now=None, monotonic=time.monotonic) -> int:
         if arguments.also_leave_out_suites_whose_recorded_inputs_in_read_only_directory_match_checkout:
             command += ["--also-leave-out-suites-whose-recorded-inputs-in-read-only-directory-match-checkout",
                         arguments.also_leave_out_suites_whose_recorded_inputs_in_read_only_directory_match_checkout]
+        if arguments.also_leave_out_suites_whose_recorded_inputs_in_save_directory_match_checkout:
+            command.append(
+                "--also-leave-out-suites-whose-recorded-inputs-in-save-directory-match-checkout")
         try:
             completed, seconds_waiting_for_lock, lock_never_released = (
                 scheduled_run.run_test_suite_runner_waiting_for_the_machine_lock(

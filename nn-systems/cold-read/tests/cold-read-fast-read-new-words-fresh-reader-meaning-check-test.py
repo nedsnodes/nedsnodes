@@ -7,9 +7,12 @@ the launcher call is run against a stub launcher script, so no case reaches a mo
 Run: python3 nn-systems/cold-read/tests/cold-read-fast-read-new-words-fresh-reader-meaning-check-test.py
 """
 import importlib.util
+import os
 import pathlib
+import signal
 import sys
 import tempfile
+import threading
 import time
 
 SYSTEM_DIRECTORY = pathlib.Path(__file__).resolve().parent.parent
@@ -24,7 +27,7 @@ def load(name, file_name):
 
 new_words = load("new_words_under_test", "cold-read-fast-read-new-words-fresh-reader-meaning-check.py")
 findings_common = load("findings_common",
-                       "cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py")
+                       "cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py")
 
 failures = []
 
@@ -84,18 +87,21 @@ check("a line in another form is a problem quoting it, and the readable lines ar
 
 
 # --- One word's check, with the calls stubbed ----------------------------------------------------------------
+not_stopped = threading.Event()
+
+
 def scripted_ask(*answers):
     calls = []
     queue = list(answers)
 
-    def ask(cell_label, prompt_template, question_text):
+    def ask(cell_label, prompt_template, question_text, stop):
         calls.append((cell_label, question_text))
         return queue.pop(0)
     return ask, calls
 
 
 ask, calls = scripted_ask(("a person on a horse", ""), ("DIFFERS", ""))
-result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "the words after the letter", ask)
+result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "the words after the letter", ask, not_stopped)
 check("DIFFERS is the verdict when the compare call answers DIFFERS, and the guess is kept",
       result.verdict == new_words.NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS and result.guess == "a person on a horse", repr(result))
 check("the guess call is given the word alone, and the compare call the word, both meanings",
@@ -104,27 +110,27 @@ check("the guess call is given the word alone, and the compare call the word, bo
       and "the words after the letter" in calls[1][1] and "a person on a horse" in calls[1][1], repr(calls))
 ask, _ = scripted_ask(("the words after the letter", ""), ("MATCHES", ""))
 check("MATCHES is the verdict when the compare call answers MATCHES",
-      new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "the words after the letter", ask).verdict == new_words.NEW_WORD_MEANING_COMPARE_ANSWER_MATCHES)
+      new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "the words after the letter", ask, not_stopped).verdict == new_words.NEW_WORD_MEANING_COMPARE_ANSWER_MATCHES)
 ask, _ = scripted_ask(("a guess", ""), ("Matches, mostly.", ""))
-result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask)
+result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask, not_stopped)
 check("any compare answer other than exactly MATCHES or DIFFERS leaves the word not checked, naming the answer",
       result.verdict == new_words.NOT_CHECKED and "'Matches, mostly.'" in result.cause, repr(result))
 ask, calls = scripted_ask((None, "the call exited 1: cause: model-limit"))
-result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask)
+result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask, not_stopped)
 check("a failed guess call leaves the word not checked with its cause, and no compare call is made",
       result.verdict == new_words.NOT_CHECKED and "model-limit" in result.cause and len(calls) == 1, repr(result))
 ask, _ = scripted_ask(("", ""))
 check("an empty guess leaves the word not checked",
-      new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask).verdict == new_words.NOT_CHECKED)
+      new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask, not_stopped).verdict == new_words.NOT_CHECKED)
 ask, _ = scripted_ask(("a guess", ""), (None, "stopped at the time limit"))
-result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask)
+result = new_words.new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning("rider", "m", ask, not_stopped)
 check("a failed compare call leaves the word not checked with its cause",
       result.verdict == new_words.NOT_CHECKED and result.cause == "stopped at the time limit", repr(result))
 
 
 # --- The report section --------------------------------------------------------------------------------------
 def ask_by_word(table):
-    def ask(cell_label, prompt_template, question_text):
+    def ask(cell_label, prompt_template, question_text, stop):
         word = question_text.split("`")[1]
         guess, verdict = table[word]
         if cell_label == new_words.NEW_WORD_MEANING_GUESS_COLD_READ_CELL_LABEL:
@@ -206,11 +212,11 @@ with tempfile.TemporaryDirectory() as scratch_name:
     launcher.write_text(STUB_LAUNCHER, encoding="utf-8")
     later = time.monotonic() + 30
     answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
-        launcher, "new-word-meaning-compare", "{TARGET_PATH} {REPORT_PATH}", "`answer`\n", scratch / "a", later)
+        launcher, "new-word-meaning-compare", "{TARGET_PATH} {REPORT_PATH}", "`answer`\n", scratch / "a", later, not_stopped)
     check("a launcher's report is the answer, without its provenance stamp", (answer_text, cause) == ("MATCHES", ""),
           repr((answer_text, cause)))
     answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
-        launcher, "new-word-meaning-guess", "{TARGET_PATH} {REPORT_PATH}", "`fail`\n", scratch / "b", later)
+        launcher, "new-word-meaning-guess", "{TARGET_PATH} {REPORT_PATH}", "`fail`\n", scratch / "b", later, not_stopped)
     check("a launcher that fails gives no answer, and its cause line is the cause",
           answer_text is None and "exited 1" in cause and "cause: model-limit" in cause, repr((answer_text, cause)))
     import contextlib
@@ -218,22 +224,80 @@ with tempfile.TemporaryDirectory() as scratch_name:
     captured = io.StringIO()
     with contextlib.redirect_stderr(captured):
         answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
-            launcher, "new-word-meaning-compare", "{TARGET_PATH} {REPORT_PATH}", "`warn`\n", scratch / "w", later)
+            launcher, "new-word-meaning-compare", "{TARGET_PATH} {REPORT_PATH}", "`warn`\n", scratch / "w", later, not_stopped)
     check("a launcher that exits 0 after a warning gives its answer, and its warning reaches stderr",
           (answer_text, cause) == ("MATCHES", "") and "stray write" in captured.getvalue(),
           repr((answer_text, cause, captured.getvalue())))
     started = time.monotonic()
     answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
         launcher, "new-word-meaning-guess", "{TARGET_PATH} {REPORT_PATH}", "`hang`\n", scratch / "c",
-        time.monotonic() + 1)
+        time.monotonic() + 1, not_stopped)
     check("a launcher still running at the deadline is stopped, and gives no answer",
           answer_text is None and "time limit" in cause and time.monotonic() - started < 20, repr(cause))
     answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
         launcher, "new-word-meaning-guess", "{TARGET_PATH} {REPORT_PATH}", "`answer`\n", scratch / "d",
-        time.monotonic() - 1)
+        time.monotonic() - 1, not_stopped)
     check("a call whose deadline has passed starts no launcher",
           answer_text is None and "ran out before this call started" in cause
           and not (scratch / "d" / "answer").exists(), repr(cause))
+    stopped = threading.Event()
+    stopped.set()
+    answer_text, cause = new_words.cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
+        launcher, "new-word-meaning-compare", "{TARGET_PATH} {REPORT_PATH}", "`answer`\n", scratch / "e", later, stopped)
+    check("a call made after the stop starts no launcher",
+          answer_text is None and cause == new_words.COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT
+          and not (scratch / "e" / "answer").exists(), repr(cause))
+
+# --- A stop during the check of new words, against a stub launcher that sleeps --------------------------------
+SLEEPING_STUB_LAUNCHER = """import os, pathlib, sys, time
+argv = sys.argv
+report = pathlib.Path(argv[argv.index("--report") + 1])
+report.parent.parent.joinpath("launcher.pid").write_text(str(os.getpid()))
+time.sleep(20)
+# An answer, so that a guess call that is not stopped is followed by its compare call.
+report.parent.mkdir(parents=True, exist_ok=True)
+report.write_text("a guess", encoding="utf-8")
+"""
+
+
+def process_is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+with tempfile.TemporaryDirectory() as scratch_name:
+    scratch = pathlib.Path(scratch_name)
+    launcher = scratch / "sleeping-stub-launcher.py"
+    launcher.write_text(SLEEPING_STUB_LAUNCHER, encoding="utf-8")
+    words = "".join(f"- `zorble{number}`: a made-up word\n" for number in range(3))
+    answer = new_words.fast_clarify_cell_report_new_words_section_split_off_and_parse(
+        f"## Words with a meaning of their own\n\n{words}")
+    checked_at_once, new_words.NEW_WORDS_CHECKED_AT_ONCE = new_words.NEW_WORDS_CHECKED_AT_ONCE, 2
+    # As cold-read-fast-read.py's main() installs it.
+    previous_handler = signal.signal(signal.SIGTERM, new_words.cell_common.exit_on_sigterm)
+    stopper = threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM))
+    exit_code, started = None, time.monotonic()
+    try:
+        stopper.start()
+        new_words.new_words_fresh_reader_meaning_checks_run_into_report_section_and_stderr_lines(
+            answer, whole_document=True, known_words=lambda: set(),
+            ask=new_words.cold_read_cell_launcher_call_function_factory_with_one_deadline_shared_by_all_calls(
+                launcher, scratch))
+    except SystemExit as stopped:
+        exit_code = stopped.code
+    finally:
+        elapsed = time.monotonic() - started
+        stopper.cancel()
+        signal.signal(signal.SIGTERM, previous_handler)
+        new_words.NEW_WORDS_CHECKED_AT_ONCE = checked_at_once
+    pids = [int(pid_file.read_text()) for pid_file in scratch.glob("new-word-checks/*/launcher.pid")]
+    check("a stop during the check of new words reaches the caller within seconds, not when the launchers end",
+          exit_code == 143 and elapsed < 8, repr((exit_code, elapsed)))
+    check("a stop leaves no launcher running, and starts no queued check and no compare call",
+          len(pids) == 2 and not any(process_is_running(pid) for pid in pids), repr(pids))
 
 print()
 if failures:

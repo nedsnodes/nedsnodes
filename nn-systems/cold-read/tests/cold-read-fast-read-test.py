@@ -3,7 +3,7 @@
 
 WHAT IS PINNED HERE.
 
-  - The report-path rule. A walk draft, docs/walk/<name>-draft.md under the
+  - The report-path rule. A walk draft, docs/walk/<name>__draft.md under the
     checkout, is read into docs/walk/<name>-cold-read-fast-read.md beside it, and a
     suggestions file left by an earlier read is replaced, whatever the clock
     says. Anything else -- another directory in the checkout, a file outside
@@ -88,7 +88,7 @@ WHAT IS PINNED HERE.
     entities, URLs and their fragments are not bare numbers.
 
 Each case that launches the read builds a throwaway git repository holding a
-copy of the scripts, as nn-systems/cold-read/tests/cold-read-cell-common-test.py does, so the
+copy of the scripts, as nn-systems/cold-read/tests/cold_read_cell__common__test.py does, so the
 read's repository root -- and with it the docs/walk and cold-read-records
 paths the rule names -- is the scratch tree. The one exception is the case
 that compares the embedded template against the skill's prompt file: both of
@@ -139,8 +139,8 @@ _git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixt
 _git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
 _git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
 _verdict_line_spec = importlib.util.spec_from_file_location(
-    "nn_test_suite_verdict_line_print_and_exit_common",
-    REPO_ROOT / "nn-systems" / "general-tools" / "nn-test-suite-verdict-line-print-and-exit-common.py")
+    "nn_test_suite_verdict_line_print_and_exit__common",
+    REPO_ROOT / "nn-systems" / "general-tools" / "nn_test_suite_verdict_line_print_and_exit__common.py")
 verdict_line = importlib.util.module_from_spec(_verdict_line_spec)
 _verdict_line_spec.loader.exec_module(verdict_line)
 
@@ -154,7 +154,7 @@ _scratch_repository_fixture_spec.loader.exec_module(scratch_repository_fixture)
 
 # The shared cell module, whose own suite pins its wording; the cases here take that wording from it.
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", SYSTEM_DIRECTORY / "cold-read-cell-common.py")
+    "cold_read_cell__common", SYSTEM_DIRECTORY / "cold_read_cell__common.py")
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 # Every read on the records route ships its record; here, to a scratch
@@ -204,12 +204,20 @@ EMBEDDED_PROMPT_COPY_AND_SOURCE_PAIRS = (
      ".claude/skills/cold-read/prompts/fast-clarify-prompt.md"),
 )
 
+# How long, in seconds, a stub may take to start on a loaded machine. The
+# watch of a stub's death and a stub's wait for a file each outlast the one
+# before, so each still sees what it waits for when the stub starts late.
+STUB_START_ALLOWANCE_SECONDS = 60
+QUESTION_4_STUB_DEATH_WATCH_SECONDS = STUB_START_ALLOWANCE_SECONDS + 30
+STUB_WAIT_FOR_FILE_SECONDS = QUESTION_4_STUB_DEATH_WATCH_SECONDS + 30
+
 # The stub `agy`: the model from --model, the prompt from the one stream-json
 # line the agy cell writes to its stdin,
 # the plan from the environment, and a counter file that counts launches so
 # "fail_first_attempts": N fails the first N and succeeds after; "hang"
 # sleeps past any deadline a case sets; "wait_for_file" fails unless that file
-# appears within 20 s; "started_file" is written first thing; "answers_by_prompt",
+# appears within STUB_WAIT_FOR_FILE_SECONDS; "started_file" is written first thing; "pid_file" gets
+# the stub's process ID, first thing; "answers_by_prompt",
 # a list of [text, answer], writes the answer of the first text the prompt holds
 # and succeeds, which is how a case answers the new-word calls apart from the
 # fast-clarify cell, since all run on one model.
@@ -223,6 +231,8 @@ step = plan.get(model, plan.get("*", {}))
 counter_path = pathlib.Path(os.environ["COLD_READ_AGY_CELL_TEST_STUB_COUNTER_PATH"])
 launches = (int(counter_path.read_text()) if counter_path.is_file() else 0) + 1
 counter_path.write_text(str(launches))
+if "pid_file" in step:
+    pathlib.Path(step["pid_file"]).write_text(str(os.getpid()), encoding="utf-8")
 if "started_file" in step:
     pathlib.Path(step["started_file"]).write_text("started", encoding="utf-8")
 if step.get("hang"):
@@ -230,7 +240,8 @@ if step.get("hang"):
     time.sleep(300)
 if "wait_for_file" in step:
     import time
-    for _ in range(200):
+    waited_until = time.monotonic() + STUB_WAIT_FOR_FILE_SECONDS
+    while time.monotonic() < waited_until:
         if pathlib.Path(step["wait_for_file"]).exists():
             break
         time.sleep(0.1)
@@ -268,7 +279,7 @@ if "report" in step:
 if "stdout" in step:
     sys.stdout.write(step["stdout"])
 sys.exit(step.get("exit", 0))
-"""
+""".replace("STUB_WAIT_FOR_FILE_SECONDS", str(STUB_WAIT_FOR_FILE_SECONDS))
 
 # The stub `claude`, which the claude cell launcher runs for the Sonnet
 # backup and for Question 4. It is on PATH in every case, so no case reaches
@@ -279,7 +290,7 @@ sys.exit(step.get("exit", 0))
 # is what a failure prints; "dump_prompt" saves the prompt; "dump_settings"
 # saves the value of --settings; "pid_file" saves
 # the stub's process ID, first thing; "wait_for_file" fails unless that file
-# appears within 20 s; "sleep_seconds" sleeps that long after it; "hang"
+# appears within STUB_WAIT_FOR_FILE_SECONDS; "sleep_seconds" sleeps that long after it; "hang"
 # sleeps past any deadline a case sets; "concurrent_read_answer" exits 0 without writing its own report, after
 # writing that text where a concurrent fast read, in a temporary directory of
 # its own, would write its Question 4 answer; it saves that directory, then
@@ -308,7 +319,8 @@ if "dump_prompt" in plan:
 if "dump_settings" in plan:
     pathlib.Path(plan["dump_settings"]).write_text(argv[argv.index("--settings") + 1], encoding="utf-8")
 if "wait_for_file" in plan:
-    for _ in range(200):
+    waited_until = time.monotonic() + STUB_WAIT_FOR_FILE_SECONDS
+    while time.monotonic() < waited_until:
         if pathlib.Path(plan["wait_for_file"]).exists():
             break
         time.sleep(0.1)
@@ -343,7 +355,8 @@ report_path = (own_report if asks_question_4
                                  else os.environ["COLD_READ_AGY_CELL_TEST_STUB_REPORT_PATH"]))
 report_path.parent.mkdir(parents=True, exist_ok=True)
 report_path.write_text(plan["report"], encoding="utf-8")
-""".replace("QUESTION_4_MODEL", script_under_test_module().WHAT_SHOULD_BE_CODE_QUESTION_REVIEWER_MODEL_ID)
+""".replace("QUESTION_4_MODEL", script_under_test_module().WHAT_SHOULD_BE_CODE_QUESTION_REVIEWER_MODEL_ID
+            ).replace("STUB_WAIT_FOR_FILE_SECONDS", str(STUB_WAIT_FOR_FILE_SECONDS))
 # What the stub answers to Question 4 when a case plans nothing else.
 QUESTION_4_STUB_ANSWER = "STUB OPUS QUESTION 4: No issues\n"
 # The words Gemini's agy prints when the project's monthly spending cap is
@@ -365,7 +378,7 @@ GEMINI_ULTRA_QUOTA_STDERR = (
     + '","error_code":429,"retryable":true}\n')
 ULTRA_QUOTA_LINE = "Ultra quota used up; Sonnet read this; Gemini resets in 2h27m."
 ULTRA_QUOTA_RELAY_LINE = ("Copy the line above into your next message to the user, because he "
-                          "wants to know when the fast read fell back to Sonnet.")
+                          "wants to know when the cold-read-fast-read fell back to Sonnet.")
 
 failures = []
 passes = []
@@ -413,7 +426,7 @@ def build_scratch_repository(scratch):
     repository = scratch / "scratch-checkout"
     if repository.exists():
         shutil.rmtree(repository)
-    walk_draft = repository / "docs" / "walk" / "a-walk-item-draft.md"
+    walk_draft = repository / "docs" / "walk" / "a-walk-item__draft.md"
     walk_draft.parent.mkdir(parents=True)
     walk_draft.write_text("# A walk item\n\nOne committed line.\n", encoding="utf-8")
     other_document = repository / "docs" / "drafts" / "a-design.md"
@@ -428,14 +441,14 @@ def shorten_question_4_time_limit_once_stub_runs(repository, seconds, stub_pid_f
     timer stop the cell only once the stub has written `stub_pid_file` or the
     launcher has ended, because on a loaded machine the limit can pass before
     the stub starts, and then there is no model for the case to see killed.
-    The timer gives up that wait after 60 s."""
+    The timer gives up that wait after STUB_START_ALLOWANCE_SECONDS."""
     copied_fast_read = repository / "nn-systems" / "cold-read" / "cold-read-fast-read.py"
     text = copied_fast_read.read_text(encoding="utf-8")
     for old, new in (
             ("COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = 10 * 60\n",
              f"COLD_READ_FAST_READ_WHAT_SHOULD_BE_CODE_QUESTION_MODEL_RUN_TIMEOUT_SECONDS = {seconds}\n"),
             ("    if process.poll() is None:\n        stopped_at_time_limit.set()\n",
-             "    for _ in range(1200):\n"
+             f"    for _ in range({STUB_START_ALLOWANCE_SECONDS * 20}):\n"
              f"        if process.poll() is not None or os.path.exists({str(stub_pid_file)!r}):\n"
              "            break\n"
              "        stopped_at_time_limit.wait(0.05)\n"
@@ -455,8 +468,8 @@ def run_fast_read(repository, stub_directory, plan, expected_report, target_argu
     """The read as a subprocess, with the stub agy first on PATH, run from
     `current_directory`, by default `repository`, with `options` after
     --target. With
-    `signal_once_file_exists`, the read is sent `stop_signal` once that
-    file exists, or after 60 s if it never does.
+    `signal_once_file_exists`, a path or a tuple of paths, the read is sent
+    `stop_signal` once every one of them exists, or after 60 s if one never does.
 
     `expected_report` is where the stub writes -- the path the case expects
     the rule to choose. If the read chooses another, the cell finds no report
@@ -503,8 +516,11 @@ def run_fast_read(repository, stub_directory, plan, expected_report, target_argu
                               env=environment, cwd=current_directory or repository)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, env=environment, cwd=current_directory or repository)
+    signal_once_files_exist = (signal_once_file_exists if isinstance(signal_once_file_exists, tuple)
+                               else (signal_once_file_exists,))
     for _ in range(600):
-        if pathlib.Path(signal_once_file_exists).exists() or process.poll() is not None:
+        if (all(pathlib.Path(path).exists() for path in signal_once_files_exist)
+                or process.poll() is not None):
             break
         time.sleep(0.1)
     if process.poll() is None:
@@ -564,7 +580,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("a skill's prompt file is its stem alone, like any other document",
           record_name(terminology_target) == "terminology-prompt", record_name(terminology_target))
     check("an ordinary document is its stem, with no directory",
-          record_name(Path("/r/docs/drafts/explain-skill-draft.md")) == "explain-skill-draft")
+          record_name(Path("/r/docs/drafts/explain-skill__draft.md")) == "explain-skill__draft")
     check("README gets no special case",
           record_name(Path("/r/docs/nedsnodes-wiki/README.md")) == "README")
     check("a file whose parent has no name is still its stem",
@@ -625,7 +641,7 @@ with tempfile.TemporaryDirectory() as scratch:
                   "in this checkout")
               and str(in_process_log_store) in unlisted_stderr.getvalue(),
               unlisted_stderr.getvalue())
-    walk_target = name_module.REPO_ROOT / "docs" / "walk" / "some-item-draft.md"
+    walk_target = name_module.REPO_ROOT / "docs" / "walk" / "some-item__draft.md"
     check("the walk-draft route is untouched: docs/walk/<name>-cold-read-fast-read.md, whatever the clock",
           name_module.fast_read_report_path_for_target(walk_target, clock_at_1042)
           == name_module.fast_read_report_path_for_target(
@@ -635,7 +651,7 @@ with tempfile.TemporaryDirectory() as scratch:
 
     # --- The report-path rule: a walk draft ------------------------------
     repository = build_scratch_repository(scratch)
-    walk_draft_relative = "docs/walk/a-walk-item-draft.md"
+    walk_draft_relative = "docs/walk/a-walk-item__draft.md"
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     suggestions.write_text("LEFT BY AN EARLIER READ\n", encoding="utf-8")
     result = run_fast_read(
@@ -644,7 +660,7 @@ with tempfile.TemporaryDirectory() as scratch:
     )
     check("a walk draft's read exits 0",
           result.returncode == 0, f"exit {result.returncode}; stderr={result.stderr!r}")
-    check("a walk draft docs/walk/<name>-draft.md is read into docs/walk/<name>-cold-read-fast-read.md",
+    check("a walk draft docs/walk/<name>__draft.md is read into docs/walk/<name>-cold-read-fast-read.md",
           result.stdout.strip() == str(suggestions) and suggestions.is_file(),
           f"stdout={result.stdout!r}")
     suggestions_text = suggestions.read_text(encoding="utf-8") if suggestions.is_file() else ""
@@ -717,19 +733,19 @@ with tempfile.TemporaryDirectory() as scratch:
           f"exit {result.returncode}; written={agent_session_written_beside(records_report)!r}")
 
     # A file outside the checkout entirely takes the same route, under its
-    # own name, and the walk rule does not fire on a `-draft.md` name that
+    # own name, and the walk rule does not fire on a `__draft.md` name that
     # sits somewhere other than docs/walk.
     repository = build_scratch_repository(scratch)
-    outside_draft = scratch / "elsewhere" / "some-item-draft.md"
+    outside_draft = scratch / "elsewhere" / "some-item__draft.md"
     outside_draft.parent.mkdir(parents=True, exist_ok=True)
     outside_draft.write_text("# Outside\n", encoding="utf-8")
-    outside_report = (repository / "cold-read-records" / f"some-item-draft-{record_stamp}"
+    outside_report = (repository / "cold-read-records" / f"some-item__draft-{record_stamp}"
                       / "cold-read-fast-read.md")
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: of the outside file\n"}},
         outside_report, outside_draft, counter,
     )
-    check("a -draft.md outside docs/walk is read into the records tree, not into docs/walk",
+    check("a __draft.md outside docs/walk is read into the records tree, not into docs/walk",
           result.returncode == 0 and result.stdout.strip() == str(outside_report)
           and outside_report.is_file()
           and not (repository / "docs" / "walk" / "some-item-cold-read-fast-read.md").exists(),
@@ -1171,6 +1187,36 @@ with tempfile.TemporaryDirectory() as scratch:
                  "COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS = 1\n"),
         encoding="utf-8")
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
+    # Red: the launcher's lines reach the read's stderr only after the launcher
+    # ends, so a caller that stops the read at its own limit loses them. The
+    # launcher stands in for one that waits for an agy run slot.
+    streamed_launcher = scratch / "streamed-launcher.py"
+    streamed_seen = scratch / "streamed-seen"
+    streamed_launcher.write_text(
+        "import pathlib, sys, time\n"
+        "print('waiting for a slot', file=sys.stderr, flush=True)\n"
+        f"seen = pathlib.Path({str(streamed_seen)!r})\n"
+        "for _ in range(200):\n"
+        "    if seen.exists():\n"
+        "        sys.exit(3)\n"
+        "    time.sleep(0.1)\n"
+        "sys.exit(4)\n", encoding="utf-8")
+
+    class StderrThatTouchesSeen(io.StringIO):
+        def write(self, text):
+            if "waiting for a slot" in text:
+                streamed_seen.write_text("", encoding="utf-8")
+            return super().write(text)
+
+    streamed_stderr = StderrThatTouchesSeen()
+    with contextlib.redirect_stderr(streamed_stderr):
+        streamed_code, streamed_output = script_under_test_module().run_one_fast_clarify_cell(
+            streamed_launcher, scratch / "t.md", scratch / "r.md", scratch / "p.md")
+    check("the launcher's lines reach the read's stderr while the launcher still runs",
+          streamed_code == 3 and "waiting for a slot" in streamed_output
+          and "waiting for a slot" in streamed_stderr.getvalue(),
+          repr((streamed_code, streamed_output)))
+
     deadline_read_started_at = time.monotonic()
     result = run_fast_read(
         repository, stubs, {"*": {"hang": True}},
@@ -1289,7 +1335,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with --without-question-4, the Question 4 section says only that Question 4 "
           "was not asked because of the option, before the sentence coverage",
           question_4_part.lstrip("\n").startswith(
-              "Question 4 was not asked: this fast read was run with --without-question-4.\n")
+              "Question 4 was not asked: this cold-read-fast-read was run with --without-question-4.\n")
           and QUESTION_4_STUB_ANSWER.strip() not in report_text
           and "Question 4 was not answered" not in report_text
           and coverage_heading in question_4_part,
@@ -1385,8 +1431,8 @@ with tempfile.TemporaryDirectory() as scratch:
           f"pid {hanging_stub_pid}")
 
     # Questions 1 to 3 outlast Question 4's time limit: the fast-clarify stub
-    # waits for a file that this case writes only once the hanging Question 4
-    # stub has died, or after 15 s if it never does.
+    # waits for a file that is written only once the hanging Question 4 stub
+    # has died, or after QUESTION_4_STUB_DEATH_WATCH_SECONDS if it never does.
     repository = build_scratch_repository(scratch)
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     slow_read_stub_pid_file = scratch / "slow-questions-1-to-3-question-4-stub.pid"
@@ -1396,18 +1442,22 @@ with tempfile.TemporaryDirectory() as scratch:
     question_4_stopped_file.unlink(missing_ok=True)
     question_4_died_while_questions_1_to_3_ran = []
 
-    def release_questions_1_to_3_once_question_4_stub_dies():
-        started = time.monotonic()
-        while time.monotonic() - started < 15:
-            if slow_read_stub_pid_file.is_file():
-                pid = int(slow_read_stub_pid_file.read_text())
-                if not process_is_running(pid):
-                    question_4_died_while_questions_1_to_3_ran.append(True)
+    def release_questions_1_to_3_once_question_4_stub_dies(
+            stub_pid_file, died, released_file, seconds_after_death=0):
+        watched_until = time.monotonic() + QUESTION_4_STUB_DEATH_WATCH_SECONDS
+        while time.monotonic() < watched_until:
+            if stub_pid_file.is_file():
+                if not process_is_running(int(stub_pid_file.read_text())):
+                    died.append(True)
                     break
             time.sleep(0.1)
-        question_4_stopped_file.write_text("released", encoding="utf-8")
+        time.sleep(seconds_after_death)
+        released_file.write_text("released", encoding="utf-8")
 
-    releaser = threading.Thread(target=release_questions_1_to_3_once_question_4_stub_dies)
+    releaser = threading.Thread(
+        target=release_questions_1_to_3_once_question_4_stub_dies,
+        args=(slow_read_stub_pid_file, question_4_died_while_questions_1_to_3_ran,
+              question_4_stopped_file))
     releaser.start()
     result = run_fast_read(
         repository, stubs,
@@ -1538,20 +1588,12 @@ with tempfile.TemporaryDirectory() as scratch:
     questions_1_to_3_released_file.unlink(missing_ok=True)
     question_4_died_before_questions_1_to_3_failed = []
 
-    def release_questions_1_to_3_to_fail_once_question_4_stub_dies():
-        started = time.monotonic()
-        while time.monotonic() - started < 15:
-            if reaped_stub_pid_file.is_file():
-                pid = int(reaped_stub_pid_file.read_text())
-                if not process_is_running(pid):
-                    question_4_died_before_questions_1_to_3_failed.append(True)
-                    break
-            time.sleep(0.1)
-        # The timer reaps the launcher a moment after the stub dies.
-        time.sleep(1)
-        questions_1_to_3_released_file.write_text("released", encoding="utf-8")
-
-    releaser = threading.Thread(target=release_questions_1_to_3_to_fail_once_question_4_stub_dies)
+    # The timer reaps the launcher a moment after the stub dies.
+    releaser = threading.Thread(
+        target=release_questions_1_to_3_once_question_4_stub_dies,
+        args=(reaped_stub_pid_file, question_4_died_before_questions_1_to_3_failed,
+              questions_1_to_3_released_file),
+        kwargs={"seconds_after_death": 1})
     releaser.start()
     result = run_fast_read(
         repository, stubs,
@@ -1574,8 +1616,8 @@ with tempfile.TemporaryDirectory() as scratch:
 
     # A session-handoff stops a background read with SIGTERM, and a closing
     # terminal stops a read run in it with SIGHUP, while the fast-clarify cell
-    # runs; the Question 4 cell, in a session of its own, must not outlive it,
-    # nor must the read's temporary directory.
+    # runs; the Question 4 cell and the fast-clarify cell's reviewer, each in a
+    # session of its own, must not outlive it, nor must the read's temporary directory.
     for stop_signal in (signal.SIGTERM, signal.SIGHUP):
         repository = build_scratch_repository(scratch)
         suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
@@ -1583,13 +1625,19 @@ with tempfile.TemporaryDirectory() as scratch:
         signalled_stub_pid_file.unlink(missing_ok=True)
         signalled_prompt_file = scratch / "signalled-question-4-prompt.txt"
         signalled_prompt_file.unlink(missing_ok=True)
+        fast_clarify_stub_pid_file = scratch / "signalled-fast-clarify-stub.pid"
+        fast_clarify_stub_pid_file.unlink(missing_ok=True)
+        fast_clarify_started_file = scratch / "signalled-fast-clarify-stub.started"
+        fast_clarify_started_file.unlink(missing_ok=True)
         result = run_fast_read(
-            repository, stubs, {"*": {"hang": True}},
+            repository, stubs, {"*": {"hang": True, "pid_file": str(fast_clarify_stub_pid_file),
+                                      "started_file": str(fast_clarify_started_file)}},
             suggestions, walk_draft_relative, counter,
             question_4_plan={"hang": True, "report": QUESTION_4_STUB_ANSWER,
                              "pid_file": str(signalled_stub_pid_file),
                              "dump_prompt": str(signalled_prompt_file)},
-            signal_once_file_exists=signalled_prompt_file, stop_signal=stop_signal,
+            signal_once_file_exists=(signalled_prompt_file, fast_clarify_started_file),
+            stop_signal=stop_signal,
         )
         signalled_stub_pid = (int(signalled_stub_pid_file.read_text())
                               if signalled_stub_pid_file.is_file() else None)
@@ -1610,6 +1658,20 @@ with tempfile.TemporaryDirectory() as scratch:
               and signalled_scratch is not None and not signalled_scratch.exists(),
               f"exit {result.returncode}; pid {signalled_stub_pid}; scratch {signalled_scratch}; "
               f"stderr={result.stderr!r}")
+        fast_clarify_stub_pid = (int(fast_clarify_stub_pid_file.read_text())
+                                 if fast_clarify_stub_pid_file.is_file() else None)
+        for _ in range(50):
+            if fast_clarify_stub_pid is None or not process_is_running(fast_clarify_stub_pid):
+                break
+            time.sleep(0.1)
+        fast_clarify_reviewer_left_running = (fast_clarify_stub_pid is not None
+                                              and process_is_running(fast_clarify_stub_pid))
+        if fast_clarify_reviewer_left_running:
+            os.kill(fast_clarify_stub_pid, signal.SIGKILL)
+        check(f"a read sent {stop_signal.name} while the fast-clarify cell runs stops that "
+              f"cell's launcher with SIGTERM, so the launcher stops the reviewer it started",
+              fast_clarify_stub_pid is not None and not fast_clarify_reviewer_left_running,
+              f"exit {result.returncode}; pid {fast_clarify_stub_pid}; stderr={result.stderr!r}")
 
     repository = build_scratch_repository(scratch)
     records_report = (repository / "cold-read-records" / f"a-design-{record_stamp}"
@@ -1785,7 +1847,7 @@ with tempfile.TemporaryDirectory() as scratch:
     repository = build_scratch_repository(scratch)
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ\n"}},
-        repository / "never-written.md", "docs/walk/no-such-item-draft.md", counter,
+        repository / "never-written.md", "docs/walk/no-such-item__draft.md", counter,
     )
     check("a --target that is not a file exits 64 with FAILED on stdout, launching nothing",
           result.returncode == 64 and result.stdout.startswith("FAILED")
@@ -1798,12 +1860,12 @@ with tempfile.TemporaryDirectory() as scratch:
     # launches; the second target is no file and is refused, exit 64.
     repository = build_scratch_repository(scratch)
     walk_suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
-    missing_target = "docs/walk/no-such-item-draft.md"
+    missing_target = "docs/walk/no-such-item__draft.md"
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: of the walk item\n"}},
-        walk_suggestions, "docs/walk/a-walk-item-draft.md", counter,
+        walk_suggestions, "docs/walk/a-walk-item__draft.md", counter,
         options=("--without-question-4", "--target", missing_target))
-    walk_header = "==> --target docs/walk/a-walk-item-draft.md <=="
+    walk_header = "==> --target docs/walk/a-walk-item__draft.md <=="
     missing_header = f"==> --target {missing_target} <=="
     check("--target given twice reads each document, each read's one stdout line under its header, in the "
           "order given, and exits with the highest exit code, the refused target's 64",
@@ -2044,7 +2106,7 @@ with tempfile.TemporaryDirectory() as scratch:
     # The walk route: no record, no freeze, no ship, so a store that cannot be
     # reached leaves the exit 0.
     repository = build_scratch_repository(scratch)
-    walk_draft_relative = "docs/walk/a-walk-item-draft.md"
+    walk_draft_relative = "docs/walk/a-walk-item__draft.md"
     suggestions = repository / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     result = run_fast_read(
         repository, stubs, {"*": {"report": "STUB FAST READ: of the walk item\n"}},
@@ -2329,7 +2391,7 @@ check("a skill's prompt is in the class",
       class_of(root / ".claude/skills/cold-read/prompts/terminology-prompt.md")
       == "a skill or a skill's prompt")
 check("a file under docs/agents/ is in the class",
-      class_of(root / "docs/agents/pr-reviewer-instructions.md") == "a file under docs/agents/")
+      class_of(root / "docs/agents/pr-reviewer.prompt.md") == "a file under docs/agents/")
 check("so is one in its queue, which becomes such a file",
       class_of(root / "docs/agents/queue/some-agent-instructions.md")
       == "a file under docs/agents/")
@@ -2355,7 +2417,7 @@ check("CLAUDE.md is recognised by its name, wherever it sits",
       class_of(root / "CLAUDE.md") == "CLAUDE.md"
       and class_of(root / "nn-systems/cold-read/CLAUDE.md") == "CLAUDE.md")
 check("step 2's own exception is not in the class: a walk file",
-      class_of(root / "docs/walk/an-item-draft.md") is None)
+      class_of(root / "docs/walk/an-item__draft.md") is None)
 check("a seat-brief, a seat's CLAUDE.local.md, is recognised by its name, wherever it sits",
       class_of(root / "CLAUDE.local.md") == "a seat-brief"
       and class_of(root / "nn-systems/cold-read/CLAUDE.local.md") == "a seat-brief")
@@ -2421,10 +2483,10 @@ with tempfile.TemporaryDirectory() as worktree_scratch:
     loose_brief = worktree_scratch / "no-repository/docs/agents/a-seat-instructions.md"
     loose_brief.parent.mkdir(parents=True)
     loose_brief.write_text("# A seat\n", encoding="utf-8")
-    walk_draft_in_second = second_worktree / "docs/walk/a-walk-item-draft.md"
+    walk_draft_in_second = second_worktree / "docs/walk/a-walk-item__draft.md"
     walk_draft_in_second.parent.mkdir(parents=True)
     walk_draft_in_second.write_text("## Item 1 of 1\n", encoding="utf-8")
-    loose_walk_draft = worktree_scratch / "no-repository/docs/walk/a-walk-item-draft.md"
+    loose_walk_draft = worktree_scratch / "no-repository/docs/walk/a-walk-item__draft.md"
     loose_walk_draft.parent.mkdir(parents=True)
     loose_walk_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
 
@@ -2480,16 +2542,22 @@ with tempfile.TemporaryDirectory() as warning_scratch:
           result.returncode == 0 and brief_report.is_file(),
           f"exit {result.returncode}; stderr={result.stderr!r}")
     check("the warning is on stderr, naming the class and step 2's exemption",
-          "unless step 2 of the /cold-read skill exempts this change" in result.stderr
-          and "the cold-read-full-run is required before this document lands "
+          "unless step 2 of the /cold-read skill exempts this change, the "
+          "cold-read-full-run is required before this document lands "
           "(a file under docs/agents/)" in result.stderr, repr(result.stderr))
+    full_run_command_tail = ("this cold-read-fast-read is its first step, not the whole review. "
+                             "Run `nn-systems/cold-read/cold-read-grid.py --target "
+                             f"{shlex.quote(str(brief.resolve()))}`.")
+    check("the warning ends with the cold-read-grid command, naming the target's path",
+          full_run_command_tail in result.stderr, repr(result.stderr))
     check("with the full-run warning, stdout is still exactly the report path",
           result.stdout.strip() == str(brief_report)
           and len(result.stdout.splitlines()) == 1, repr(result.stdout))
     brief_report_text = brief_report.read_text(encoding="utf-8") if brief_report.is_file() else ""
     check("the report carries the same sentence, so the shipped record says it too",
-          "Unless step 2 of the /cold-read skill exempts this change" in brief_report_text
-          and "the cold-read-full-run is required before this document lands" in brief_report_text,
+          "Unless step 2 of the /cold-read skill exempts this change, the "
+          "cold-read-full-run is required before this document lands" in brief_report_text
+          and full_run_command_tail in brief_report_text,
           repr(brief_report_text[-400:]))
 
     # A document outside the class is read with nothing said.
@@ -2574,7 +2642,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     bare_counter = bare_scratch / "stub-launch-counter"
 
     repository = build_scratch_repository(bare_scratch)
-    draft = repository / "docs" / "walk" / "a-bare-walk-draft.md"
+    draft = repository / "docs" / "walk" / "a-bare-walk__draft.md"
     draft.parent.mkdir(parents=True, exist_ok=True)
     draft.write_text("# A walk\n\nPR #466 merged.\n\n"
                      "It closes [nedschorus#418](https://example.com/418).\n",
@@ -2582,7 +2650,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     draft_suggestions = repository / "docs" / "walk" / "a-bare-walk-cold-read-fast-read.md"
     result = run_fast_read(
         repository, bare_stubs, {"*": {"report": "STUB FAST READ: of the draft\n"}},
-        draft_suggestions, "docs/walk/a-bare-walk-draft.md", bare_counter,
+        draft_suggestions, "docs/walk/a-bare-walk__draft.md", bare_counter,
     )
     check("a walk draft with bare numbers is still read: the check never refuses",
           result.returncode == 0 and draft_suggestions.is_file(),
@@ -2606,7 +2674,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
           > 0, repr(suggestions_text[-500:]))
 
     repository = build_scratch_repository(bare_scratch)
-    clean = repository / "docs" / "walk" / "a-clean-walk-draft.md"
+    clean = repository / "docs" / "walk" / "a-clean-walk__draft.md"
     clean.parent.mkdir(parents=True, exist_ok=True)
     clean.write_text("# A walk\n\nThe pull request "
                      "[Fast read: say when](https://example.com/466) merged.\n",
@@ -2614,7 +2682,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     clean_suggestions = repository / "docs" / "walk" / "a-clean-walk-cold-read-fast-read.md"
     result = run_fast_read(
         repository, bare_stubs, {"*": {"report": "STUB FAST READ: of a clean draft\n"}},
-        clean_suggestions, "docs/walk/a-clean-walk-draft.md", bare_counter,
+        clean_suggestions, "docs/walk/a-clean-walk__draft.md", bare_counter,
     )
     clean_text = (clean_suggestions.read_text(encoding="utf-8")
                   if clean_suggestions.is_file() else "")
@@ -2649,7 +2717,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     # the pull request that added the check found the promise printed before
     # the cell ran, and broken whenever the read then failed).
     repository = build_scratch_repository(bare_scratch)
-    failing = repository / "docs" / "walk" / "a-failing-walk-draft.md"
+    failing = repository / "docs" / "walk" / "a-failing-walk__draft.md"
     failing.parent.mkdir(parents=True, exist_ok=True)
     failing.write_text("# A walk\n\nPR #466 merged.\n\nSee #418/#419.\n",
                        encoding="utf-8")
@@ -2657,7 +2725,7 @@ with tempfile.TemporaryDirectory() as bare_scratch:
     result = run_fast_read(
         repository, bare_stubs,
         {"*": {"fail_first_attempts": 99, "report": "STUB FAST READ: never\n"}},
-        failing_suggestions, "docs/walk/a-failing-walk-draft.md", bare_counter,
+        failing_suggestions, "docs/walk/a-failing-walk__draft.md", bare_counter,
     )
     check("a failed read of a walk draft with bare numbers still fails, with no file",
           result.returncode == 1 and result.stdout.startswith("FAILED")
@@ -2689,7 +2757,7 @@ with tempfile.TemporaryDirectory() as git_failure_scratch:
     failing_agy = failing_git_directory / "agy"
     failing_agy.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     failing_agy.chmod(0o755)
-    draft_git_cannot_place = git_failure_scratch / "docs/walk/a-walk-item-draft.md"
+    draft_git_cannot_place = git_failure_scratch / "docs/walk/a-walk-item__draft.md"
     draft_git_cannot_place.parent.mkdir(parents=True)
     draft_git_cannot_place.write_text("## Item 1 of 1\n", encoding="utf-8")
     path_before = os.environ["PATH"]
@@ -2714,7 +2782,7 @@ with tempfile.TemporaryDirectory() as git_failure_scratch:
           "dubious ownership" in git_failure_raised, repr(git_failure_raised))
     check("the read fails and says why when git cannot place the target",
           git_failure_run.returncode == 1
-          and "FAILED (no fast read ran and no report was written: could not tell which checkout holds" in git_failure_run.stdout
+          and "FAILED (no cold-read-fast-read ran and no report was written: could not tell which checkout holds" in git_failure_run.stdout
           and "dubious ownership" in git_failure_run.stderr,
           f"exit {git_failure_run.returncode}; {git_failure_run.stdout!r}; {git_failure_run.stderr!r}")
 
@@ -2730,7 +2798,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
         f"gitdir: {missing_git_directory_scratch / 'gone' / '.git' / 'worktrees' / 'a-worktree'}\n",
         encoding="utf-8")
     draft_in_worktree_with_missing_git_directory = (
-        worktree_with_missing_git_directory / "docs" / "walk" / "a-walk-item-draft.md")
+        worktree_with_missing_git_directory / "docs" / "walk" / "a-walk-item__draft.md")
     draft_in_worktree_with_missing_git_directory.write_text("## Item 1 of 1\n", encoding="utf-8")
     try:
         warning_module.checkout_root_holding(draft_in_worktree_with_missing_git_directory)
@@ -2741,7 +2809,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
           "naming the target and a next step",
           "names a git directory that is missing or is not a git directory" in missing_git_directory_raised
           and str(draft_in_worktree_with_missing_git_directory) in missing_git_directory_raised
-          and "Run the fast read on the machine that made the worktree" in missing_git_directory_raised
+          and "Run the cold-read-fast-read on the machine that made the worktree" in missing_git_directory_raised
           and "git worktree repair" not in missing_git_directory_raised,
           repr(missing_git_directory_raised))
 
@@ -2790,7 +2858,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
     # no-worktree words, so the read fails rather than guessing a checkout.
     bare_repository = missing_git_directory_scratch / "a-bare-repository.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare_repository)], check=True)
-    document_in_bare_repository = bare_repository / "a-walk-item-draft.md"
+    document_in_bare_repository = bare_repository / "a-walk-item__draft.md"
     document_in_bare_repository.write_text("## Item 1 of 1\n", encoding="utf-8")
     try:
         warning_module.checkout_root_holding(document_in_bare_repository)
@@ -2808,7 +2876,7 @@ with tempfile.TemporaryDirectory() as missing_git_directory_scratch:
     os.environ["GIT_CEILING_DIRECTORIES"] = str(missing_git_directory_scratch)
     try:
         no_repository_root = warning_module.checkout_root_holding(
-            no_repository_directory / "a-walk-item-draft.md")
+            no_repository_directory / "a-walk-item__draft.md")
     finally:
         if environment_before is None:
             del os.environ["GIT_CEILING_DIRECTORIES"]
@@ -2841,6 +2909,10 @@ fi
 if [ "$STAND_IN_SSH_MODE" = hangs ]; then
     exec sleep 30
 fi
+if [ "$STAND_IN_SSH_MODE" = waits-for-a-slot-then-hangs ]; then
+    echo "cold-read-agy-cell: 12 agy runs; waiting for one to end in $STAND_IN_SSH_WAIT_LINE_PATH" >&2
+    exec sleep 30
+fi
 for last; do :; done
 exec env -u CLAUDE_CODE_SESSION_ID sh -c "$last"
 """
@@ -2866,14 +2938,14 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
     (mac_worktree / ".git").write_text(
         f"gitdir: {ned_box_home / 'Projects' / 'gone' / '.git' / 'worktrees' / 'seat'}\n",
         encoding="utf-8")
-    mac_draft = mac_worktree / "docs" / "walk" / "a-walk-item-draft.md"
+    mac_draft = mac_worktree / "docs" / "walk" / "a-walk-item__draft.md"
     mac_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
     ned_box_worktree = ned_box_home / seat_relative
     subprocess.run(["git", "init", "-q", str(ned_box_worktree)], check=True)
     (ned_box_worktree / "nn-systems" / "cold-read").mkdir(parents=True)
     (ned_box_worktree / "nn-systems" / "cold-read" / "cold-read-fast-read.py").write_text(
         STAND_IN_REMOTE_FAST_READ, encoding="utf-8")
-    ned_box_draft = ned_box_worktree / "docs" / "walk" / "a-walk-item-draft.md"
+    ned_box_draft = ned_box_worktree / "docs" / "walk" / "a-walk-item__draft.md"
     ned_box_suggestions = ned_box_worktree / "docs" / "walk" / "a-walk-item-cold-read-fast-read.md"
     ned_box_draft.parent.mkdir(parents=True)
     ned_box_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
@@ -3019,7 +3091,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
               exit_code == 1
               and stdout.startswith("FAILED (ssh was killed by signal 15")
               and "ssh was killed by signal 15 before the cold-read-fast-read on ned-box finished"
-              in stderr and "the fast read on ned-box failed" not in stderr,
+              in stderr and "the cold-read-fast-read on ned-box failed" not in stderr,
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
         check("when a signal kills ssh, the message gives the command to run once more "
               "on the Mac, with the target in its Mac form",
@@ -3037,11 +3109,25 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         check("when the read on ned-box outlasts the time limit, ssh is stopped, the read "
               "says so with the target and exits 1",
               exit_code == 1
-              and stdout.startswith("FAILED (no fast read result: the fast read on ned-box "
+              and stdout.startswith("FAILED (no cold-read-fast-read result: the cold-read-fast-read on ned-box "
                                     "did not finish within")
               and "so this program stopped waiting and ended ssh, and" in stderr
               and f"report, which this Mac sees at {mac_suggestions}." in stderr
               and f"look for a report at {mac_suggestions}. The report is not written" in stderr,
+              f"exit {exit_code}; {stdout!r}; {stderr!r}")
+        # Red: the waiting line ssh had already captured is dropped with the timeout.
+        os.environ["STAND_IN_SSH_WAIT_LINE_PATH"] = str(ned_box_draft)
+        try:
+            exit_code, stdout, stderr = read_from_mac(
+                mac_draft, ssh_mode="waits-for-a-slot-then-hangs", timeout_seconds=0.5)
+        finally:
+            os.environ.pop("STAND_IN_SSH_WAIT_LINE_PATH", None)
+        check("when the read on ned-box outlasts the time limit, the lines ssh had "
+              "captured are relayed, in Mac mount paths, before the timeout message",
+              exit_code == 1
+              and f"cold-read-agy-cell: 12 agy runs; waiting for one to end in {mac_draft}\n"
+                  in stderr
+              and stderr.find("waiting for one to end") < stderr.find("did not finish within"),
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
         rerun_command = shlex.join(["python3", str(Path(warning_module.__file__).resolve()),
                                     "--target", str(mac_draft)])
@@ -3094,12 +3180,12 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         # A walk draft's frozen copy in a cold-read-record is no walk draft: its
         # read takes the records route, so its report is never a suggestions file.
         frozen_copy_relative = (seat_relative / "cold-read-records" / "item-2026-10-19"
-                                / "target" / "docs" / "walk" / "item-draft.md")
+                                / "target" / "docs" / "walk" / "item__draft.md")
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(
             str(ned_box_home / frozen_copy_relative))
         check("the report place named for a walk draft's frozen copy read over ssh is "
               "its cold-read-record in the log-store",
-              place == "cold-read-fast-read.md in the newest directory whose name starts item-draft- in "
+              place == "cold-read-fast-read.md in the newest directory whose name starts item__draft- in "
                        "nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/",
               repr(place))
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(str(ned_box_draft))
@@ -3113,7 +3199,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         mac_frozen_copy.write_text("## Item 1 of 1\n", encoding="utf-8")
         exit_code, stdout, stderr = read_from_mac(mac_frozen_copy, ssh_mode="hangs",
                                                   timeout_seconds=0.5)
-        records_place = ("cold-read-fast-read.md in the newest directory whose name starts item-draft- in "
+        records_place = ("cold-read-fast-read.md in the newest directory whose name starts item__draft- in "
                          "nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/")
         check("when the read of a walk draft's frozen copy outlasts the time limit, the "
               "message names its cold-read-record in the log-store, not a suggestions file",
@@ -3128,7 +3214,7 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         (mac_mount / inner_relative / ".git").write_text(
             f"gitdir: {ned_box_home / 'Projects' / 'gone-too' / '.git'}\n", encoding="utf-8")
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(
-            str(ned_box_home / inner_relative / "docs" / "walk" / "inner-draft.md"))
+            str(ned_box_home / inner_relative / "docs" / "walk" / "inner__draft.md"))
         check("the report place of a walk draft in a worktree inside another worktree is "
               "taken from the nearer worktree",
               place == str(mac_mount / inner_relative / "docs" / "walk"
@@ -3141,11 +3227,11 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         (mac_mount / twice_relative / "docs" / "walk").mkdir(parents=True)
         (mac_mount / twice_relative / ".git").write_text(
             f"gitdir: {ned_box_home / 'Projects' / 'gone-twice' / '.git'}\n", encoding="utf-8")
-        mac_twice_draft = mac_mount / twice_relative / "docs" / "walk" / "twice-draft.md"
+        mac_twice_draft = mac_mount / twice_relative / "docs" / "walk" / "twice__draft.md"
         mac_twice_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
         mac_twice_suggestions = mac_twice_draft.with_name("twice-cold-read-fast-read.md")
         place = warning_module.cold_read_fast_read_report_location_seen_from_mac_for_target_sent_over_ssh(
-            str(ned_box_home / twice_relative / "docs" / "walk" / "twice-draft.md"))
+            str(ned_box_home / twice_relative / "docs" / "walk" / "twice__draft.md"))
         check("the report place of a walk draft whose path holds ned-box's home twice "
               "is its suggestions file seen through this Mac's mount, with only the "
               "leading home replaced", place == str(mac_twice_suggestions), repr(place))
@@ -3199,21 +3285,21 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         check("when the read on ned-box fails, its FAILED line is relayed in Mac mount form, "
               "a line says it failed, and its exit code is kept",
               exit_code == 64 and stdout == f"FAILED (target not found: {mac_draft})\n"
-              and "the fast read on ned-box failed (exit 64)" in stderr,
+              and "the cold-read-fast-read on ned-box failed (exit 64)" in stderr,
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
 
         exit_code, stdout, stderr = read_from_mac(mac_draft, remote_exit=1, remote_stdout="")
         check("when the read on ned-box fails printing no result line, the read prints a "
               "FAILED line of its own",
-              exit_code == 1 and stdout.startswith("FAILED (the fast read on ned-box exited 1"),
+              exit_code == 1 and stdout.startswith("FAILED (the cold-read-fast-read on ned-box exited 1"),
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
 
         exit_code, stdout, stderr = read_from_mac(mac_draft, remote_exit=1)
         check("when the read on ned-box wrote its report and exits 1 for its record, the "
               "report's path is relayed, the exit 1 kept, and no line says the read failed",
               exit_code == 1 and stdout == f"{mac_suggestions}\n"
-              and "the fast read on ned-box wrote its report" in stderr
-              and "the fast read on ned-box failed" not in stderr,
+              and "the cold-read-fast-read on ned-box wrote its report" in stderr
+              and "the cold-read-fast-read on ned-box failed" not in stderr,
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
 
         shutil.rmtree(ned_box_worktree / ".git")
@@ -3228,11 +3314,11 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
         (elsewhere_worktree / "docs" / "walk").mkdir(parents=True)
         (elsewhere_worktree / ".git").write_text(
             f"gitdir: {over_ssh_scratch / 'gone' / '.git'}\n", encoding="utf-8")
-        elsewhere_draft = elsewhere_worktree / "docs" / "walk" / "a-walk-item-draft.md"
+        elsewhere_draft = elsewhere_worktree / "docs" / "walk" / "a-walk-item__draft.md"
         elsewhere_draft.write_text("## Item 1 of 1\n", encoding="utf-8")
         exit_code, stdout, stderr = read_from_mac(elsewhere_draft)
         check("a broken worktree outside the mount still stops the read, exit 1, with no ssh",
-              exit_code == 1 and stdout.startswith("FAILED (no fast read ran")
+              exit_code == 1 and stdout.startswith("FAILED (no cold-read-fast-read ran")
               and "machine that made the worktree" in stderr
               and not ssh_arguments_file.exists(),
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
@@ -3569,7 +3655,7 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
                "answers_by_prompt": [
                    ["takes it to mean", "A person riding a horse."],
                    ["Decide whether a reader who acted on the guessed meaning", new_words_module.NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS]]}},
-        new_words_suggestions, "docs/walk/a-walk-item-draft.md", new_words_counter)
+        new_words_suggestions, "docs/walk/a-walk-item__draft.md", new_words_counter)
     new_words_text = (new_words_suggestions.read_text(encoding="utf-8")
                       if new_words_suggestions.is_file() else "")
     check("a listed word a fresh reader takes another way is named in the report's new words section, "
@@ -3588,6 +3674,62 @@ with tempfile.TemporaryDirectory() as new_words_scratch_name:
     check("stderr counts what became of the listed words",
           "cold-read-fast-read: words with a meaning of their own: 2 listed, 1 already in a glossary, 0 read as the text means, "
           "1 read another way, 0 not checked" in result.stderr, result.stderr[-800:])
+
+# A read whose output the many-input runner cannot read is sent SIGTERM, and its shutdown runs
+# stop_process_tree() twice in a row, on the fast-clarify launcher and then on the Question 4 cell. Here a
+# child does the same on two process groups that ignore SIGTERM, so each call uses its whole grace,
+# made one second; the runner's cleanup wait, as the fast read sizes it, must let both calls finish.
+with tempfile.TemporaryDirectory() as two_stops_scratch_name:
+    two_stops_scratch = Path(two_stops_scratch_name)
+    two_stops_ready = two_stops_scratch / "ready"
+    two_stops_finished = two_stops_scratch / "shutdown-finished"
+    two_stops_child = two_stops_scratch / "child.py"
+    two_stops_child.write_text(f"""
+import importlib.util, os, signal, subprocess, sys
+spec = importlib.util.spec_from_file_location("cell_common", {str(SYSTEM_DIRECTORY / "cold_read_cell__common.py")!r})
+cell_common = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cell_common)
+cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS = 1.0
+ignoring = "import signal, time\\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\\ntime.sleep(120)\\n"
+groups = [subprocess.Popen([sys.executable, "-c", ignoring], start_new_session=True) for _ in range(2)]
+def shut_down(_number, _frame):
+    for group in groups:
+        cell_common.stop_process_tree(group)
+    open({str(two_stops_finished)!r}, "w").close()
+    sys.exit(128 + signal.SIGTERM)
+signal.signal(signal.SIGTERM, shut_down)
+open({str(two_stops_ready)!r}, "w").close()
+signal.pause()
+""", encoding="utf-8")
+    two_stops_parent = two_stops_scratch / "parent.py"
+    two_stops_parent.write_text(f"""
+import importlib.util, os, sys, time
+spec = importlib.util.spec_from_file_location("fast_read", {str(SYSTEM_DIRECTORY / "cold-read-fast-read.py")!r})
+fast_read = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fast_read)
+fast_read.cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS = 1.0
+many_inputs = fast_read.many_inputs
+real_communicate = many_inputs.subprocess.Popen.communicate
+def communicate(self, *arguments, **keywords):
+    if {str(two_stops_child)!r} in self.args:
+        deadline = time.monotonic() + 20
+        while not os.path.exists({str(two_stops_ready)!r}) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        raise OSError("the read failed")
+    return real_communicate(self, *arguments, **keywords)
+many_inputs.subprocess.Popen.communicate = communicate
+commands = {{"a": [sys.executable, {str(two_stops_child)!r}], "b": [sys.executable, "-c", "print('b read')"]}}
+sys.exit(many_inputs.each_input_run_at_once_as_own_process_output_under_input_name_header_and_highest_exit_code(
+    "--target", list(commands), None, lambda value: commands[value], 2,
+    child_cleanup_seconds_after_sigterm=fast_read.cold_read_fast_read_longest_stop_after_sigterm_seconds_get()))
+""", encoding="utf-8")
+    two_stops = subprocess.run([sys.executable, str(two_stops_parent)], capture_output=True, text=True,
+                               timeout=120)
+    check("a read the many-input runner cannot read gets a cleanup wait, sized from stop_process_tree()'s "
+          "grace, long enough for its shutdown's two stop_process_tree() calls in a row to finish",
+          two_stops.returncode == 1 and "(OSError: the read failed)" in two_stops.stderr
+          and "SIGKILL" not in two_stops.stderr and two_stops_finished.exists(),
+          f"exit {two_stops.returncode}; finished={two_stops_finished.exists()}; stderr={two_stops.stderr[-800:]!r}")
 
 print()
 if failures:

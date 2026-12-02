@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 
 _crash_notice_spec = importlib.util.spec_from_file_location(
-    "guard_hook_crash_fail_open_with_notice_common",
-    Path(__file__).resolve().parent / "guard-hook-crash-fail-open-with-notice-common.py")
+    "guard_hook_crash_fail_open_with_notice__common",
+    Path(__file__).resolve().parent / "guard_hook_crash_fail_open_with_notice__common.py")
 _crash_notice = importlib.util.module_from_spec(_crash_notice_spec)
 _crash_notice_spec.loader.exec_module(_crash_notice)
 
@@ -27,16 +27,16 @@ CHECK_MODE_FLAG = "--is-target-detached"
 with _crash_notice.guard_hook_crash_fail_open_with_notice_context_manager(
         __file__, __name__ == "__main__" and sys.argv[1:2] != [CHECK_MODE_FLAG]):
     _shell_reader_spec = importlib.util.spec_from_file_location(
-        "shell_command_tree_sitter_bash_reader_common",
+        "shell_command_tree_sitter_bash_reader__common",
         Path(__file__).resolve().parents[2] / "nn-systems" / "general-tools"
-        / "shell-command-tree-sitter-bash-reader-common.py")
+        / "shell_command_tree_sitter_bash_reader__common.py")
     shell_reader = importlib.util.module_from_spec(_shell_reader_spec)
     _shell_reader_spec.loader.exec_module(shell_reader)
 
     _tmux_error_pattern_spec = importlib.util.spec_from_file_location(
-        "tmux_target_or_server_does_not_exist_error_pattern_common",
+        "tmux_target_or_server_does_not_exist_error_pattern__common",
         Path(__file__).resolve().parents[2] / "nn-systems" / "general-tools"
-        / "tmux-target-or-server-does-not-exist-error-pattern-common.py")
+        / "tmux_target_or_server_does_not_exist_error_pattern__common.py")
     tmux_error_pattern = importlib.util.module_from_spec(_tmux_error_pattern_spec)
     _tmux_error_pattern_spec.loader.exec_module(tmux_error_pattern)
 is_program = shell_reader.is_program

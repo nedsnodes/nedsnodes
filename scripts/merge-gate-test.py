@@ -146,10 +146,10 @@ DESCRIPTION_DEFECT_LINE_READER = Path(__file__).with_name(
 NO_SANDBOX_SUITES_PROGRAM = Path(__file__).with_name("no-sandbox-test-suites-run-on-main-in-a-quiet-gap.py")
 FAILED_SUITES_RECORD_PROGRAM = Path(__file__).with_name("merge-lane-failed-after-merge-test-suites-on-main-record.py")
 VERDICT_REVIEW_POSTING_PROGRAM_MARKS_CHECK_PROGRAM_PATH = Path(__file__).resolve().with_name("merge-gate-approval-or-changes-request-review-has-review-posting-program-marks-check.py")
-GIT_REDIRECTING_ENVIRONMENT_COMMON = Path("nn-systems/general-tools/git-redirecting-environment-variables-removal-common.py")
-GIT_MACHINE_READABLE_OUTPUT_COMMON = Path("nn-systems/general-tools/git-machine-readable-output-runner-and-parser-common.py")
+GIT_REDIRECTING_ENVIRONMENT_COMMON = Path("nn-systems/general-tools/git_redirecting_environment_variables_removal__common.py")
+GIT_MACHINE_READABLE_OUTPUT_COMMON = Path("nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py")
 GH_READ_COMMAND_PROGRAM = Path("nn-systems/general-tools/gh-read-command-run-once-more-on-http-502-or-504.py")
-REPOSITORY_NAMES_COMMON = Path("nn-systems/general-tools/github-repository-name-and-name-before-project-rename-common.py")
+REPOSITORY_NAMES_COMMON = Path("nn-systems/general-tools/github_repository_name_and_name_before_project_rename__common.py")
 FIXTURES = Path(__file__).with_name("merge-gate-test-captured-github-responses")
 BASH = shutil.which("bash")
 TEST_TOKEN = "merge-gate-test-token-not-a-credential"
@@ -895,6 +895,32 @@ def case_request_for_changes_posted_between_the_reads_without_a_decision_change_
     routes = review_posted_after_the_state_read_routes("CHANGES_REQUESTED", "The merge drops a check.")
     run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
     return refused_with(run, BASE_PR, BETWEEN_READS_REFUSAL), run.summary()
+
+
+def case_merge_account_draft_review_started_between_the_reads_passes(gate):
+    """The merge account starts a draft review between the gate's first review read and its state read. GitHub
+    returns that PENDING row, which has no submitted_at, to the merge account in the second read only; the
+    pull request is ready, so the gate passes."""
+    routes = base_routes()
+    items = channel_items(Path(routes["reviews:paginated"]["stdout_file"]))
+    draft = {"id": 9000000001, "state": "PENDING", "body": "", "commit_id": BASE_APPROVAL["commit_id"],
+             "user": {"login": "ned-review-merge"}}
+    after = scratch_file("-channel.json", json.dumps(items + [draft]))
+    routes["reviews:paginated"]["after_route_served"] = {"route": "state", "stdout_file": str(after)}
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"]), run.summary()
+
+
+def case_merge_account_draft_review_open_in_both_reads_passes(gate):
+    """The merge account has a draft review open before the gate starts, so both of the gate's review reads return
+    its PENDING row, which has no submitted_at; the pull request is ready, so the gate passes."""
+    routes = base_routes()
+    items = channel_items(Path(routes["reviews:paginated"]["stdout_file"]))
+    draft = {"id": 9000000001, "state": "PENDING", "body": "", "commit_id": BASE_APPROVAL["commit_id"],
+             "user": {"login": "ned-review-merge"}}
+    routes["reviews:paginated"]["stdout_file"] = str(scratch_file("-channel.json", json.dumps(items + [draft])))
+    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
+    return passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"]), run.summary()
 
 
 def case_live_chain_second_approval_by_merge_account(gate):
@@ -1717,7 +1743,7 @@ def case_repository_names_module_failing_stops_the_gate(gate):
     run = run_gate(copy, BASE_PR, BASE_HEAD, base_routes())
     return could_not_run_before_gh(
         run, "GATE COULD NOT RUN: could not read the repository's names, REPOSITORY and OLD_REPOSITORY, from ",
-        "github-repository-name-and-name-before-project-rename-common.py; python3's error is just above this line.\n"
+        "github_repository_name_and_name_before_project_rename__common.py; python3's error is just above this line.\n"
         "Fix the module or restore it from main, then run the gate again.\n"), run.summary()
 
 
@@ -1726,7 +1752,7 @@ def case_repository_names_module_printing_one_name_stops_the_gate(gate):
         gate, 'REPOSITORY = "nedsnodes/nedsnodes"\nOLD_REPOSITORY = ""\n')
     run = run_gate(copy, BASE_PR, BASE_HEAD, base_routes())
     return could_not_run_before_gh(
-        run, "github-repository-name-and-name-before-project-rename-common.py: it printed "
+        run, "github_repository_name_and_name_before_project_rename__common.py: it printed "
         "`nedsnodes/nedsnodes `, not two names separated by a space.\n"
         "Fix the module or restore it from main, then run the gate again.\n"), run.summary()
 
@@ -2015,9 +2041,9 @@ def case_marks_hand_typed_approval_refused(gate):
         "non-blocking findings to send the author after the merge.\n",
         "\nPost it with: python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py "
         f"--pull-request 3881 --head-commit {approval['commit_id']} --github-account ned-review-merge <review file>\n",
-        "\nGive each inline comment the finding_category merge-lane-2 judges it to have, one of must-fix-now, "
-        "fix-next, fix-in-maintenance or file-for-later: must-fix-now only for a finding that blocks the merge, "
-        "since the posting program posts a review with a must-fix-now comment as a request for changes and refuses "
+        "\nGive each inline comment the finding_category merge-lane-2 judges it to have, fix-now or fix-later, or "
+        "\"dropped\": true in its place for a finding merge-lane-2 drops: fix-now only for a finding that blocks the "
+        "merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses "
         "an approval that has one. A comment posted by hand carries no category on GitHub, so decide each one; keep "
         "the verdict that review gave.\n",
         "\nLeave the unmarked review at https://github.com/nedsnodes/nedsnodes/pull/3881#pullrequestreview-5950181743 "
@@ -2184,6 +2210,10 @@ CASES = [
      case_body_only_commented_review_posted_between_the_reads_refuses),
     ("E5 a request for changes posted between the gate's reads that the state does not show yet refuses",
      case_request_for_changes_posted_between_the_reads_without_a_decision_change_refuses),
+    ("E5 the merge account's draft review started between the gate's reads does not refuse a ready pull request",
+     case_merge_account_draft_review_started_between_the_reads_passes),
+    ("E5 the merge account's draft review open in both of the gate's reads does not refuse a ready pull request",
+     case_merge_account_draft_review_open_in_both_reads_passes),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
     ("E6 mergeStateStatus BLOCKED refuses", case_e6_blocked),
     ("E6 mergeStateStatus UNKNOWN, as a merged pull request reads, refuses", case_e6_unknown_as_captured),
@@ -2387,13 +2417,18 @@ MUTATIONS = [
      [('echo "Run that command with GH_TOKEN', ': "Run that command with GH_TOKEN')],
      [case_a1_pass_control]),
     ("F2 bounded by the pin alone, without the merge account's own latest review",
-     [("'[$approved] + [.[][] | select(.user.login == $merge_account and .submitted_at != null)",
+     [("'[$approved] + [.[][] | select(.user.login == $merge_account)",
        "'[$approved] + [.[][] | select(false)")],
      [case_live_chain_merge_account_opened_the_pull_request]),
     ("F2's bound extended by every account's reviews, not only the merge account's",
-     [("select(.user.login == $merge_account and .submitted_at != null)",
-       "select(.submitted_at != null)")],
+     [("'[$approved] + [.[][] | select(.user.login == $merge_account)",
+       "'[$approved] + [.[][] | select(true)")],
      [case_b1_reviews_beyond_first_page]),
+    ("the merge account's draft review kept in the review channel",
+     [("""reviews_raw=$(jq -c '[.[] | select(.state != "PENDING")]'""",
+       """reviews_raw=$(jq -c '[.[] | select(true)]'""")],
+     [case_merge_account_draft_review_open_in_both_reads_passes,
+      case_merge_account_draft_review_started_between_the_reads_passes]),
     ("the review count's boundary moved to at-or-after, so the pin counts as new activity",
      [("select((.submitted_at | fromdateiso8601) > ($since", "select((.submitted_at | fromdateiso8601) >= ($since")],
      [case_a1_pass_control, case_lane_662_merge_accounts_own_approval_is_not_new_activity]),
@@ -2427,7 +2462,7 @@ MUTATIONS = [
      [("$review_at != null and $latest <= $review_at + 1", "$review_at != null")],
      [case_f6_pins_inline_comment_edited_after_since]),
     ("every account's reviews' inline comments read at the review's time",
-     [("select((.id == $approval_id or .user.login == $merge_account)", "select((true)")],
+     [("select(.id == $approval_id or .user.login == $merge_account)", "select(true)")],
      [case_pytorch_114309_another_accounts_review_keeps_its_comments_time]),
     ("the boundary moved to at-or-after",
      [("\n                   > ($since | fromdateiso8601))]",

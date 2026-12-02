@@ -90,18 +90,18 @@ threshold_hook = _load("handoff_context_threshold_hook",
 supervisor = _load("handoff_supervisor",
                    _SCRIPTS.parent / "nn-systems" / "handoff" / "handoff-supervisor.py")
 deferred_marker_files = _load(
-    "handoff_deferred_marker_and_refused_commands_files_common",
-    _SCRIPTS.parent / "nn-systems" / "handoff" / "handoff-deferred-marker-and-refused-commands-files-common.py")
+    "handoff_deferred_marker_and_refused_commands_files__common",
+    _SCRIPTS.parent / "nn-systems" / "handoff" / "handoff_deferred_marker_and_refused_commands_files__common.py")
 due_task_hook = _load("agent_seat_due_task_raise_hook", _SCRIPTS / "agent-seat-due-task-raise-hook.py")
-walk_finder = _load("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+walk_finder = _load("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                     _SCRIPTS.parent / "nn-systems" / "skills" / "walk-me-through"
-                    / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py")
-fields = _load("agent_seat_idle_sweep_verdict_fields_common",
-               _SCRIPTS / "agent-seat-idle-sweep-verdict-fields-common.py")
+                    / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py")
+fields = _load("agent_seat_idle_sweep_verdict_fields__common",
+               _SCRIPTS / "agent_seat_idle_sweep_verdict_fields__common.py")
 interim_recognizer = threshold_hook.interim_recognizer
 TASK_NOTIFICATION_TASK_ID_PATTERN = threshold_hook.TASK_NOTIFICATION_TASK_ID_PATTERN
-transcript_lookup = _load("claude_code_session_transcript_lookup_and_text_search_common",
-                          _SCRIPTS / "claude-code-session-transcript-lookup-and-text-search-common.py")
+transcript_lookup = _load("claude_code_session_transcript_lookup_and_text_search__common",
+                          _SCRIPTS / "claude_code_session_transcript_lookup_and_text_search__common.py")
 user_messages = _load("search_user_messages_in_transcripts",
                       _SCRIPTS / "search-user-messages-in-transcripts.py")
 
@@ -667,26 +667,34 @@ def running_subagent_entry(agent_id, facts, transcript, newest_spend_by_subagent
     """The entry for a subagent the session's records leave running. Claude Code marks a subagent's
     report interim while background commands it launched still run, its final report included, so
     a subagent whose last report is interim and that has spent no token since is reported as
-    stopped, with those commands."""
+    stopped, with those commands; a subagent still running carries only those commands'
+    descriptions."""
     entry = {"id": agent_id, "started": iso(facts.launch_times.get(agent_id))}
     if agent_id in facts.subagent_descriptions:
         entry[fields.SUBAGENT_DESCRIPTION] = facts.subagent_descriptions[agent_id]
     stopped_at, interim = facts.last_task_notification.get(agent_id, (None, False))
     own_transcript = threshold_hook.subagent_transcript_path(transcript, agent_id)
     spent = newest_spend_by_subagent_transcript.get(own_transcript)
-    if not interim or stopped_at is None or (spent and spent > stopped_at):
-        return entry
+    stopped = interim and stopped_at is not None and not (spent and spent > stopped_at)
+    # A running subagent's transcript is still being written, so its last line may be cut mid
+    # character; its commands only hold tasks, so that read goes past such bytes.
     own = threshold_hook.work_in_flight(str(own_transcript),
                                         background_task_wait_seconds=float("inf"), now=now,
-                                        should_raise_on_undecodable_bytes=True,
+                                        should_raise_on_undecodable_bytes=stopped,
                                         task_ids_ended_in_session_transcript=task_ids_ended_in_session_transcript)
     own_calls = BackgroundCommandCalls()
-    for record in transcript_records(own_transcript):
-        own_calls.read(record)
+    if stopped or own.background_task_ids:
+        for record in transcript_records(own_transcript):
+            own_calls.read(record)
+    commands = [own_calls.entry(task_id, own.launched_at_by_id.get(task_id))
+                for task_id in own.background_task_ids]
+    if not stopped:
+        if commands:
+            entry[fields.RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS] = [
+                command[fields.BACKGROUND_COMMAND_DESCRIPTION] for command in commands]
+        return entry
     entry[fields.SUBAGENT_STOPPED_AT] = iso(stopped_at)
-    entry[fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS] = [
-        own_calls.entry(task_id, own.launched_at_by_id.get(task_id))
-        for task_id in own.background_task_ids]
+    entry[fields.SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS] = commands
     return entry
 
 
@@ -744,7 +752,7 @@ def tasks_of_task_list(task_directory, unknown_without_them):
 
 
 def open_tasks_nothing_holds(task_directory, checker, due_task_raise_state_directory):
-    """Open tasks nothing recorded holds back, as the due-task hook counts them for its idle check,
+    """Open tasks nothing recorded holds back, as the due-task Stop hook counts them,
     from that hook's state file for the task list."""
     tasks = tasks_of_task_list(task_directory, "whether it holds the agent-seat's work")
     # The checker is shared by every agent-seat, so only the failures appended here are this one's.

@@ -21,13 +21,20 @@ import time
 import unittest
 from unittest.mock import patch
 
+_git_environment_fixture_spec = importlib.util.spec_from_file_location(
+    "git_redirecting_environment_removal_test_fixture",
+    Path(__file__).resolve().with_name("git-redirecting-environment-removal-test-fixture.py"))
+_git_environment_fixture = importlib.util.module_from_spec(_git_environment_fixture_spec)
+_git_environment_fixture_spec.loader.exec_module(_git_environment_fixture)
+_git_environment_fixture.remove_git_redirecting_environment_variables_from_this_process()
+
 PROGRAM = Path(__file__).with_name("run-gemini-task-from-brief.py")
 spec = importlib.util.spec_from_file_location("gemini_task", PROGRAM)
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 LISTED_MODEL = "gemini-4-neon-high"
-OTHER_LISTED_MODEL = "gemini-3.8-flash-medium"
+OTHER_LISTED_MODEL = "gemini-4-neon-medium"
 # A strict prefix of a listed id, so a launcher that accepted prefixes would take it.
 PARTIAL_MODEL = LISTED_MODEL.rsplit("-", 1)[0]
 
@@ -39,7 +46,7 @@ with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(json.dumps([os.getcwd(), args, sys.stdin.read()]) + "\n")
 print("agy stderr", file=sys.stderr, flush=True)
 if args == ["--version"]:
-    print("1.5.20", flush=True)
+    print("MEASURED_ON_AGY_VERSION", flush=True)
     sys.exit(0)
 if "GEMINI_API_KEY" in os.environ:
     print("agy was given GEMINI_API_KEY", flush=True)
@@ -94,6 +101,8 @@ class GeminiTaskTests(unittest.TestCase):
                               ("sandbox-exec", FAKE_SANDBOX)):
             script = self.bin / name
             script.write_text(content.replace("#!PYTHON", "#!" + sys.executable)
+                              .replace("MEASURED_ON_AGY_VERSION",
+                                       runner.agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION)
                               .replace("@LISTED@", LISTED_MODEL).replace("@OTHER@", OTHER_LISTED_MODEL))
             script.chmod(0o755)
         self.brief = self.base / "brief.md"
@@ -121,7 +130,7 @@ class GeminiTaskTests(unittest.TestCase):
         second.mkdir()
         result = self.run_cli(extra=("--sandbox", "workspace-write", "--writable-root", str(first),
                                     "--writable-root", str(second), "--network", "--effort", "medium",
-                                    "-m", "gemini-3.8-flash-medium", "--deadline-minutes", "10"),
+                                    "-m", "gemini-4-neon-medium", "--deadline-minutes", "10"),
                               input="caller stdin must not reach agy")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, f"report: {self.report}\n")
@@ -133,7 +142,7 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertTrue(task.startswith(self.brief.read_text()))
         self.assertIn(str(self.report), task)
         self.assertNotIn(self.brief.read_text(), " ".join(args))
-        for flag, value in (("--model", "gemini-3.8-flash-medium"), ("--effort", "medium"),
+        for flag, value in (("--model", "gemini-4-neon-medium"), ("--effort", "medium"),
                             ("--print-timeout", "600s"), ("--input-format", "stream-json"),
                             ("--output-format", "stream-json"), ("--print", "")):
             self.assertEqual(args[args.index(flag) + 1], value)
@@ -180,7 +189,7 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertIn(runner.agy_cell.AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER,
                       result.stderr.splitlines()[0])
         self.assertIn(f"is {limit + 1:,} bytes of UTF-8, over {limit:,}", result.stderr)
-        self.assertIn("the installed agy is version 1.5.20.", result.stderr)
+        self.assertIn(f"the installed agy is version {runner.agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}.", result.stderr)
         self.assertIn("Otherwise: run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o", result.stderr)
         self.assertIn("If you may edit that input and can cut it by 1 bytes or more", result.stderr)
         self.assertTrue(all(line.startswith("run-gemini-task-from-brief: ")
@@ -188,6 +197,15 @@ class GeminiTaskTests(unittest.TestCase):
         calls = [json.loads(line)[1] for line in self.calls.read_text().splitlines()]
         self.assertEqual(calls, [["--version"]])
         self.assertFalse(self.log.exists())
+        self.assertIn("and --outside-git-checkout, because -C is not a git checkout.", result.stderr)
+
+    def test_oversize_refusal_in_a_git_checkout_names_no_outside_git_checkout_flag(self):
+        subprocess.run(["git", "init", "-q", str(self.checkout)], check=True)
+        self.brief_making_the_task_this_many_bytes(runner.agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES + 1)
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 64, result.stderr)
+        self.assertIn("giving it a codex model with -m in place of any Gemini one.", result.stderr)
+        self.assertNotIn("--outside-git-checkout", result.stderr)
 
     def test_defaults(self):
         self.args = self.args[:-2]

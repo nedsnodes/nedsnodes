@@ -19,7 +19,7 @@ from pathlib import Path
 
 # Runs in a fresh interpreter, because an audit hook cannot be removed once added.
 _LISTER = r"""
-import importlib.util, json, sys
+import importlib.util, json, os, sys
 from pathlib import Path
 root, program = Path(sys.argv[1]), sys.argv[2]
 read = []
@@ -27,7 +27,8 @@ def hook(event, arguments):
     if event != "open" or not arguments or not isinstance(arguments[0], (str, bytes)):
         return
     path = Path(arguments[0].decode() if isinstance(arguments[0], bytes) else arguments[0])
-    path = (root / path).resolve()
+    # A relative path is opened from the current directory, which a module may have changed.
+    path = (Path(os.getcwd()) / path).resolve()
     if path.suffix == ".py" and root in path.parents:
         relative = path.relative_to(root).as_posix()
         if relative not in read:
@@ -36,6 +37,9 @@ sys.addaudithook(hook)
 specification = importlib.util.spec_from_file_location("program_being_listed", root / program)
 module = importlib.util.module_from_spec(specification)
 specification.loader.exec_module(module)
+# The open event comes before the file is opened, so an optional file probed for and missing
+# was recorded too.
+read = [relative for relative in read if (root / relative).is_file()]
 sys.stdout.write("\nPYTHON-FILES-READ " + json.dumps(read) + "\n")
 """
 _RESULT_MARKER = "PYTHON-FILES-READ "
@@ -50,7 +54,8 @@ def list_python_program_repository_files_loaded_at_import(repository_root, progr
         completed = subprocess.run(
             [sys.executable, "-B", "-X", f"pycache_prefix={empty_cache}", "-c", _LISTER,
              str(repository_root), str(program_relative_path)],
-            cwd=repository_root, env=dict(os.environ), capture_output=True, text=True,
+            cwd=repository_root, env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=120, check=False)
     results = [line for line in completed.stdout.splitlines() if line.startswith(_RESULT_MARKER)]
     if completed.returncode != 0 or not results:

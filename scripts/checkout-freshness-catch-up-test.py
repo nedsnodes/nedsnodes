@@ -360,7 +360,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
             "SendMessage, which merge commits it carries.",
             "If a listed merge is a fix-round's merge of origin/main into the frozen-head of the "
             "pull request this branch was cut from, it belongs to that pull request: leave it, "
-            "and rebase nothing."):
+            "rebase nothing, and do not tell merge-lane-2 of it."):
         check(f"the merge note says: {instruction_line}",
               instruction_line in merge_note, merge_note)
     check("the merge note is not put on the user's display (systemMessage)",
@@ -802,12 +802,12 @@ with tempfile.TemporaryDirectory() as temporary_directory:
           agent_text(result))
     git(["cherry-pick", "--abort"], sequencing)
 
-    # The ghi-guide-agent shape (nedschorus#334): no commits of its own, far behind,
+    # The ghi-guide shape (nedschorus#334): no commits of its own, far behind,
     # never pushed — so it is simply brought level, the same fast-forward the
-    # box's ghi-guide-agent-ask now does for itself (#375).
-    ghi = tmp / "ghi-guide-agent-worktree"
+    # box's ghi-guide-ask now does for itself (#375).
+    ghi = tmp / "ghi-guide-worktree"
     first_commit = git(["rev-list", "--max-parents=0", "main"], reference).stdout.strip()
-    git(["worktree", "add", "-q", "-b", "ghi-guide-agent", str(ghi), first_commit], reference)
+    git(["worktree", "add", "-q", "-b", "ghi-guide", str(ghi), first_commit], reference)
     configure_identity(ghi)
     result = run_catch_up(["--cwd", str(ghi)])
     check("a never-pushed branch with no own commits, far behind, is brought level",
@@ -2031,7 +2031,7 @@ with tempfile.TemporaryDirectory() as notes_scratch:
 
     origin_repo, notes_seat = notes_fixture()
     commit_file(origin_repo, ".claude/skills/walk-me-through/SKILL.md", "steps\n", "a skill changes")
-    commit_file(origin_repo, "docs/agents/pr-reviewer-instructions.md", "rules\n", "instructions change")
+    commit_file(origin_repo, "docs/agents/pr-reviewer.prompt.md", "rules\n", "instructions change")
     commit_file(origin_repo, "nn-systems/cold-read/cold-read-fast-clarify-prompt.md", "p\n", "a prompt")
     commit_file(origin_repo, ".claude/skills/walk-me-through/reference.md", "r\n", "not a SKILL.md")
     commit_file(origin_repo, "scripts/tool.py", "t\n", "a script")
@@ -2044,7 +2044,7 @@ with tempfile.TemporaryDirectory() as notes_scratch:
           "following the walk-me-through skill, invoke it again before its next step, so that "
           "its new text loads." in told, told)
     check("a changed -instructions.md and -prompt.md are told as standing instructions",
-          "main changed docs/agents/pr-reviewer-instructions.md, a file of standing instructions."
+          "main changed docs/agents/pr-reviewer.prompt.md, a file of standing instructions."
           in told and "main changed nn-systems/cold-read/cold-read-fast-clarify-prompt.md, a file"
           in told, told)
     check("a skill's other files and scripts are not told",
@@ -2701,11 +2701,45 @@ with tempfile.TemporaryDirectory() as failing_git_scratch:
     check("an unreadable frozen-heads record makes merges_from_main return None and tell the user "
           "the file and the cause",
           found is None and len(unreadable_lines) == 1
-          and unreadable_lines[0].startswith("[rule checkout-freshness-frozen-heads-record-unreadable-error] ")
-          and f"the fix-round frozen-heads record {record_path} could not be read" in unreadable_lines[0]
+          and unreadable_lines[0].startswith(f"checkout-freshness: the fix-round frozen-heads record {record_path}, ")
+          and "could not be read (" in unreadable_lines[0]
           and "Permission denied" in unreadable_lines[0]
           and "runs again at the end of the agent's next turn" in unreadable_lines[0],
           f"{found} {unreadable_lines}")
+
+    # A record holding bytes that are not UTF-8 is reported the same way, not a traceback; and its
+    # path, under a folder whose name holds a space, is shell-quoted in the `ls -l` command.
+    with tempfile.TemporaryDirectory() as undecodable_scratch:
+        spaced_git_dir = Path(undecodable_scratch) / "Reference Copy"
+        spaced_git_dir.mkdir()
+        spaced_record = spaced_git_dir / catch_up_module.frozen_heads_record.PR_FIX_ROUND_BRIEFED_FROZEN_HEADS_RECORD_FILE_NAME
+        spaced_record.write_bytes(b"\xff\n")
+        reports_before = len(catch_up_module.REPORT_LINES)
+        found = catch_up_module.merges_from_main(merged_seat, spaced_git_dir)
+        undecodable_lines = catch_up_module.REPORT_LINES[reports_before:]
+        del catch_up_module.REPORT_LINES[reports_before:]
+        check("a frozen-heads record that is not UTF-8 makes merges_from_main return None and tell the user, "
+              "with the record's path shell-quoted in the ls command",
+              found is None and len(undecodable_lines) == 1
+              and "codec can't decode" in undecodable_lines[0]
+              and f"`ls -l '{spaced_record}'`" in undecodable_lines[0],
+              f"{found} {undecodable_lines}")
+
+    # With no merge on the branch, the answer is known without the record: none, even when the
+    # record cannot be read.
+    _, no_merge_seat = seat_behind_main(own_commit=True)
+    catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+        read_all_permission_denied
+    reports_before = len(catch_up_module.REPORT_LINES)
+    try:
+        found = catch_up_module.merges_from_main(no_merge_seat, git_directory_of(no_merge_seat))
+    finally:
+        catch_up_module.frozen_heads_record.pull_request_fix_round_frozen_head_record_read_all = \
+            real_read_all
+    no_merge_lines = catch_up_module.REPORT_LINES[reports_before:]
+    del catch_up_module.REPORT_LINES[reports_before:]
+    check("a branch with no merges gets [] from merges_from_main without reading the frozen-heads record",
+          found == [] and no_merge_lines == [], f"{found} {no_merge_lines}")
 
     # A fix-round may merge origin/main into its frozen-head; the fix-round brief records that frozen-head, and the
     # merge is not the banned catch-up.

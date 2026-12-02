@@ -38,7 +38,7 @@
     },
     {
       "name": "log-store-session-dialogs-refresh",
-      "owner": "cold-read-research",
+      "owner": "ned-box-helper",
       "program": "scripts/log-store-session-dialogs-refresh-hack.py",
       "arguments": ["--failures-only"],
       "output": ".claude/log-store-session-dialogs-refresh.log",
@@ -203,7 +203,7 @@
     },
     {
       "name": "cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write",
-      "owner": "cold-read-research",
+      "owner": "ned-box-helper",
       "program": "nn-systems/cold-read/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py",
       "arguments": [],
       "output": ".claude/cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.log",
@@ -250,10 +250,20 @@
       "name": "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job",
       "owner": "merge-lane-2",
       "program": "scripts/merge-lane-open-prs-watch-and-reviewer-assign.py",
-      "arguments": ["--poll-once"],
+      "arguments": ["--poll-once", "--waiting-pull-request-conflict-messages"],
       "output": ".claude/merge-lane-open-prs-watch-and-reviewer-assign-poll-once.log",
       "on": {
         "ned-box": {"scheduler": "cron", "schedule": "* * * * *"}
+      }
+    },
+    {
+      "name": "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write",
+      "owner": "MD-skills-2",
+      "program": "nn-systems/general-tools/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.py",
+      "arguments": [],
+      "output": ".claude/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.log",
+      "on": {
+        "ned-box": {"scheduler": "cron", "schedule": "0 6 * * 1"}
       }
     }
   ]

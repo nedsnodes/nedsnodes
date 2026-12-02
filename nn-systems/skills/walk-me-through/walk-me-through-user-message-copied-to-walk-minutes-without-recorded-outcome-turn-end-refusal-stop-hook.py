@@ -20,20 +20,23 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[2]
-WALK_FINDER_FILE = HERE / "walk-me-through-approval-walk-minutes-and-walk-document-item-finder-common.py"
-WALK_MINUTES_CHECKOUT_LOOKUP_FILE = (HERE / "walk-me-through-top-directory-of-git-checkout-holding-walk-minutes-file-lookup-common.py")
+WALK_FINDER_FILE = HERE / "walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common.py"
+WALK_MINUTES_CHECKOUT_LOOKUP_FILE = (HERE / "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup__common.py")
 ANSWER_HOOK_FILE = HERE / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py"
 CHECK_PROGRAM_FILE = HERE / "walk-me-through-answer-added-texts-cold-read-fast-read-check-and-close.py"
 STOP_HOOKS_STAY_SILENT_RULE_FILE = (CHECKOUT / "nn-systems" / "general-tools"
-                                    / "claude-code-stop-hooks-stay-silent-while-agent-answers-a-stop-hook-rule-common.py")
-ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent-session-unattended-by-user-check-common.py"
-EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency-stop-file-in-force-read-common.py"
+                                    / "claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common.py")
+ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check__common.py"
+EMERGENCY_STOP_READER_FILE = HERE.parent / "emergency-stop" / "emergency_stop_file_in_force_read__common.py"
 
 NO_OUTCOME_REFUSAL_OPENING_LINE = (
     "[rule walk-me-through-user-message-copied-line-needs-outcome] This hook refused to end the turn on purpose: the "
     "walk-minutes {minutes} hold {count} copied user message(s) with no valid outcome. Without one, a change agreed "
     "with the user can be lost at a session-handoff, and his approval could then approve the opposite of what he "
     "agreed:")
+SHARED_ID_REFUSAL = (
+    "[rule walk-me-through-user-message-copied-lines-share-an-id] This hook refused to end the turn on purpose: in "
+    "{minutes}, {shared}\nThen end the turn again.")
 ANSWER_RECORDED_NOTE = " (this message answers the item, and the walk-minutes already record a decision on the item)"
 ANSWER_NOT_RECORDED_NOTE = " (this message answers the item, and the walk-minutes record no decision on the item)"
 UNCHANGED_NOTE = (" (its newest outcome says `changed`, which is not valid yet: the item's text in the walk-document "
@@ -109,26 +112,26 @@ def answer_notes(missing, minutes_text, walk_finder, parser):
 def run(stdin_text, environment):
     """Return the text to print, or None."""
     payload = json.loads(stdin_text)
-    rule = load_module("claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule_common",
+    rule = load_module("claude_code_stop_hooks_stay_silent_while_agent_answers_a_stop_hook_rule__common",
                        STOP_HOOKS_STAY_SILENT_RULE_FILE)
     if rule.stop_hook_stays_silent_while_agent_answers_a_stop_hook(payload):
         return None
-    if load_module("agent_session_unattended_by_user_check_common",
+    if load_module("agent_session_unattended_by_user_check__common",
                    ATTENDANCE_CHECK_FILE).agent_session_unattended_by_user(environment):
         return None
-    emergency_stop = load_module("emergency_stop_file_in_force_read_common", EMERGENCY_STOP_READER_FILE)
-    stop_state = emergency_stop.read_state(emergency_stop.emergency_stop_folder(environment))
+    emergency_stop = load_module("emergency_stop_file_in_force_read__common", EMERGENCY_STOP_READER_FILE)
+    stop_state = emergency_stop.emergency_stop_file_state_read(emergency_stop.emergency_stop_folder(environment))
     if isinstance(stop_state, (emergency_stop.InForce, emergency_stop.Unreadable)):
         return None
     if not payload.get("cwd"):
         return None
     # Before the walk finder, which the Mac's Python 3.9 cannot compile, so a checkout with no walk-minutes never loads it.
-    top = load_module("walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup_common",
+    top = load_module("walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup__common",
                       WALK_MINUTES_CHECKOUT_LOOKUP_FILE).top_directory_of_git_checkout_holding_walk_minutes_file_or_none(
                           Path(payload["cwd"]))
     if top is None:
         return None
-    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder_common",
+    walk_finder = load_module("walk_me_through_approval_walk_minutes_and_walk_document_item_finder__common",
                               WALK_FINDER_FILE)
     parser = walk_finder.markdown_parser()
     try:
@@ -140,8 +143,12 @@ def run(stdin_text, environment):
     minutes = walk[0]
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
     minutes_text = minutes.read_text(encoding="utf-8")
-    missing = walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
-        minutes_text, document, parser)
+    try:
+        missing = walk_finder.approval_walk_user_message_lines_copied_to_walk_minutes_without_valid_outcome_find(
+            minutes_text, document, parser)
+    except walk_finder.WalkMinutesUserMessageCopiedLinesDuplicateIdError as shared:
+        return json.dumps({"decision": "block", "reason": SHARED_ID_REFUSAL.format(minutes=minutes, shared=shared)},
+                          ensure_ascii=False)
     if not missing:
         return None
     notes = answer_notes(missing, minutes_text, walk_finder, parser)

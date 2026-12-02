@@ -118,15 +118,15 @@ MAC_PROCESS_LISTING_COMMAND = ["ps", "-axww", "-o", "pid=,ppid=,etime=,args="]
 PROCESS_LISTING_TIMEOUT_SECONDS = 30
 _remote_control_name_common_specification = importlib.util.spec_from_file_location(
     "handoff_remote_control_name_common",
-    Path(__file__).with_name("handoff-agent-seat-remote-control-name-stored-after-claude-ai-session-rename-common.py"))
+    Path(__file__).with_name("handoff_agent_seat_remote_control_name_stored_after_claude_ai_session_rename__common.py"))
 remote_control_name_common = importlib.util.module_from_spec(_remote_control_name_common_specification)
 _remote_control_name_common_specification.loader.exec_module(remote_control_name_common)
 
 _claude_code_session_transcript_lookup_and_text_search_common_specification = importlib.util.spec_from_file_location(
-    "claude_code_session_transcript_lookup_and_text_search_common",
-    REPOSITORY / "scripts" / "claude-code-session-transcript-lookup-and-text-search-common.py")
-claude_code_session_transcript_lookup_and_text_search_common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_specification)
-_claude_code_session_transcript_lookup_and_text_search_common_specification.loader.exec_module(claude_code_session_transcript_lookup_and_text_search_common)
+    "claude_code_session_transcript_lookup_and_text_search__common",
+    REPOSITORY / "scripts" / "claude_code_session_transcript_lookup_and_text_search__common.py")
+claude_code_session_transcript_lookup_and_text_search__common = importlib.util.module_from_spec(_claude_code_session_transcript_lookup_and_text_search_common_specification)
+_claude_code_session_transcript_lookup_and_text_search_common_specification.loader.exec_module(claude_code_session_transcript_lookup_and_text_search__common)
 
 LOG_DIRECTORY = Path.home() / "nedsnodes-logs" / PROGRAM
 MAC_LOG_DIRECTORY = Path.home() / ".local" / "state" / "claude" / PROGRAM
@@ -527,7 +527,7 @@ def check_seat(run: Run, seat, pid, age, session_records_directory: Path, projec
                    f"sessionId, cwd and status: {type(error).__name__}: {error}",
                    key=f"{seat}:{pid}:record-unreadable:{type(error).__name__}")
         return
-    transcript = (claude_code_session_transcript_lookup_and_text_search_common.project_directory_for_seat(
+    transcript = (claude_code_session_transcript_lookup_and_text_search__common.project_directory_for_seat(
         Path(working_directory), projects_directory) / f"{session_id}.jsonl")
     if str(transcript) in run.saved_read_positions:
         run.transcript_read_positions.setdefault(str(transcript), run.saved_read_positions[str(transcript)])

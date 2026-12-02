@@ -24,9 +24,9 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 _git_output_spec = importlib.util.spec_from_file_location(
-    "git_machine_readable_output_runner_and_parser_common",
+    "git_machine_readable_output_runner_and_parser__common",
     Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
-    / "git-machine-readable-output-runner-and-parser-common.py")
+    / "git_machine_readable_output_runner_and_parser__common.py")
 git_output = importlib.util.module_from_spec(_git_output_spec)
 _git_output_spec.loader.exec_module(git_output)
 
@@ -72,6 +72,11 @@ MAIN_TOKEN_PATTERN = re.compile(rb"[A-Za-z0-9_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+
 
 class GitFailure(Exception):
     pass
+
+
+class SourcesNotSearched(GitFailure):
+    """Files that could not be searched leave the list of names incomplete. A GitFailure, because every
+    caller that stops when git cannot answer must stop for this too."""
 
 
 def git_failure_text(subcommand: str, outcome: str, stderr: str = "") -> str:
@@ -190,6 +195,25 @@ def naming_reference_text(checkout, path, unchecked):
         return ""
 
 
+def is_naming_reference(path):
+    return path == ORDINARY_HYPHENATED_WORDS_LIST_PATH or path.endswith(GLOSSARY_FILE_SUFFIX)
+
+
+def sources_not_searched_text(unchecked, whose_names):
+    """Name each file that could not be searched and say what to do about it."""
+    lines = [f"Could not search {path}: {reason}" for path, reason in sorted(unchecked.items())]
+    lines.append(f"Each file above could not be read or parsed, so the list of {whose_names} new shared names may be "
+                 "incomplete.")
+    if any(is_naming_reference(path) for path in unchecked):
+        lines.append("A glossary or the ordinary-hyphenated-words list is among them, and either may exempt a "
+                     "hyphenated phrase, so no hyphenated phrase is listed.")
+    return "\n".join(lines + [
+        "If every file above is yours to change, fix each one so that it opens, is valid UTF-8 and, for a Python "
+        "file, parses. Then run the same command again.",
+        "Otherwise, tell the agent that dispatched you, or the user if none did, which files are not yours to "
+        "change, and wait for the answer before fixing any of them."])
+
+
 def every_glossary_term(checkout: Path, unchecked=None):
     terms = set()
     for path in git_output.nul_separated_fields(
@@ -265,7 +289,7 @@ def new_shared_names(checkout: Path, already_reported=frozenset(), file_cache=No
     already_reported holds "kind\\tname" keys the caller has already shown, which are
     skipped before the costly checks. file_cache maps a path to its content digest and
     candidates, and is updated in place. When provided, unchecked collects path-specific errors;
-    when not, a source that could not be searched raises RuntimeError, so a caller never gets a
+    when not, a source that could not be searched raises SourcesNotSearched, so a caller never gets a
     partial list it cannot tell from a whole one. Returns sorted (file, kind, name) triples.
     """
     file_cache = {} if file_cache is None else file_cache
@@ -310,8 +334,7 @@ def new_shared_names(checkout: Path, already_reported=frozenset(), file_cache=No
     for stale in set(file_cache) - set(paths):
         del file_cache[stale]
     if unchecked is None and collector:
-        raise RuntimeError("could not search " + "; ".join(
-            f"{path}: {reason}" for path, reason in sorted(collector.items())))
+        raise SourcesNotSearched(sources_not_searched_text(collector, "the branch's"))
 
     if candidates:
         on_main = main_token_set(checkout, main_commit)
@@ -330,11 +353,18 @@ def new_shared_names_in_files_changed_since(checkout: Path, base_commit: str, co
     name base_commit's tree already holds, such as one a pull request added before its fix-round.
 
     Contents are read from the checkout's files, as new_shared_names() reads them, so commit should be
-    what the checkout has checked out. Raises GitFailure when git cannot answer.
+    what the checkout has checked out. Raises GitFailure when git cannot answer, and its subclass
+    SourcesNotSearched when a changed file, a glossary or the ordinary-hyphenated-words list could not be
+    searched; a file outside the change that could not be searched stops nothing.
     """
     changed = set(git_output.nul_separated_fields(
         git(["diff", "-z", "--name-only", "--diff-filter=AMR", base_commit, commit], checkout)))
-    names = [triple for triple in new_shared_names(checkout) if triple[0] in changed]
+    unchecked = {}
+    names = [triple for triple in new_shared_names(checkout, unchecked=unchecked) if triple[0] in changed]
+    unchecked = {path: reason for path, reason in unchecked.items()
+                 if path in changed or is_naming_reference(path)}
+    if unchecked:
+        raise SourcesNotSearched(sources_not_searched_text(unchecked, "the round's"))
     if not names:
         return []
     base_paths = set(git_output.nul_separated_fields(
@@ -384,8 +414,8 @@ def main() -> int:
         return 2
     for path, kind, name in names:
         print(f"{path}\t{kind}\t{name}")
-    for path, reason in unchecked.items():
-        print(f"Could not search {path}: {reason}", file=sys.stderr)
+    if unchecked:
+        print(sources_not_searched_text(unchecked, "the branch's"), file=sys.stderr)
     return 2 if unchecked else 0
 
 

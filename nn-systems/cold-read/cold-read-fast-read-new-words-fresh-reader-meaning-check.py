@@ -12,7 +12,7 @@ The second call answers exactly MATCHES or DIFFERS; any other answer, a call tha
 section in any other form are reported as not checked, never as MATCHES.
 
 The report section this module writes is not a finding section: its heading is not a `## Question N`
-heading, so cold-read-fast-read-report-findings-parse-and-finding-outcomes-check-common.py counts none of its
+heading, so cold_read_fast_read_report_findings_parse_and_finding_outcomes_check__common.py counts none of its
 entries, and the section says they take no finding outcome. A failed check never fails the read, as a failed
 Question 4 cell does not.
 """
@@ -25,13 +25,14 @@ import pathlib
 import re
 import subprocess
 import sys
+import threading
 import time
 import typing
 
 SYSTEM_DIRECTORY = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = SYSTEM_DIRECTORY.parent.parent
 _cell_common_spec = importlib.util.spec_from_file_location(
-    "cold_read_cell_common", SYSTEM_DIRECTORY / "cold-read-cell-common.py")
+    "cold_read_cell__common", SYSTEM_DIRECTORY / "cold_read_cell__common.py")
 cell_common = importlib.util.module_from_spec(_cell_common_spec)
 _cell_common_spec.loader.exec_module(cell_common)
 # The glossary and ordinary-word readers the new-shared-names lister already uses, so the two cannot disagree
@@ -53,6 +54,7 @@ PROVENANCE_STAMP = re.compile(r"\A\s*<!-- provenance:.*?-->\s*", re.DOTALL)
 NEW_WORD_MEANING_COMPARE_ANSWER_MATCHES = "MATCHES"
 NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS = "DIFFERS"
 NOT_CHECKED = "not checked"
+COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT = "cold-read-fast-read was stopped"
 
 NEW_WORDS_REPORT_SECTION_HEADING = (
     "## Words with a meaning of their own, checked against a fresh reader's guess (added by cold-read-fast-read)")
@@ -66,6 +68,9 @@ NEW_WORD_MEANING_COMPARE_COLD_READ_CELL_LABEL = "new-word-meaning-compare"
 # documents in 100 to 150 s; one word is far less.
 NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS = 10 * 60
 NEW_WORDS_CHECKED_AT_ONCE = 8
+# How often a running launcher call looks whether the read was stopped: signal handlers run only in the main
+# thread, so the worker threads that wait on launchers never see the stop themselves.
+NEW_WORD_MEANING_CHECK_STOP_POLL_SECONDS = 0.5
 
 NEW_WORD_MEANING_GUESS_PROMPT_TEMPLATE = (
     "{TARGET_PATH} holds one word or phrase, in backquotes, taken from instructions written for software "
@@ -161,10 +166,11 @@ def answer_without_provenance_stamp(text: str) -> str:
 
 def cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(launcher: pathlib.Path, cell_label: str, prompt_template: str,
                                        question_text: str, work_directory: pathlib.Path,
-                                       deadline: float) -> tuple:
+                                       deadline: float, stop: threading.Event) -> tuple:
     """One model call through a cold-read-cell launcher on the fast cold-read-tier: `question_text` is the
     target, `prompt_template` the prompt. Returns (the answer without its provenance stamp, "") or (None, the
-    cause of the failure). The launcher runs in a process group of its own, stopped at `deadline`."""
+    cause of the failure). The launcher runs in a process group of its own, stopped at `deadline` or within
+    NEW_WORD_MEANING_CHECK_STOP_POLL_SECONDS of `stop` being set; no launcher starts once `stop` is set."""
     work_directory.mkdir(parents=True)
     target = work_directory / f"{cell_label}-question.md"
     target.write_text(question_text, encoding="utf-8")
@@ -176,15 +182,24 @@ def cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_o
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         return None, "the time limit for checking new words ran out before this call started"
+    if stop.is_set():
+        return None, COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT
     command = [sys.executable, str(launcher), "--cell", cell_label, "--tier", NEW_WORD_MODEL_CALL_COLD_READ_TIER,
                "--target", str(target), "--report", str(report), "--prompt-file", str(prompt_file)]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL, cwd=REPO_ROOT, text=True, start_new_session=True)
-    try:
-        output, _ = process.communicate(timeout=remaining)
-    except subprocess.TimeoutExpired:
+    while True:
+        try:
+            output, _ = process.communicate(timeout=min(remaining, NEW_WORD_MEANING_CHECK_STOP_POLL_SECONDS))
+            break
+        except subprocess.TimeoutExpired:
+            remaining = deadline - time.monotonic()
+            if remaining > 0 and not stop.is_set():
+                continue
         cell_common.stop_process_tree(process)
         process.communicate()
+        if stop.is_set():
+            return None, COLD_READ_FAST_READ_NEW_WORD_MEANING_CHECK_STOPPED_FAILURE_CAUSE_TEXT
         return None, (f"stopped at the time limit for checking new words, "
                       f"{NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS / 60:g} minutes")
     # A launcher that exits 0 can still have warned, such as of a stray write, so its output always reaches stderr.
@@ -204,26 +219,27 @@ def cold_read_cell_launcher_call_function_factory_with_one_deadline_shared_by_al
     deadline = time.monotonic() + NEW_WORDS_MEANING_CHECKS_TOTAL_TIME_LIMIT_SECONDS
     call_numbers = itertools.count(1)
 
-    def ask(cell_label, prompt_template, question_text):
+    def ask(cell_label, prompt_template, question_text, stop):
         return cold_read_cell_launcher_call_with_one_prompt_on_fast_tier_returning_answer_or_failure_cause(
             launcher, cell_label, prompt_template, question_text,
-            scratch_directory / "new-word-checks" / f"call-{next(call_numbers)}", deadline)
+            scratch_directory / "new-word-checks" / f"call-{next(call_numbers)}", deadline, stop)
     return ask
 
 
-def new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning(word: str, meaning: str, ask) -> NewWordCheck:
+def new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning(word: str, meaning: str, ask,
+                                                                     stop: threading.Event) -> NewWordCheck:
     """Ask for a guess at the word's meaning, given the word alone, then whether the guess matches `meaning`.
-    `ask(cell_label, prompt_template, question_text)` makes one model call and returns (answer or None,
-    cause)."""
+    `ask(cell_label, prompt_template, question_text, stop)` makes one model call, starting none and ending its
+    own once `stop` is set, and returns (answer or None, cause)."""
     guess, cause = ask(NEW_WORD_MEANING_GUESS_COLD_READ_CELL_LABEL, NEW_WORD_MEANING_GUESS_PROMPT_TEMPLATE,
-                       f"`{word}`\n")
+                       f"`{word}`\n", stop)
     if guess is None:
         return NewWordCheck(word, meaning, NOT_CHECKED, "", cause)
     if not guess:
         return NewWordCheck(word, meaning, NOT_CHECKED, "", "the guess call wrote an empty answer")
     verdict, cause = ask(NEW_WORD_MEANING_COMPARE_COLD_READ_CELL_LABEL, NEW_WORD_MEANING_COMPARE_PROMPT_TEMPLATE,
                          f"Word: `{word}`\n\nMeaning the document gives it: {meaning}\n\n"
-                         f"Meaning a reader who met the word alone guessed: {guess}\n")
+                         f"Meaning a reader who met the word alone guessed: {guess}\n", stop)
     if verdict is None:
         return NewWordCheck(word, meaning, NOT_CHECKED, guess, cause)
     if verdict not in (NEW_WORD_MEANING_COMPARE_ANSWER_MATCHES, NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS):
@@ -249,8 +265,16 @@ def new_words_fresh_reader_meaning_checks_run_into_report_section_and_stderr_lin
         to_check = [(word, meaning) for word, meaning in to_check if not word_is_known(word, known)]
     checks = []
     if to_check:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(to_check), NEW_WORDS_CHECKED_AT_ONCE)) as pool:
-            checks = list(pool.map(lambda pair: new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning(pair[0], pair[1], ask), to_check))
+        stop = threading.Event()
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(len(to_check), NEW_WORDS_CHECKED_AT_ONCE))
+        try:
+            checks = list(pool.map(lambda pair: new_word_fresh_reader_meaning_guess_and_compare_with_text_meaning(
+                pair[0], pair[1], ask, stop), to_check))
+        finally:
+            # A stop, such as main()'s SIGTERM handler raising SystemExit, is raised here in the main thread, and
+            # the workers learn of it only from `stop`.
+            stop.set()
+            pool.shutdown(wait=True, cancel_futures=True)
     differs = [check for check in checks if check.verdict == NEW_WORD_MEANING_COMPARE_ANSWER_DIFFERS]
     matches = [check for check in checks if check.verdict == NEW_WORD_MEANING_COMPARE_ANSWER_MATCHES]
     not_checked = [check for check in checks if check.verdict == NOT_CHECKED]
