@@ -770,7 +770,7 @@ class CitedQueryCannotBeTraversed(CitedQueryCannotBePlaced):
 def _plain_path_from_cited_query(query, cwd=None, fragment_allowed=True, place=None):
     """Resolve host, home and dot-relative forms, or raise CitedQueryCannotBePlaced. An unknown host's bare
     name is returned as a search fragment, or refused when fragment_allowed is False. place turns a path on
-    this machine into the one searched; os.path.normpath gives the spelling as written, symlinks unread."""
+    this machine into the one searched; os.path.normpath gives the spelling as written, without following symlinks."""
     place = place or _placed_as_the_system_places_it
     host, path = locator.split_host(query)
     if host is not None and not path.startswith("/"):
@@ -1539,7 +1539,9 @@ def _search_git_revisions(wanted, repo, runner, surface, revisions, never_contai
             lines.append("    last held by %s (%s) %s" % (sha[:9], date, subject[:70]))
             versions.append(FoundVersion("git-%s-%s" % (sha[:8], os.path.basename(path)), "git",
                                          "%s:%s" % (sha, path), repo=top_level))
-            dates_held.append(date)
+            # A path matched only by its trailing components may be another file; its date would mislead.
+            if path == wanted:
+                dates_held.append(date)
     except _GitCommandFailed as failure:
         return SurfaceReport(surface, UNAVAILABLE, ["git failed while searching %s — %s" % (repo, failure)])
 
@@ -2432,7 +2434,7 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
             ["%r is mounted at %s but lists no snapshots" % (name, mount_point)],
         )
 
-    eligible, dated_by_git = _time_machine_candidates(snapshots, newest_date_held)
+    eligible, order_line = _time_machine_candidates(snapshots, newest_date_held)
     candidates = eligible[:snapshot_limit]
     can_sudo, _, _ = runner(["sudo", "-n", "true"])
 
@@ -2440,7 +2442,11 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
     searched = []
     unsearched = []
     stuck = None
+    wall = None
     for snapshot in candidates:
+        if wall is not None:
+            unsearched.append((snapshot, "not tried: sudo needs a password to mount it"))
+            continue
         if stuck is not None:
             # A failed release blocks every later mount on this fixed mount point.
             unsearched.append((snapshot, "not reached: " + stuck))
@@ -2450,8 +2456,10 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
             stuck = "%s stayed mounted on %s — %s" % (
                 snapshot, TIME_MACHINE_READONLY_MOUNT_POINT, release_failure)
         if outcome == "no credential":
-            # A missing credential blocks every candidate; another snapshot cannot help.
-            return _time_machine_root_wall(snapshots, candidates, dated_by_git, device, detail, unsearched)
+            # A missing credential blocks every later mount too, but leaves the snapshots already searched as found.
+            wall = (snapshot, detail, list(unsearched))
+            unsearched.append((snapshot, "not searched: sudo needs a password to mount it"))
+            continue
         if outcome == "hit":
             hits.append((snapshot, detail))
             searched.append(snapshot)
@@ -2459,6 +2467,10 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
             searched.append(snapshot)
         else:
             unsearched.append((snapshot, detail))
+    if wall is not None and not hits:
+        walled, refusal, unsearched_before = wall
+        return _time_machine_root_wall(snapshots, eligible, order_line, walled, searched, device, refusal,
+                                       unsearched_before)
     # Only the sudoers rule makes the printed `sudo mount_apfs` run without a password; a warm credential expires.
     rule_carried_it = can_sudo != 0 and not prompt_for_root
     if can_sudo == 0:
@@ -2495,8 +2507,8 @@ def search_time_machine(wanted, newest_date_held=None, snapshot_limit=DEFAULT_TI
                          [_time_machine_clear_mount_point_command()] if stuck else [])
 
 
-def _time_machine_root_wall(snapshots, candidates, dated_by_git, device, refusal, unsearched):
-    """Return the UNAVAILABLE report for a mount that sudo refused for want of a password."""
+def _time_machine_root_wall(snapshots, ordered, order_line, walled, searched, device, refusal, unsearched):
+    """Return the UNAVAILABLE report for a mount that sudo refused for want of a password, at walled."""
     # Only the mount's sudo refusal proves this; sudo -n true does not test the mount's NOPASSWD rule.
     lines = [
         "%d snapshots present, %s .. %s — enumerated fine, but the mount was refused: %s"
@@ -2506,12 +2518,16 @@ def _time_machine_root_wall(snapshots, candidates, dated_by_git, device, refusal
         "this one read-only mount and nothing else, so an unattended run can cross it",
         "at a terminal, --prompt-for-root runs the mount below from here instead of printing it",
     ]
+    if searched:
+        lines.append("searched %s and did not find it, before sudo began asking for a password"
+                     % ", ".join(searched))
     for snapshot, reason in unsearched:
         lines.append("could not search %s — %s" % (snapshot, reason))
-    lines.append(_candidate_line(candidates[0], dated_by_git))
-    lines.append(_alternative_line(snapshots, candidates[0], dated_by_git))
+    lines.append(order_line)
+    lines.append("first snapshot not searched: %s" % walled)
+    lines.append(_next_to_try_line(ordered, walled))
     return SurfaceReport("time machine", UNAVAILABLE, lines,
-                         _time_machine_manual_recovery(candidates[0], device))
+                         _time_machine_manual_recovery(walled, device))
 
 
 def _is_sudo_non_interactive_refusal(stderr):
@@ -2608,40 +2624,31 @@ def _time_machine_snapshots(device, runner):
 
 
 def _time_machine_candidates(snapshots, newest_date_held):
-    """Order snapshots by the last date git held the file: those at or before it newest first, then the newer
-    ones oldest first."""
+    """Return (the snapshots in search order, the line saying what that order is).
+
+    With git's last date for the file, those at or before it go first, newest first, then the newer ones, oldest
+    first, then any whose name holds no date; without it, newest first."""
     # The newer ones stay candidates: the file can change after its last commit, and only they hold that copy.
     # Kept in the list, a newer snapshot the limit cuts is reported as unsearched, never as a miss.
-    if newest_date_held:
-        compact = newest_date_held.replace("-", "")
-        before = [s for s in snapshots if _snapshot_datestamp(s) <= compact]
-        if before:
-            newer = [s for s in snapshots if _snapshot_datestamp(s) > compact]
-            return before + newer[::-1], True
-    return snapshots, False
+    if not newest_date_held:
+        return snapshots, ("search order: newest first, since git gave no date for this file; the newest may "
+                           "postdate the deletion")
+    compact = newest_date_held.replace("-", "")
+    dated = [s for s in snapshots if len(_snapshot_datestamp(s)) == 8]
+    undated = [s for s in snapshots if s not in dated]
+    before = [s for s in dated if _snapshot_datestamp(s) <= compact]
+    newer = [s for s in dated if _snapshot_datestamp(s) > compact]
+    return before + newer[::-1] + undated, (
+        "search order: from %s, the last date git holds this file: the snapshots at or before it newest first, "
+        "then the newer ones oldest first" % newest_date_held)
 
 
-def _candidate_line(candidate, dated_by_git):
-    if dated_by_git:
-        return "best candidate (newest snapshot git can prove predates the deletion): %s" % candidate
-    return ("no date hint — the git surface was skipped or found nothing — so this is simply the "
-            "newest snapshot, which may well POSTDATE the deletion: %s" % candidate)
-
-
-def _alternative_line(snapshots, candidate, dated_by_git):
-    """Suggest a newer snapshot with a git bound, otherwise an older one."""
-    # A bounded candidate may predate creation; an unbounded newest candidate may postdate deletion.
-    try:
-        index = snapshots.index(candidate)
-    except ValueError:
-        return "next to try: (unknown — the candidate is not in the enumerated list)"
-    if dated_by_git:
-        if index == 0:
-            return "next to try if it predates the file: (none — this is the newest on the disk)"
-        return "next to try if it predates the file: %s" % snapshots[index - 1]
-    if index + 1 >= len(snapshots):
-        return "next to try if it postdates the deletion: (none — this is the oldest on the disk)"
-    return "next to try if it postdates the deletion: %s" % snapshots[index + 1]
+def _next_to_try_line(ordered, candidate):
+    """Name the snapshot after candidate in the search's own order."""
+    later = ordered[ordered.index(candidate) + 1:] if candidate in ordered else []
+    if later:
+        return "next to try, in the same order: %s" % later[0]
+    return "next to try: (none — %s is the last snapshot in the search order)" % candidate
 
 
 def _snapshot_datestamp(snapshot_name):
@@ -3047,38 +3054,45 @@ def main(argv=None, runner=run_command):
     as_written_searched = as_written_in_repo and not leaves_repo and bool(as_written_surfaces)
     timeshift_tests_as_written = (not {"box", "timeshift"} & set(args.skip)
                                   and _ned_box_spelling(as_written) in (timeshift_wanted or ()))
-    # A full wanted can be the path as typed, its symlinks unread, as for /abs/path or ~/path; a repo-relative
+    # A full wanted can be the path as typed, without following its symlinks, as for /abs/path or ~/path; a repo-relative
     # wanted is always where they lead.
     where = ("where the symlink leads now"
              if not wanted.startswith("/") or os.path.dirname(wanted) == os.path.realpath(os.path.dirname(wanted))
              else "as typed")
+    # A snapshot taken while the symlink led elsewhere, or did not exist, holds the file at the path as typed.
+    by_hand = (" To look for such a copy by hand, open a snapshot taken before the symlink was made or last "
+               "retargeted, and look at %s." % os.path.abspath(as_written))
     if leaves_repo and as_written_surfaces:
         labels = " and ".join(label for _, label, _ in as_written_surfaces)
-        print("%s runs through a symlink that leads outside --repo %s, so %s %s %s, the path as typed with its symlinks unread, "
-              "under which a commit made before the symlink holds the file, and every other history this run "
-              "searches looks for %s, %s. A copy "
-              "saved before the symlink was made is searched only by %s%s.\n"
+        print("%s runs through a symlink that leads outside --repo %s, so %s %s %s, the path as typed, without "
+              "following its symlinks, under which a commit from before the symlink was made holds the file, and "
+              "every other history this run searches, meaning each backup or record of past versions, looks for "
+              "%s, %s. A copy saved before the symlink was made is searched only by %s%s.%s\n"
               % (args.path, args.repo, labels, "search" if " and " in labels else "searches", written_wanted, wanted,
                  where, labels,
-                 ", and by Timeshift, which reads the path as typed inside each snapshot" if timeshift_tests_as_written else ""),
+                 ", and by Timeshift, which reads the path as typed inside each snapshot" if timeshift_tests_as_written else "",
+                 by_hand),
               flush=True)
     elif as_written_searched:
         labels = [label for _, label, _ in as_written_surfaces]
-        print("%s runs through a symlink, so every history this run searches looks for %s, where the symlink leads "
-              "now, and %s then also %s %s, the path as typed with its symlinks unread, under which a commit made "
-              "before the symlink holds the file%s. A copy that another history saved before the symlink was made "
-              "is not searched.\n"
+        print("%s runs through a symlink, so every history this run searches, meaning each backup or record of past "
+              "versions, looks for %s, where the symlink leads now, and %s then also %s %s, the path as typed, "
+              "without following its symlinks, under which a commit from before the symlink was made holds the "
+              "file%s. A copy that another history, such as Time Machine or a local snapshot, saved before the "
+              "symlink was made is not searched.%s\n"
               % (args.path, wanted, " and ".join(labels), "search" if len(labels) > 1 else "searches",
                  written_wanted,
-                 ". Timeshift tests both spellings in every snapshot" if timeshift_tests_as_written else ""),
+                 ". Timeshift tests both spellings in every snapshot" if timeshift_tests_as_written else "",
+                 by_hand),
               flush=True)
     elif spellings_differ:
         print("%s runs through a symlink, so this run searches %s, %s. A copy saved "
               "before the symlink was made, under %s, is %s: git and the git reflog search the path as "
-              "typed with its symlinks unread%s.\n"
+              "typed, without following its symlinks%s.%s\n"
               % (args.path, wanted, where, written_wanted,
                  "searched only by Timeshift" if timeshift_tests_as_written else "not searched",
-                 ", and this run skips both" if as_written_in_repo else " only when it is inside --repo %s" % args.repo),
+                 ", and this run skips both" if as_written_in_repo else " only when it is inside --repo %s" % args.repo,
+                 by_hand),
               flush=True)
     reports = build_report(
         wanted,
