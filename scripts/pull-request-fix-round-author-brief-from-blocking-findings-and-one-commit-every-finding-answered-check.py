@@ -367,7 +367,7 @@ ADVISOR_FIX_ROUND_NUMBER = 3
 ADVISOR_FIX_ROUND_INSTRUCTION = (
     "This is the pull request's third fix-round, and merge-lane-2 starts no fix-round after it: when blocking "
     "findings remain after this round, merge-lane-2 grades them again, then closes the pull request if one must "
-    "still be fixed before a merge, or else merges it and sends the rest to the author to fix next.\n"
+    "still be fixed before a merge, or else merges it and sends the rest to the author as fix-later findings.\n"
     "Before you change anything, call the advisor with the blocking findings and the fix you plan.")
 
 
