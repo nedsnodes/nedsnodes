@@ -1472,15 +1472,22 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
         files = main_checked[str(number)]["files"]
         messages.append((
             f"main {number} {head}", pull_request,
-            f"Pull request #{number} conflicts with main at {head[:HEAD_SHA_PREFIX_CHARS]}: replace it",
-            f"Pull request #{number}, \"{one_line_snippet(pull_request['title'], TITLE_SNIPPET_CHARS)}\", "
-            f"at its nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}, conflicts with main at "
+            f"Pull request #{number} (nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}) conflicts with main: "
+            f"replace it with a new pull request",
+            f"Your pull request #{number}, \"{one_line_snippet(pull_request['title'], TITLE_SNIPPET_CHARS)}\", "
+            f"at its nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}, conflicts with main's commit "
             f"{main_sha[:HEAD_SHA_PREFIX_CHARS]} in "
-            f"{', '.join(files[:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED])}. It is ready and waits for a "
-            f"merge-lane's review, but a ready pull request cannot be fixed in place, so a review of it as "
-            f"it stands would be spent for nothing.\n"
-            f"Run `scripts/branch-conflict-check.py --pull-request {number}` in a checkout of the "
-            f"repository, and do what it prints."))
+            f"{', '.join(files[:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED])}. It is marked ready for review "
+            f"and waits for a merge-lane agent-seat's review, so its nn-head-commit is a frozen-head: a new "
+            f"commit cannot fix it, and a review of it as it stands would be wasted, since it could not merge.\n"
+            f"Run `python3 scripts/branch-conflict-check.py --pull-request {number}` on ned-box in a "
+            f"topic-worktree cut from origin/main, not in your agent-home, and do what it prints. When it "
+            f"finds a conflict, it says to carry the work onto a new nn-topic-branch from current main, open a "
+            f"new pull request whose description has the line `#replaces` followed by #{number}'s URL, and "
+            f"close #{number}.\n"
+            f"If it prints REFUSED or FAILED, or gives no answer: do what that message says.\n"
+            f"If it finds no conflict, because main moved since this check: nothing more is needed.\n"
+            f"Complete this task once #{number} is closed and replaced, or the check found no conflict."))
     replaced = {number: waiting_pull_request_replaced_numbers(pull_request, repo)
                 for number, pull_request in ready.items()}
     for first, second in sorted((a, b) for a in ready for b in ready
@@ -1515,27 +1522,37 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             other_author = waiting_pull_request_author_name(other)
             other_seat = waiting_pull_request_author_agent_seat(other)
             if other_seat is not None and other_seat == waiting_pull_request_author_agent_seat(recipient):
-                agree = "you wrote both, so decide yourself which to keep"
+                agree = "you wrote both, so decide which to keep"
             elif other_seat is not None:
-                agree = (f"agree with {other_seat}, by a message with Claude Code's SendMessage tool, "
-                         f"which to keep")
+                agree = (f"agree with agent-seat {other_seat} which to keep, sending it a message with Claude "
+                         f"Code's SendMessage tool addressed to {other_seat}")
             else:
-                agree = f"agree with its author, by a comment on pull request #{other['number']}, which to keep"
+                agree = (f"agree with its author which to keep, by a comment on pull request #{other['number']}, "
+                         f"since that author has no agent-seat on ned-box")
             messages.append((
                 f"pair {first} {a['head_sha']} {second} {b['head_sha']} to {recipient['number']}", recipient,
-                f"Pull requests #{recipient['number']} and #{other['number']} overlap: agree with {other_author}",
-                f"Your pull request #{recipient['number']}, "
+                f"Pull requests #{recipient['number']} and #{other['number']} overlap: check whether one "
+                f"replaces the other",
+                f"The open-pull-request watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, "
+                f"found that your pull request #{recipient['number']}, "
                 f"\"{one_line_snippet(recipient['title'], TITLE_SNIPPET_CHARS)}\", and pull request "
                 f"#{other['number']}, \"{one_line_snippet(other['title'], TITLE_SNIPPET_CHARS)}\", by "
-                f"{other_author}, overlap: {'; '.join(relations)}. Found at nn-head-commit "
+                f"{other_author}, overlap: {'; '.join(relations)}. It checked nn-head-commit "
                 f"{a['head_sha'][:HEAD_SHA_PREFIX_CHARS]} of #{first} and "
-                f"{b['head_sha'][:HEAD_SHA_PREFIX_CHARS]} of #{second}. Whichever merges second would "
-                f"otherwise meet the overlap only at its merge, after its review.\n"
-                f"When the two do the same work, or one replaces the other: {agree}, and close the other "
-                f"with `gh pr close <number>`; the user need not look at the one closed.\n"
-                f"When they do different work: nothing is needed now. Once the first merges, the "
-                f"open-pull-request watcher checks the second against main and tells its author if it then "
-                f"conflicts."))
+                f"{b['head_sha'][:HEAD_SHA_PREFIX_CHARS]} of #{second}, and sends a new message if either "
+                f"gets a new nn-head-commit that still overlaps. Two pull requests that do the same work would "
+                f"each take a review, and one of them would be wasted.\n"
+                f"When the two do the same work, or one replaces the other: {agree}. The author of the one "
+                f"not kept closes it, with `gh pr close <its number> --comment \"<why, naming the pull request "
+                f"kept>\"`, after moving onto the kept one any of its work worth keeping; close only a pull "
+                f"request you wrote. The user need not look at the one closed.\n"
+                f"When they do different work, even in the same files: nothing is needed now. When the first "
+                f"merges, the watcher checks the second against main and, if it then conflicts, tells its author "
+                f"how to replace it.\n"
+                f"When the other author does not answer: keep both; nothing is lost, since the conflict-with-main "
+                f"message reaches whichever of the two then conflicts.\n"
+                f"Complete this task once one of the two is closed, or you have found that they do different "
+                f"work, or the other author has not answered."))
     cache["changed_files"] = changed_files
     cache["main_checked"] = main_checked
     cache["pairs"] = pair_checked
@@ -1716,12 +1733,20 @@ def waiting_pull_request_conflict_messages_reported(arguments, task_list_directo
         return 0
     return failure_reported(
         task_list_directory, WAITING_PULL_REQUEST_CONFLICT_CHECK_FAILURE_KIND,
-        "The open-pull-request watcher checks each waiting pull request against main and the other open "
-        "pull requests, and tells their authors; this run could not:\n- " + "\n- ".join(failures)
-        + "\nRepair what each line names. Each run retries every message not yet sent, so nothing more is "
-          "needed once the repair is made; complete this task when the cron log at "
-          "/home/nedlern/.claude/merge-lane-open-prs-watch-and-reviewer-assign-poll-once.log shows no new "
-          "line naming this failure.")
+        "The open-pull-request watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, which cron "
+        "runs every minute on ned-box, checks each pull request marked ready that waits for a merge-lane "
+        "agent-seat's review against main and against the other open pull requests, and tells the authors "
+        "of those that conflict or overlap. This run stopped at the first of these, or sent the other "
+        "messages and failed only on these:\n- " + "\n- ".join(failures)
+        + "\nUntil it is repaired, those authors are not told; reviews, merges and review assignment go on.\n"
+          "Repair the cause each line names, on ned-box, where every path above is. Each run checks again "
+          "from the pull requests open then, and sends every message it still calls for that was not sent, "
+          "so a message about a pull request closed or changed meanwhile is dropped or rewritten, not sent "
+          "stale.\n"
+          "Complete this task once the repair is made; a later failure opens a new task.\n"
+          "If you cannot make the repair, as when github.com cannot be reached from ned-box: tell the user "
+          "what the line says and that authors of conflicting pull requests are not being told until it "
+          "is fixed. If you are a subagent, tell the agent that dispatched you instead.")
 
 
 def merge_batch_started_after_successful_poll(arguments, task_list_directory, state, state_path,

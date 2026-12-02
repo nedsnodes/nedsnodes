@@ -3081,11 +3081,13 @@ def run_waiting_pull_request_conflict_message_cases():
               "first each get the message about two pull requests on their author's task list, naming the "
               "other pull request and its author; an unrelated one gets none",
               failures == [] and len(tasks_a) == 1 and len(tasks_b) == 1
-              and "#1 and #2 overlap: agree with seat-b" in tasks_a[0]["subject"]
-              and "#2 and #1 overlap: agree with seat-a" in tasks_b[0]["subject"]
+              and "#1 and #2 overlap: check whether one replaces the other" in tasks_a[0]["subject"]
+              and "#2 and #1 overlap: check whether one replaces the other" in tasks_b[0]["subject"]
               and "conflict once either merges first, in shared.txt" in tasks_a[0]["description"]
               and "by seat-b" in tasks_a[0]["description"]
-              and "agree with seat-b, by a message with Claude Code's SendMessage tool" in tasks_a[0]["description"]
+              and "agree with agent-seat seat-b which to keep, sending it a message with Claude Code's SendMessage tool addressed to seat-b" in tasks_a[0]["description"]
+              and "agree with agent-seat seat-a" in tasks_b[0]["description"]
+              and "Complete this task once one of the two is closed" in tasks_a[0]["description"]
               and world["comments"] == [],
               f"{failures} {tasks_a} {tasks_b}")
         conflicts_sent(world, pull_requests, state)
@@ -3112,8 +3114,11 @@ def run_waiting_pull_request_conflict_message_cases():
         check("once the first of a pair merges, main has moved, and the next run sends the second's author "
               "the conflict-with-main message, which names the command to run",
               failures == [] and len(seat_tasks(scratch, "seat-b")) == 3
-              and newest_b["subject"] == f"Pull request #2 conflicts with main at {newer[:8]}: replace it"
-              and "scripts/branch-conflict-check.py --pull-request 2" in newest_b["description"]
+              and newest_b["subject"] == (f"Pull request #2 (nn-head-commit {newer[:8]}) conflicts with main: "
+                                     f"replace it with a new pull request")
+              and "python3 scripts/branch-conflict-check.py --pull-request 2" in newest_b["description"]
+              and "If it prints REFUSED or FAILED" in newest_b["description"]
+              and "Complete this task once #2 is closed and replaced" in newest_b["description"]
               and merged_main[:8] in newest_b["description"],
               f"{failures} {newest_b}")
 
@@ -3143,7 +3148,7 @@ def run_waiting_pull_request_conflict_message_cases():
               "agent-seat that wrote both, saying how the two overlap",
               failures == [] and len(descriptions) == 2
               and all("one is stacked on the other; the two share commits" in text
-                      and "you wrote both, so decide yourself which to keep" in text for text in descriptions),
+                      and "you wrote both, so decide which to keep" in text for text in descriptions),
               f"{failures} {descriptions}")
         comments = world["comments"]
         tasks_b = seat_tasks(scratch, "seat-b")
@@ -3152,7 +3157,7 @@ def run_waiting_pull_request_conflict_message_cases():
               "that names the other author's agent-seat",
               len(tasks_b) == 1 and "#replaces line" in tasks_b[0]["description"]
               and "GitHub account someone" in tasks_b[0]["description"]
-              and "agree with its author, by a comment on pull request #30" in tasks_b[0]["description"]
+              and "agree with its author which to keep, by a comment on pull request #30" in tasks_b[0]["description"]
               and len(comments) == 1 and comments[0][:3] == ["pr", "comment", "30"]
               and "by seat-b" in comments[0][comments[0].index("--body") + 1],
               f"{tasks_b} {comments}")
@@ -3275,7 +3280,8 @@ def run_waiting_pull_request_conflict_message_cases():
               code == 1 and len(tasks) == 1
               and tasks[0]["subject"].endswith(watcher_module.WAITING_PULL_REQUEST_CONFLICT_CHECK_FAILURE_KIND)
               and "no route" in tasks[0]["description"] and "could not be written" in tasks[0]["description"]
-              and "Repair what each line names" in tasks[0]["description"], f"{code} {tasks}")
+              and "Repair the cause each line names, on ned-box" in tasks[0]["description"]
+              and "If you cannot make the repair" in tasks[0]["description"], f"{code} {tasks}")
         arguments.waiting_pull_request_conflict_messages = False
         check("without --waiting-pull-request-conflict-messages no check runs",
               watcher_module.waiting_pull_request_conflict_messages_reported(
