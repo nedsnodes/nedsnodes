@@ -102,7 +102,7 @@ def base_answer():
 
 
 def problems_of(answer):
-    return terminology.cold_read_terminology_answer_schema_and_rule_problems_list(answer, SCHEMA, DOCUMENT, GLOSSARY)
+    return terminology.cold_read_terminology_answer_schema_and_rule_problems_find(answer, SCHEMA, DOCUMENT, GLOSSARY)
 
 
 check("the base answer keeps the schema and every rule", problems_of(base_answer()) == [],
@@ -258,7 +258,7 @@ rejects("a leading article does not excuse a fix (a) naming no glossary term",
 
 unchecked_schema = copy.deepcopy(SCHEMA)
 unchecked_schema["properties"]["document_kind"]["pattern"] = "."
-problems = terminology.cold_read_terminology_answer_schema_and_rule_problems_list(
+problems = terminology.cold_read_terminology_answer_schema_and_rule_problems_find(
     base_answer(), unchecked_schema, DOCUMENT, GLOSSARY)
 check("a schema keyword the check does not enforce rejects every answer",
       len(problems) == 1 and "document_kind: pattern" in problems[0], problems)
@@ -314,7 +314,7 @@ check("a break of the answer as a whole is marked under the document's kind, not
       report[:400])
 
 # --- The lookups ------------------------------------------------------------
-looked_up = terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(base_answer(), DOCUMENT, GLOSSARY)
+looked_up = terminology.cold_read_terminology_answer_glossary_lookups_and_rule_breaks_add(base_answer(), DOCUMENT, GLOSSARY)
 by_term = {flag["term"]: flag for flag in looked_up["flags"]}
 check("flags are sorted by where each term first appears",
       [flag["term"] for flag in looked_up["flags"]] == ["slot", "agent-seat", "bumps"],
@@ -338,11 +338,11 @@ check("the lookups leave the model's answer unchanged",
 answer = base_answer()
 answer["flags"][0]["clashes_with"] = "cold-read-cell"
 check("a clashing term a glossary lists is located in the glossary, over standard_vocabulary",
-      terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, DOCUMENT, GLOSSARY)
+      terminology.cold_read_terminology_answer_glossary_lookups_and_rule_breaks_add(answer, DOCUMENT, GLOSSARY)
       ["flags"][2]["clashes_with_location"] == "glossary")
 answer["flags"][0]["clashes_with"] = "\"counter\""
 check("a clashing term the document holds is located in the document, over standard_vocabulary",
-      terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, DOCUMENT, GLOSSARY)
+      terminology.cold_read_terminology_answer_glossary_lookups_and_rule_breaks_add(answer, DOCUMENT, GLOSSARY)
       ["flags"][2]["clashes_with_location"] == "document")
 
 variant_document = (
@@ -364,7 +364,7 @@ flagged_variant = {
                "clashes_with_location": "", "second_definition": "", "meaning_compared": "",
                "restatement": "a lasting named agent", "tests_failed": [2],
                "fixes": [{"fix": "c", "words": "worker", "uses": []}]}]}
-looked_up = terminology.cold_read_terminology_json_answer_with_runner_program_lookups_added(
+looked_up = terminology.cold_read_terminology_answer_glossary_lookups_and_rule_breaks_add(
     flagged_variant, variant_document, GLOSSARY)
 merged = [flag for flag in looked_up["flags"] if flag["term"] == "agent seat"]
 check("Part 5 adds test (5) and fix (a) to the model's flag of that term, not a second flag",

@@ -273,7 +273,7 @@ def main() -> int:
             recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
             stage_report_outside_checkout=True,
             child_environment=environment,
-            structured_answer_support=common.ColdReadCellLauncherStructuredAnswerRequestBuilderAndReader(
+            structured_answer_support=common.ColdReadCellLauncherStructuredAnswerInvocationBuilderAndReader(
                 cold_read_cell_structured_answer_invocation_builder, structured_answer_from_run),
         )
 

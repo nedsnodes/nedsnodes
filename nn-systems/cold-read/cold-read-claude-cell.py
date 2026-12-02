@@ -205,7 +205,7 @@ def main() -> int:
         tier_to_effort=TIER_TO_REASONING_EFFORT,
         invocation_builder=invocation_builder,
         recognised_failure_texts=RECOGNISED_FAILURE_TEXTS,
-        structured_answer_support=common.ColdReadCellLauncherStructuredAnswerRequestBuilderAndReader(
+        structured_answer_support=common.ColdReadCellLauncherStructuredAnswerInvocationBuilderAndReader(
             cold_read_cell_structured_answer_invocation_builder, structured_answer_from_run),
         cold_read_cell_launcher_own_command_line_options_adder=cold_read_cell_launcher_own_command_line_options_adder,
         child_environment=claude_cell_environment_copy_without_claude_code_task_list_id(os.environ),

@@ -80,7 +80,7 @@ class ColdReadCellStructuredAnswerMissingOrRejectedError(Exception):
     """A run exited 0 without an answer the runner accepts; the message says why."""
 
 
-class ColdReadCellLauncherStructuredAnswerRequestBuilderAndReader(typing.NamedTuple):
+class ColdReadCellLauncherStructuredAnswerInvocationBuilderAndReader(typing.NamedTuple):
     """How one launcher asks its agent-binary for a JSON answer and reads it back.
 
     invocation_builder(effort, schema_path, answer_file) returns the

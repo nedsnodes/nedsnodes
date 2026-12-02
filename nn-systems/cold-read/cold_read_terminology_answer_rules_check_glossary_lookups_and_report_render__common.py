@@ -398,7 +398,7 @@ def described(answer, found):
     return f"flag {found.flag} {answer['flags'][found.flag - 1]['term']!r}: {found.message}"
 
 
-def cold_read_terminology_answer_schema_and_rule_problems_list(answer, schema, document, glossary):
+def cold_read_terminology_answer_schema_and_rule_problems_find(answer, schema, document, glossary):
     """Every way the answer breaks the schema or a rule, each a line; empty when it keeps all."""
     problems = schema_problems(answer, schema)
     if problems:
@@ -487,7 +487,7 @@ def glossary_fix(entry):
     return {"fix": FIX_GLOSSARY_NAME, "words": entry.term, "uses": []}
 
 
-def cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, document, glossary, breaks=()):
+def cold_read_terminology_answer_glossary_lookups_and_rule_breaks_add(answer, document, glossary, breaks=()):
     """The answer with every lookup of the rules page's last section made, and each
     ColdReadTerminologyAnswerRuleBreak in breaks kept with its flag, or with the answer when it names none."""
     looked_up = copy.deepcopy(answer)
@@ -626,4 +626,4 @@ def cold_read_terminology_report_render_from_json_answer(answer, schema, documen
             [f"{broken} of its {len(answer['flags'])} flags break a rule, more than half"]
             + [described(answer, found) for found in breaks])
     return terminology_report(
-        cold_read_terminology_json_answer_with_runner_program_lookups_added(answer, document, glossary, breaks), document)
+        cold_read_terminology_answer_glossary_lookups_and_rule_breaks_add(answer, document, glossary, breaks), document)
