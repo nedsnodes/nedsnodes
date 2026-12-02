@@ -11,13 +11,13 @@ The approval-binding-design of GHI [Catch a guarded file changed without the use
 - The approval page is `docs/nedsnodes-wiki/nedsnodes-which-changes-need-the-users-approval.md`.
 - Ways 1 to 6 are the ways a version is approved, numbered in the GHI-MD's § The approved set.
 - An approval-walk is cited by name. Its walk-minutes are `nedlern@ned-box:/home/nedlern/nedsnodes-logs/walk/<name>-minutes.md`, and those of the walks run by agent-seat fleet-restart-at-login are also in `/home/nedlern/agents/fleet-restart-at-login/docs/walk/` on ned-box. The approval-binding walk is `approval-binding-design-ghi-1268-approval-walk-2026-11-09`; "item N" with no walk named is one of its items. The 2026-10-22 walk is `fleet-restart-at-login-every-open-question-combined-approval-walk-2026-10-22`.
-- Code is cited by function name, as on origin/main at commit `16321c6e8`.
+- Code is cited by function name, as on origin/main at commit `16321c6e8`. `consume_approval_marker` is in the approval module; every other function and constant named here is in the afterward hook.
 
 ## The user-rulings this design carries out
 
-- **2026-10-22, item 1.2 of the 2026-10-22 walk**, approved #approved_obvious (walk-minutes line 41): every approval names its file and the git blob id of the text it starts from; one approval line per file; a diff too long to show is linked whole; a move into another directory is asked about. Item 2 below changed one part of it: for an Edit, an approval holds the blob id of the result, not the replaced and replacement text.
-- **2026-10-22, item 2 of the 2026-10-22 walk**, approved #approved_obvious (walk-minutes line 45): one list of approved versions, on ned-box, shared by every checkout on both machines; `CLAUDE.local.md` kept under its full path. Item 3 below widened which versions are approved without asking.
-- **2026-10-23, item 3 of the 2026-10-22 walk**, "approved." (walk-minutes line 49): approvals are kept in the afterward hook's append-only record files on ned-box, with no SQLite; the design says how two agent-sessions are stopped from using one approval at once. Item 7 below answers that.
+- **2026-10-22, item 1.2 of the 2026-10-22 walk**, approved #approved_obvious (walk-minutes line 41): every approval names its file and the git blob id of the text it starts from; one approval line per file; a diff too long to show is linked whole; a move into another directory is asked about. Approval-binding walk item 2, listed below, changed one part of it: for an Edit, an approval holds the blob id of the result, not the replaced and replacement text.
+- **2026-10-22, item 2 of the 2026-10-22 walk**, approved #approved_obvious (walk-minutes line 45): one list of approved versions, on ned-box, shared by every checkout on both machines; `CLAUDE.local.md` kept under its full path. Approval-binding walk item 3, listed below, widened which versions are approved without asking.
+- **2026-10-23, item 3 of the 2026-10-22 walk**, "approved." (walk-minutes line 49): approvals are kept in the afterward hook's append-only record files on ned-box, with no SQLite; the design says how two agent-sessions are stopped from using one approval at once. Approval-binding walk item 7, listed below, answers that.
 - **Items 2, 3, 5, 6, 7, 8, 9 and 10 of the approval-binding walk**, decided from 2026-11-10 to 2026-11-12. The GHI-MD's § Approval binding quotes each approved text with the user's answer and its walk-minutes line; the sections below state them as rules and cite the item.
 - **2026-11-24, item 10 of approval-walk `cold-read-research-hint-pacing-and-reviewer-steps-to-code-2026-11-22`**, answered D (walk-minutes line 102, on the Mac): count how many guarded-file versions reached `main` with no approval, then add a merge-time check that refuses a pull request carrying a guarded-file version the store does not hold as approved. The GHI-MD's provisional addition by cold-read-research, 2026-11-24, gives his words and what is left to the build.
 - **2026-10-20, a maintenance-job** for versions seen and never approved or put back ("anything that happens once happens again ... a maintenance check is almost always needed if we find one error"; the GHI-MD's provisional addition from archived task 246).
@@ -31,13 +31,13 @@ These defects are on main.
 3. **The user approves a diff he cannot read whole.** The afterward hook cuts the diff at `DIFF_MAX_LINES` (40) or `DIFF_MAX_CHARACTERS` (4000) (`diff_text`).
 4. **A rename into another directory is approved without asking** (`renames`).
 5. **A version git wrote, seen during a git operation, is asked about.** On 2026-10-31 a trial `git merge --no-commit origin/main`, a `git reset --hard` and the real merge, commit `7db9dfea3`, made the afterward hook ask about two versions that were main merged with the branch, with no hand edit (`approval_takes`, `UNLESS_SEEN`).
-6. **A shell-made change that needs no approval cannot be recorded as such once the hook has seen it.** `approve` refuses an obvious-fix or `#pre_approved_change` marker whose modification time is not earlier than the first `seen` line for the version (`first_seen_time`). A shell command meets no check before it runs, so the agent learns that a marker was needed only after the hook has seen the version, and then only the user's words can approve it. § Shell-made changes gives the counts.
+6. **A shell-made change that needs no approval cannot be recorded as such once the hook has seen it.** `approve` refuses an obvious-fix or `#pre_approved_change` marker whose modification time is not earlier than the first `seen` line for the version (`first_seen_time`); this design calls that the timing rule. A shell command meets no check before it runs, so the agent learns that a marker was needed only after the hook has seen the version, and then only the user's words can approve it. § Shell-made changes gives the counts.
 
 ## The design
 
 ### 1. The approval line names its file, its starting version and its result
 
-Approved: item 2, item 7 and item 8.
+Approved: item 2, item 7 and item 8. Pending: what the last field holds for an obvious-error-fix or a pre-approved-change, open decision 3.
 
 Each approval in `.walk-approved` is one line of tab-separated fields: a unique id, a random UUID; the target's path relative to its checkout's top directory, called its relative path below; the git blob id of the file before the change, as `git hash-object` gives it, or `new` for a file that does not exist yet; the blob id of the file after the change, or `any` for a shell command; the time the line was written; and the user's quoted words. Four guarded-files keep their absolute path instead: `CLAUDE.local.md` and `.claude/settings.local.json`, because each checkout has its own, and `~/.claude/CLAUDE.md` and `~/.claude/settings.json`, because each machine has its own, with `~` stored expanded to that machine's home directory. A blob id is the same on both machines for the same text. A deletion needs no line, since deleting a guarded-file needs no approval (way 6).
 
@@ -50,8 +50,6 @@ Example: the user approves fixing a typo in `CLAUDE.md`; the line the program ap
 ```
 
 When one approval covers two files, such as `CLAUDE.md` and a word-for-word copy of one of its bullets in `docs/agents/pr-reviewer-instructions.md`, the agent appends two lines, one per file, and each matches only its own file.
-
-Pending: what the last field holds for an obvious-error-fix or a pre-approved-change, open decision 3.
 
 ### 2. The instruction-file guard checks the line before the call
 
@@ -77,7 +75,7 @@ On the same call's PostToolUse, the afterward hook approves the new version only
 
 `--approve` uses an approval line instead of the marker's words alone. The hook's message prints the command that appends one naming the path, the version this checkout held before the change and the asked-about version, so the line names exactly the change the hook asked about. `--approve` accepts only a line matching its path and asked-about blob id, and marks that line used, so it approves one change once. The rule that an obvious-fix or pre-approved-change approval counts only when written before the hook first saw the version compares the time written in the line, not the marker file's modification time; open decision 1 asks whether that rule stays. The user's quoted words are still checked against the transcripts, as he ruled on 2026-10-03, by the GHI-MD's quotation check.
 
-When the diff is longer than `DIFF_MAX_LINES` or `DIFF_MAX_CHARACTERS`, the hook writes the whole diff to `differences/<newest approved blob id>-<asked-about blob id>.diff` in its machine's directory of the store, and its message links it in the `file:///Volumes/nedhome/...` form, for the agent to give the user. When that file cannot be written, the message says so.
+When the diff is longer than `DIFF_MAX_LINES` or `DIFF_MAX_CHARACTERS`, the hook writes the whole diff to `differences/<newest approved blob id>-<asked-about blob id>.diff` in its machine's directory of the store, and its message links it as `file:///Volumes/nedhome/nedsnodes-logs/guarded-file-versions-and-approvals/<machine>/differences/<file name>`, the form the user opens on his Mac, for the agent to give the user. When that file cannot be written, the message says so.
 
 The rename rule approves a moved file only when its old and new paths are in the same directory; a move into another directory, such as a `-instructions.md` file moved from `docs/agents/` into `.claude/skills/`, is asked about.
 
@@ -165,7 +163,9 @@ Where a test needs a failure, it injects it:
 - a 60-line diff is linked whole in the hook's message, and a `differences/` file that cannot be written is reported;
 - a move of a `-instructions.md` file into `.claude/skills/` is asked about;
 - the merge-time check refuses a pull request carrying a guarded-file version with no approval record, and passes one approved by each route;
-- the maintenance-job lists a version first seen more than 24 hours ago and never approved, and not one since approved.
+- the maintenance-job lists a version first seen more than 24 hours ago and never approved, and not one since approved;
+- the diff and `--restore` pass over a `deleted` state at a relative path (the 2026-11-05 ruling of § Order of work);
+- `--approve` keeps the put-back's rules of the GHI-MD's § What it does when a file changes, step 2, once both are built.
 
 Tests on main that pin today's behaviour change with this design: those of the store's absolute-path layout, and those that count a successful Edit as approved without a guard-handoff-record.
 
@@ -189,16 +189,16 @@ Each goes to the user in this design's approval-walk before the build-slice that
 
 1. **Does the timing rule stay for a `#pre_approved_change` or obvious-fix approval?** Item 6, approved 2026-11-11, keeps it for both (walk-document line 107, walk-minutes line 51). Item 13.2 of approval-walk `efficiency-workstream-refreshed-approval-walk-2026-11-26`, answered "A" on 2026-11-28 at 05:13Z (walk-minutes line 110), has the hook tell an agent, after an edit made with no marker, to write the `#pre_approved_change` marker and run `--approve`, which the timing rule refuses; it does not name the rule. PR [5409](https://github.com/nedsnodes/nedsnodes/pull/5409), open, drops the rule for `#pre_approved_change` only. The two rulings may disagree, and the user has not been asked which stands.
 2. **How a shell-made obvious-error-fix or pre-approved-change is approved**, the first of the GHI-MD's "Two questions the approved texts raise", with the counts of § Shell-made changes. Its answer follows from open decision 1 unless the timing rule stays.
-3. **Item 25: what an approval line's last field holds**: the user's quoted words, `Obvious fix under CLAUDE.md's standing approval:` with what the change fixes, or `#pre_approved_change` with the approval page's exception or `on neither list`. The build of item 6's `--approve` waits on it.
+3. **Item 25: what an approval line's last field holds**: the user's quoted words, `Obvious fix under CLAUDE.md's standing approval:` with what the change fixes, or `#pre_approved_change` with the approval page's exception or `on neither list`. The build of item 6's `--approve` waits on it. A simpler form, for the same decision: the appending program takes the kind as one of `user-words`, `obvious-fix` and `pre-approved-change`, writes the prefix itself, and for a pre-approved-change accepts only an exception named on the approval page, or `on neither list`.
 4. **Whether `--approve` also checks the line's starting blob id**, the second of the GHI-MD's two questions: item 6's first sentence has the line name it, its second matches only the path and asked-about blob id.
-5. **Item 23: an approval line records the agent-session id and message id of the user's answer**, and the quotation check reads that one message.
+5. **Item 23: an approval line records the agent-session id and message id of the user's answer**, and the quotation check reads that one message. A cold-read-fast-read of this design proposed going further: the appending program takes those two ids, copies the user's words from the transcript itself, and refuses when that message is not a user message written after the refusal, so that the agent never retypes his words.
 6. **Item 26: the user's quoted words approve a version through `--approve` only if he typed them after the hook first saw it.**
-7. **The pending parts of this design**: the guard's check of § 2, the guard-handoff-record test of § 3, the form of the whole-diff file and the rename rule, the store layout of § 5, the maintenance-job's form, and the order of work.
+7. **The pending parts of this design**: every part that a section's opening line marks Pending, and the order of work.
 
 ## Deferred-decisions
 
 - The line format in full: how the user's words are passed to the appending program and escaped, a malformed or old words-only line and its refusal, and the refusal when `.walk-approved` is absent; settled by build-slice 3.
-- The appending program's name and where it lives, checked against the naming page; settled by build-slice 3.
+- The appending program's name and where it lives, checked against `docs/nedsnodes-wiki/nedsnodes-file-naming-and-location-standards.md`; settled by build-slice 3.
 - How the guard's in-memory Edit handles `replace_all`, an `old_string` that is absent or not unique, and any normalisation Claude Code's Edit tool applies, and the resulting blob id of a NotebookEdit; settled by build-slice 3, with tests against the real tool.
 - What the guard does when it cannot read or hash the target; settled by build-slice 3.
 - How used lines and their spent files are trimmed from `.walk-approved` without losing a line appended at the same moment, and by what and when; settled by build-slice 3.
@@ -211,3 +211,9 @@ Each goes to the user in this design's approval-walk before the build-slice that
 - Which commits `git merge-tree` is given for a stopped rebase, cherry-pick or revert; settled by build-slice 2.
 - What the hook does in a checkout with no `origin/main` ref, such as a test repository; settled by build-slice 2.
 - When a `differences/` file is deleted; settled by build-slice 4.
+- The format of a line's time field, and that its blob ids are written whole, unlike the shortened ones of § 1's example; settled by build-slice 3.
+- How `--approve` marks a line used, and whether by § 4's spent file; how it checks a call naming several paths and versions, and whether one that matches no line refuses the whole call; settled by build-slice 4.
+- Which machine's `seen` line counts as the first sighting for the timing rule once both machines' logs are read, and what clock skew between them does; settled by build-slice 4, if open decision 1 keeps the timing rule.
+- What reads the old absolute-path files that item 9 keeps "for reading" besides `--restore`; settled by build-slice 2.
+- How the merge-time check treats a guarded-file a pull request deletes, and a committed `CLAUDE.local.md` or `.claude/settings.local.json`; settled by build-slice 5.
+- Whether the maintenance-job stops listing a version once its file holds an approved version again or is deleted; settled by build-slice 6.
