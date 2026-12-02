@@ -527,7 +527,7 @@ def main():
                  "Send the pull request's author agent-seat, with Claude Code's SendMessage "
                  "tool, this text: \"Pull request 7 conflicts with main at " + head_commit
                  + ", so GitHub will not merge it and its review did not start. Merge main into "
-                 "its branch and push; the merge lane then reviews the new nn-head-commit.\"\n"
+                 "its branch and push; the merge-lane then reviews the new nn-head-commit.\"\n"
                  "If the user opened the pull request, or no live agent-seat did, tell the user "
                  "that text instead.\nIf you are a subagent, pass that text to the agent that "
                  "dispatched you instead.\nThen leave the pull request until its author pushes a "

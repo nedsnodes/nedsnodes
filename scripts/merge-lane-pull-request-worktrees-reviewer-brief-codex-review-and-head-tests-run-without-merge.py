@@ -391,7 +391,7 @@ def head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_resu
             instruction=f"Send the pull request's author agent-seat, with Claude Code's "
                         f"SendMessage tool, this text: \"Pull request {number} conflicts with "
                         f"main at {head_commit}, so GitHub will not merge it and its review did "
-                        f"not start. Merge main into its branch and push; the merge lane then "
+                        f"not start. Merge main into its branch and push; the merge-lane then "
                         f"reviews the new nn-head-commit.\"\n"
                         f"If the user opened the pull request, or no live agent-seat did, tell "
                         f"the user that text instead.\n"
