@@ -986,8 +986,8 @@ def approval_walk_text_with_running_count_totals_removed(text):
 
 
 def approval_walk_item_text_as_shown_to_user(text, parser, all_units, unit, number, openings=None):
-    """Return the Markdown the user is shown for item number of the walk-document text, from which the short-answer
-    hook reads the heading it looks for in the agent's messages:
+    """Return the Markdown the user is shown for item number of the walk-document text, which the short-answer hook
+    hands the agent to show when no message showed the item:
     approval_walk_item_heading_and_item_page_body_lines' heading and lines, without the `#approval_walk_item_` lines."""
     heading, body = approval_walk_item_heading_and_item_page_body_lines(text, parser, all_units, unit, number, openings)
     shown = heading + "\n" + "\n".join(body)
