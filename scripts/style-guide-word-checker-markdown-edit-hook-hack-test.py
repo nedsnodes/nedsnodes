@@ -73,7 +73,7 @@ def load_module(name, path):
 # frozen here, through copies of the hook and the checker laid out as in the
 # repository, so a row edited on the real page needs no edit to these cases.
 # The real page is checked only for loading into a well-formed list.
-FIXTURE_PAGE = '# Style guide (test fixture)\n\n## Words to avoid\n\n| Word | Forms flagged | Forms not flagged | Write instead | Applies to |\n|---|---|---|---|---|\n| `land` | `land`, `lands`, `landed`, `landing` | | "merge", "merges", "merged" or "merging", matching the form written | files, messages to other agents, messages to the user |\n| `home` | `home`, `homes` | `agent-home`, `/home/`, `home directory` | agent-home for the directory an agent-seat works in; canonical location for the one authoritative place a document or fact is kept | files, messages to other agents, messages to the user |\n| `draft` | `draft`, `drafts` | `-draft`, `docs/drafts/`, `draft pull request` | -draft for the filename suffix; "pending approval" for text that waits for the user\'s approval; "the `draft` label" for the GitHub label; `docs/drafts/` for the directory | files, messages to other agents, messages to the user |\n| `walk` | `walk`, `walks`, `walked`, `walking` | `approval-walk`, `approved-by-walk`, `walk-document`, `walk-minutes`, `/walk-me-through`, `docs/walk/` | approval-walk for the event; walk-document for the file `docs/walk/<name>.md`; approved-by-walk for what the user approved in an approval-walk; "put to the user in an approval-walk" for the act | files, messages to other agents, messages to the user |\n| `seat` | `seat`, `seats`, `seated` | `agent-seat`, `seat-branch`, `seat-brief`, `reincarnate-seat`, `retire-seat` | agent-seat for the identity; agent-session for one running conversation; "the agent-seat\'s name" for the name of an agent-seat; working directory for where an agent-session works when that is not its agent-seat\'s agent-home; cold-read-cell for one reviewer in a cold-read-full-run | files, messages to other agents, messages to the user |\n| `head` | `head`, `heads` | `head commit`, `frozen-head`, `HEAD`, `head branch` | head commit for the commit at the tip of a pull request\'s branch; frozen-head when the point is that the pushed head commit must not be amended; `HEAD`, in capitals, for what a Git checkout has checked out | files, messages to other agents, messages to the user |\n| `drain` | `drain`, `drains`, `drained`, `draining` | `queue-drain` | queue-drain for the procedure that empties the four queue directories and `docs/drafts/`; "is promoted to" for an item that leaves a queue for its approved location | files, messages to other agents, messages to the user |\n| `it` | `it` | | the noun the pronoun stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | messages to other agents, messages to the user |\n| `its` | `its` | | the noun the pronoun stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | messages to other agents, messages to the user |\n| `they` | `they` | | the noun the pronoun stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | messages to other agents, messages to the user |\n| `this` | `this` | | where "this" is used as a pronoun, the noun it stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | messages to other agents, messages to the user |\n| `that` | `that` | | where "that" is used as a pronoun, the noun it stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | messages to other agents, messages to the user |\n'
+FIXTURE_PAGE = '# Words to Avoid (test fixture)\n\n## Words to avoid\n\n| Word | Forms flagged | Forms not flagged | Write instead |  |\n|---|---|---|---|---|\n| `land` | `land`, `lands`, `landed`, `landing` | | "merge", "merges", "merged" or "merging", matching the form written |  |\n| `home` | `home`, `homes` | `agent-home`, `/home/`, `home directory` | agent-home for the directory an agent-seat works in; canonical location for the one authoritative place a document or fact is kept |  |\n| `draft` | `draft`, `drafts` | `-draft`, `docs/drafts/`, `draft pull request` | -draft for the filename suffix; "pending approval" for text that waits for the user\'s approval; "the `draft` label" for the GitHub label; `docs/drafts/` for the directory |  |\n| `walk` | `walk`, `walks`, `walked`, `walking` | `approval-walk`, `approved-by-walk`, `walk-document`, `walk-minutes`, `/walk-me-through`, `docs/walk/` | approval-walk for the event; walk-document for the file `docs/walk/<name>.md`; approved-by-walk for what the user approved in an approval-walk; "put to the user in an approval-walk" for the act |  |\n| `seat` | `seat`, `seats`, `seated` | `agent-seat`, `seat-branch`, `seat-brief`, `reincarnate-seat`, `retire-seat` | agent-seat for the identity; agent-session for one running conversation; "the agent-seat\'s name" for the name of an agent-seat; working directory for where an agent-session works when that is not its agent-seat\'s agent-home; cold-read-cell for one reviewer in a cold-read-full-run |  |\n| `head` | `head`, `heads` | `head commit`, `frozen-head`, `HEAD`, `head branch` | head commit for the commit at the tip of a pull request\'s branch; frozen-head when the point is that the pushed head commit must not be amended; `HEAD`, in capitals, for what a Git checkout has checked out |  |\n| `drain` | `drain`, `drains`, `drained`, `draining` | `queue-drain` | queue-drain for the procedure that empties the four queue directories and `docs/drafts/`; "is promoted to" for an item that leaves a queue for its approved location |  |\n| `it` | `it` | | the noun the pronoun stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | not checked |\n| `its` | `its` | | the noun the pronoun stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | not checked |\n| `they` | `they` | | the noun the pronoun stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | not checked |\n| `this` | `this` | | where "this" is used as a pronoun, the noun it stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | not checked |\n| `that` | `that` | | where "that" is used as a pronoun, the noun it stands for, unless the noun is in the same sentence and no other noun there could be meant; a pronoun with no noun behind it, as in "it is raining", stays | not checked |\n'
 
 
 def copy_shared_git_tracking_check(root):
@@ -90,7 +90,7 @@ def build_checker_tree(root, page_text):
     """Lay out scripts/, the shared git helpers and the style guide page under root; return (checker, hook) paths."""
     scripts_directory = Path(root) / "scripts"
     scripts_directory.mkdir(parents=True)
-    page_path = Path(root) / "docs" / "nedsnodes-wiki" / "nedsnodes-style-guide.md"
+    page_path = Path(root) / "docs" / "nedsnodes-wiki" / "nedsnodes-words-to-avoid.md"
     page_path.parent.mkdir(parents=True)
     page_path.write_text(page_text, encoding="utf-8")
     checker_copy = scripts_directory / CHECKER_PATH.name
@@ -239,38 +239,45 @@ check("every entry of the real page carries its forms, names and where it applie
 check("the style guide page's table loads at least one entry",
       len(live_checker.STYLE_GUIDE_WORD_LIST) > 0, len(live_checker.STYLE_GUIDE_WORD_LIST))
 
-WELL_FORMED_PAGE = """# Style guide
+WELL_FORMED_PAGE = """# Words to Avoid
 
 ## Words to avoid
 
-| Word | Forms flagged | Forms not flagged | Write instead | Applies to |
+| Word | Forms flagged | Forms not flagged | Write instead |  |
 |---|---|---|---|---|
-| `land` | `land`, `landed` | | "merge" | files, messages to other agents |
+| `land` | `land`, `landed` | | "merge" |  |
 """
 parsed = checker.parse_words_to_avoid_table(WELL_FORMED_PAGE)
-check("a well-formed table row parses into its entry",
+check("a row with an empty last cell applies to files and both kinds of message",
       parsed == (checker.StyleGuideWordListEntry(
+          "land", ("land", "landed"), (), '"merge"', checker.APPLIES_TO_VALUES),), parsed)
+
+not_checked_parsed = checker.parse_words_to_avoid_table(
+    WELL_FORMED_PAGE.replace('| "merge" |  |', '| "merge" | not checked |'))
+check("a row whose last cell is \"not checked\" applies to messages only, not files",
+      not_checked_parsed == (checker.StyleGuideWordListEntry(
           "land", ("land", "landed"), (), '"merge"',
-          (checker.APPLIES_TO_FILES, checker.APPLIES_TO_AGENT_MESSAGES)),), parsed)
+          (checker.APPLIES_TO_AGENT_MESSAGES, checker.APPLIES_TO_USER_MESSAGES)),),
+      not_checked_parsed)
 
 MALFORMED_PAGES = {
-    "a row with four cells": WELL_FORMED_PAGE.replace(' | files, messages to other agents |', ' |'),
+    "a row with four cells": WELL_FORMED_PAGE.replace('| "merge" |  |', '| "merge" |'),
     "a row whose word is not among its forms":
         WELL_FORMED_PAGE.replace("| `land` | `land`", "| `land` | `lands`"),
-    "a row naming an unknown place to check":
-        WELL_FORMED_PAGE.replace("files, messages to other agents", "files, commit messages"),
+    "a row whose last cell is neither empty nor \"not checked\"":
+        WELL_FORMED_PAGE.replace('| "merge" |  |', '| "merge" | files |'),
     "a forms cell with text outside code spans":
         WELL_FORMED_PAGE.replace("`land`, `landed`", "land, landed"),
     "a page without the heading": WELL_FORMED_PAGE.replace("## Words to avoid", "## Words"),
-    "a table with other columns": WELL_FORMED_PAGE.replace("| Applies to |", "| Where |"),
+    "a table with other columns": WELL_FORMED_PAGE.replace("| Write instead |  |", "| Write instead | Where |"),
     "a row without its leading pipe":
-        WELL_FORMED_PAGE + "`home` | `home` | | agent-home | files |\n",
+        WELL_FORMED_PAGE + "`home` | `home` | | agent-home |  |\n",
     "a row without its leading pipe between two rows":
-        WELL_FORMED_PAGE + "`home` | `home` | | agent-home | files |\n"
-        + "| `seat` | `seat` | | agent-seat | files |\n",
+        WELL_FORMED_PAGE + "`home` | `home` | | agent-home |  |\n"
+        + "| `seat` | `seat` | | agent-seat |  |\n",
     "a table without its separator row":
         WELL_FORMED_PAGE.replace("|---|---|---|---|---|\n", "")
-        + "| `seat` | `seat` | | agent-seat | files |\n",
+        + "| `seat` | `seat` | | agent-seat |  |\n",
 }
 for case_name, page in MALFORMED_PAGES.items():
     try:
@@ -690,7 +697,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     copy_shared_git_tracking_check(pageless_scripts_directory.parent)
     result = run_hook(write_payload(checkout, new_page, "The seat.\n"), hook_path=pageless_hook)
     check("a checker without its style guide page is reported on stderr, exit 1",
-          reported(result, "nedsnodes-style-guide.md"), result.stdout + result.stderr)
+          reported(result, "nedsnodes-words-to-avoid.md"), result.stdout + result.stderr)
 
     # A page whose table is broken: the checker refuses to load rather than
     # flagging against the rows it could read, and the hook reports that.
