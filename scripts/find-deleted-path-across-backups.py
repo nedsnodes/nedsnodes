@@ -1566,21 +1566,25 @@ def _repo_relative_form(wanted, repo, runner=run_command, spelling_as_written=Fa
         return wanted, None
     toplevel = os.path.realpath(toplevel)
     if spelling_as_written:
-        # The outermost ancestor that leads to the top level, so that a directory inside the repository that
-        # is now a symlink to the top level, such as <repo>/a, stays in the spelling as a/b.md.
-        ancestor = os.path.dirname(wanted)
-        outermost = None
-        while ancestor != os.path.dirname(ancestor):
-            if os.path.realpath(ancestor) == toplevel:
-                outermost = ancestor
-            ancestor = os.path.dirname(ancestor)
-        if outermost is not None:
-            return os.path.relpath(wanted, outermost), toplevel
-        return wanted, toplevel
+        return _spelling_as_written_below_top_level(wanted, toplevel), toplevel
     real = os.path.realpath(wanted)
     if real.startswith(toplevel + "/"):
         return real[len(toplevel) + 1:], toplevel
     return wanted, toplevel
+
+
+def _spelling_as_written_below_top_level(full_path, toplevel):
+    """Return full_path relative to its outermost ancestor that leads to toplevel, every symlink below that
+    ancestor unread, or full_path unchanged when no ancestor leads there."""
+    # The outermost, so that a directory inside the repository that is now a symlink to the top level, such as
+    # <repo>/a, stays in the spelling as a/b.md.
+    ancestor = os.path.dirname(full_path)
+    outermost = None
+    while ancestor != os.path.dirname(ancestor):
+        if os.path.realpath(ancestor) == toplevel:
+            outermost = ancestor
+        ancestor = os.path.dirname(ancestor)
+    return os.path.relpath(full_path, outermost) if outermost is not None else full_path
 
 
 def _repo_full_path_of_relative(named, repo, runner=run_command):
@@ -2604,12 +2608,16 @@ def _time_machine_snapshots(device, runner):
 
 
 def _time_machine_candidates(snapshots, newest_date_held):
-    """Prefer snapshots near the last date git held the file."""
+    """Order snapshots by the last date git held the file: those at or before it newest first, then the newer
+    ones oldest first."""
+    # The newer ones stay candidates: the file can change after its last commit, and only they hold that copy.
+    # Kept in the list, a newer snapshot the limit cuts is reported as unsearched, never as a miss.
     if newest_date_held:
         compact = newest_date_held.replace("-", "")
         before = [s for s in snapshots if _snapshot_datestamp(s) <= compact]
         if before:
-            return before, True
+            newer = [s for s in snapshots if _snapshot_datestamp(s) > compact]
+            return before + newer[::-1], True
     return snapshots, False
 
 
@@ -3088,7 +3096,10 @@ def main(argv=None, runner=run_command):
         timeshift_wanted=timeshift_wanted,
         timeshift_exact_path=_ned_box_spelling(_repo_full_path_of_relative(named, args.repo, runner)),
         git_wanted=written_wanted if leaves_repo else None,
-        git_date_is_for_wanted=not leaves_repo or where == "as typed",
+        # git dates its spelling as written; Time Machine searches wanted, the same file only when wanted spells
+        # the same path below the top level, as a full path typed through the symlink does.
+        git_date_is_for_wanted=not leaves_repo or (
+            top_level is not None and _spelling_as_written_below_top_level(wanted, top_level) == written_wanted),
     )
     if as_written_searched:
         print(render_header("%s (given as %s)" % (written_wanted, args.path)) + "\n", flush=True)

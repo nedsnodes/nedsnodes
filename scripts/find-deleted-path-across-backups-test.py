@@ -3260,20 +3260,22 @@ tm_warm_miss = FakeRunner(WARM + [
     (TM_FIND, (0, "", "")),
 ])
 report = finder.search_time_machine("a/b.md", newest_date_held="2026-08-14", runner=tm_warm_miss)
-check("with warm sudo, a snapshot that mounts and lacks the file is NOT FOUND, naming what was searched",
+check("with warm sudo, snapshots that mount and lack the file are NOT FOUND, naming what was searched: those at "
+      "or before git's date newest first, then the newer one",
       report.status == NOT_FOUND and any(l.startswith("searched com.apple.TimeMachine.2026-08-13-183101.backup, "
-                                                       "com.apple.TimeMachine.2026-08-12-202035.backup and did not find it")
+                                                       "com.apple.TimeMachine.2026-08-12-202035.backup, "
+                                                       "com.apple.TimeMachine.2026-08-15-152236.backup and did not find it")
                                          for l in report.lines),
       "%s %s" % (report.status, report.lines))
 check("every mounted snapshot is released afterwards, with diskutil unmount and no sudo",
-      sum(1 for c in tm_warm_miss.calls if c == "diskutil unmount " + TM_MOUNT) == 2
+      sum(1 for c in tm_warm_miss.calls if c == "diskutil unmount " + TM_MOUNT) == 3
       and not any(c.startswith("sudo") and "umount" in c for c in tm_warm_miss.calls),
       str(tm_warm_miss.calls))
 
 report = finder.search_time_machine("a/b.md", newest_date_held="2026-08-14",
                                     snapshot_limit=1, runner=tm_warm_miss)
-check("a miss after checking one of two eligible snapshots is incomplete and gives the larger limit",
-      report.status == UNAVAILABLE and "--time-machine-snapshot-limit 2" in " ".join(report.lines),
+check("a miss after checking one of three eligible snapshots is incomplete and gives the larger limit",
+      report.status == UNAVAILABLE and "--time-machine-snapshot-limit 3" in " ".join(report.lines),
       (report.status, report.lines))
 
 tm_warm_hit = FakeRunner(WARM + [
@@ -3290,8 +3292,8 @@ check("... and its printed mount may ask for the password, since a warm credenti
       report.copy_command_may_ask_password, str(report.copy_command_may_ask_password))
 
 # With no git date, as build_report gives Time Machine when git's date is for another file, every snapshot is
-# searched newest first, so a copy held only in a snapshot newer than that date is found; a date for the path
-# searched still excludes that snapshot.
+# searched newest first. With git's date, a snapshot newer than it is searched after the older ones, since the file
+# can change after its last commit; one the limit cuts is reported unsearched, never as a miss.
 TM_NEWER_DATA_ROOT = TM_MOUNT + "/2026-08-15-152236.backup/Data"
 tm_hit_only_after_git_date = FakeRunner(WARM + [
     ("sudo -n mount_apfs", (0, "", "")),
@@ -3306,9 +3308,37 @@ check("with no git date, a copy held only in the newest snapshot is FOUND, and t
       "%s %s %s" % (report.status, report.lines, tm_hit_only_after_git_date.calls))
 report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-14",
                                     runner=tm_hit_only_after_git_date)
-check("... and with git's date for the path searched, that newer snapshot is left out and the search is NOT FOUND",
-      report.status == NOT_FOUND and not any("2026-08-15" in l for l in report.lines),
+check("... and with git's date for the path searched, a copy held only in a snapshot newer than that date is "
+      "FOUND, that snapshot searched last",
+      report.status == FOUND and any("2026-08-15-152236.backup holds" in l for l in report.lines)
+      and [c.split()[-3] for c in tm_hit_only_after_git_date.calls if "mount_apfs" in c][-1:]
+      == ["com.apple.TimeMachine.2026-08-15-152236.backup"],
       "%s %s" % (report.status, report.lines))
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-14", snapshot_limit=2,
+                                    runner=tm_hit_only_after_git_date)
+check("... and when the limit cuts that newer snapshot, the search is UNAVAILABLE with the rerun line, not NOT FOUND",
+      report.status == UNAVAILABLE and "--time-machine-snapshot-limit 3" in " ".join(report.lines),
+      "%s %s" % (report.status, report.lines))
+# Codex's case on pull request 6597: snapshots of Aug 9 and Aug 12, git's date Aug 10, the copy only in Aug 12.
+tm_codex_newer_copy = FakeRunner([
+    ("tmutil destinationinfo", DESTINATION_INFO),
+    ("diskutil info", DISKUTIL_MOUNTED),
+    ("diskutil apfs listSnapshots", (0, "|   Name:        com.apple.TimeMachine.2026-08-09-101500.backup\n"
+                                        "|   Name:        com.apple.TimeMachine.2026-08-12-101500.backup\n", "")),
+    ("sudo -n true", (0, "", "")),
+    ("diskutil unmount", (0, "", "")),
+    TM_LAID_OUT,
+    ("sudo -n mount_apfs", (0, "", "")),
+    ("test -e " + TM_MOUNT + "/2026-08-12-101500.backup/Data/Users/el/elsewhere/x.md", (0, "", "")),
+    ("test -e", (1, "", "")),
+])
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-10",
+                                    runner=tm_codex_newer_copy)
+check("git's date Aug 10, snapshots of Aug 9 and Aug 12, the copy only in Aug 12: FOUND after searching both",
+      report.status == FOUND and any("2026-08-12-101500.backup holds" in l for l in report.lines)
+      and [c.split()[-3] for c in tm_codex_newer_copy.calls if "mount_apfs" in c]
+      == ["com.apple.TimeMachine.2026-08-09-101500.backup", "com.apple.TimeMachine.2026-08-12-101500.backup"],
+      "%s %s %s" % (report.status, report.lines, tm_codex_newer_copy.calls))
 
 tm_find_fails = FakeRunner(WARM + [
     ("sudo -n mount_apfs", (0, "", "")),
@@ -3395,7 +3425,8 @@ tm_refused_then_stuck = TimeMachineReleaseFailsRunner(WARM + [
     ("sudo -n mount_apfs", (0, "", "")),
     (TM_FIND, (0, "", "")),
 ])
-report = finder.search_time_machine("a/b.md", newest_date_held="2026-08-14", runner=tm_refused_then_stuck)
+report = finder.search_time_machine("a/b.md", newest_date_held="2026-08-14", snapshot_limit=2,
+                                    runner=tm_refused_then_stuck)
 check("a Time Machine release that fails after an earlier candidate's mount was refused is still named",
       any(l.startswith("could not search com.apple.TimeMachine.2026-08-13-183101.backup") for l in report.lines)
       and any(" stayed mounted on " + TM_MOUNT in l and "Resource busy" in l and not l.startswith("could not")
@@ -3412,7 +3443,8 @@ report = finder.search_time_machine("a/b.md", newest_date_held="2026-08-14", run
 check("one refused mount among searched-and-empty snapshots is UNAVAILABLE, listing both",
       report.status == UNAVAILABLE
       and any(l.startswith("could not search com.apple.TimeMachine.2026-08-13") for l in report.lines)
-      and any(l == "searched com.apple.TimeMachine.2026-08-12-202035.backup and did not find it" for l in report.lines),
+      and any(l == "searched com.apple.TimeMachine.2026-08-12-202035.backup, "
+                   "com.apple.TimeMachine.2026-08-15-152236.backup and did not find it" for l in report.lines),
       "%s %s" % (report.status, report.lines))
 
 tm_none = FakeRunner([("tmutil destinationinfo", (0, "", ""))])
@@ -5622,6 +5654,37 @@ with tempfile.TemporaryDirectory() as tmp:
               and ("searched only by git and the git reflog." in text) != timeshift_named
               and "Timeshift tests" not in text and code == 0,
               "%s %s exit=%s\n%s" % (searched_by, dates, code, text))
+
+# A full path whose last component is itself the symlink that leads outside --repo: Time Machine searches that
+# path as typed, the same path git dates, so it is given git's date.
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    repo = Path(tmp, "home", "repo")
+    repo.mkdir(parents=True)
+
+    def final_component_git(*args, date="2026-08-09T10:00:00"):
+        env = {k: v for k, v in os.environ.items() if k != "GIT_DIR"}
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date
+        subprocess.run(["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "user.name=fixture",
+                        "-c", "user.email=fixture@example.com"] + list(args),
+                       check=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    final_component_git("init", "-q", "-b", "main")
+    Path(repo, "x.md").write_text("x\n")
+    final_component_git("add", "x.md")
+    final_component_git("commit", "-q", "-m", "add x.md", date="2026-08-10T10:00:00")
+    final_component_git("rm", "-q", "x.md")
+    final_component_git("commit", "-q", "-m", "delete x.md", date="2026-08-11T10:00:00")
+    Path(tmp, "elsewhere").mkdir()
+    Path(repo, "x.md").symlink_to(Path(tmp, "elsewhere", "x.md"))
+    typed_final = str(Path(repo, "x.md"))
+    searched_by, dates = {}, []
+    code, text = main_through_symlink_with_other_surfaces_recorded(str(repo), [typed_final, "--repo", "."],
+                                                                   searched_by, dates)
+    check("search for %s, itself a symlink that leads outside --repo, gives Time Machine that path and the date of "
+          "the commit that holds x.md" % typed_final,
+          searched_by.get("search_time_machine") == typed_final and dates == ["2026-08-10"],
+          "%s %s exit=%s\n%s" % (searched_by, dates, code, text))
 
 # Removed here, before the exit status is decided, so a failed removal fails the suite; an atexit
 # callback that raises leaves the exit status 0.
