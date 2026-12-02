@@ -49,7 +49,7 @@ def next_line_pull_request_number(output):
             return None
         if line.startswith(NEXT_LINE_PREFIX + "PR #") and line[len(NEXT_LINE_PREFIX + "PR #"):].isdigit():
             return int(line[len(NEXT_LINE_PREFIX + "PR #"):])
-    raise ValueError("the output holds no NEXT: line")
+    raise ValueError("it printed no NEXT: line")
 
 
 def review_under_way_record_path(assignments_file, lane):
@@ -63,11 +63,17 @@ def review_under_way_record_read(path):
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
-        raise ReviewUnderWayRecordUnreadable(f"the review-under-way record {path} cannot be read ({error})") from error
+        raise ReviewUnderWayRecordUnreadable(
+            f"the record of the lane's review under way, {path}, cannot be read ({error}). It names the pull request "
+            f"the lane last planned a review of, which stays its NEXT: line until that review is posted. If the file "
+            f"is damaged, remove it: scripts/pull-request-review-plan.py writes it again at the lane's next plan") from error
     if not (isinstance(record, dict) and type(record.get("pull_request")) is int
             and isinstance(record.get("head"), str) and isinstance(record.get("planned_at"), str)):
-        raise ReviewUnderWayRecordUnreadable(f"the review-under-way record {path} holds no usable pull request, "
-                                             f"nn-head-commit and time planned: {str(record)[:200]}")
+        raise ReviewUnderWayRecordUnreadable(
+            f"the record of the lane's review under way, {path}, is not a JSON object with an integer "
+            f"\"pull_request\" and the strings \"head\" and \"planned_at\". It names the pull request the lane last "
+            f"planned a review of, which stays its NEXT: line until that review is posted. Remove it: "
+            f"scripts/pull-request-review-plan.py writes it again at the lane's next plan")
     return record
 
 

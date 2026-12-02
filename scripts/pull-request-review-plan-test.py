@@ -2158,7 +2158,7 @@ def run_next_line_cases():
             exit_code, errors, computed = plan_as("merge-lane-1", 6, source)
             check(f"when the list program {name}, the plan is computed without the NEXT: check, and the failure is "
                   f"printed for merge-lane-2",
-                  exit_code == 0 and computed == [6] and expected in errors and "Tell merge-lane-2" in errors, errors)
+                  exit_code == 0 and computed == [6] and expected in errors and "Send merge-lane-2" in errors, errors)
         record.unlink()
 
         def content_refused(arguments):
@@ -2170,7 +2170,7 @@ def run_next_line_cases():
         record.mkdir()
         exit_code, errors, computed = plan_as("merge-lane-1", 5, names_5)
         check("a review under way that cannot be recorded refuses the plan with exit 1, naming the record",
-              exit_code == 1 and str(record) in errors and "Tell merge-lane-2" in errors, errors)
+              exit_code == 1 and str(record) in errors and "Send merge-lane-2" in errors, errors)
 
 
 def main():

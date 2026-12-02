@@ -1017,7 +1017,8 @@ def pull_requests_conflicting_with_main(poll_state_directory, pull_requests):
                 if heads.get(int(number)) == entry["head"] and entry["files"]}
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         raise NextPullRequestUnreadable(
-            f"the cron run's record of which pull requests conflict with main, in {path}, cannot be "
+            f"the record of which pull requests conflict with main, which this program's one-minute --poll-once "
+            f"cron run writes in {path}, cannot be "
             f"read ({type(error).__name__}: {error})") from error
 
 
@@ -1040,11 +1041,13 @@ def pull_request_review_plan_content_refusal_reason(pull_request, repo):
         result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment,
                                 timeout=PULL_REQUEST_REVIEW_PLAN_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError) as error:
-        raise NextPullRequestUnreadable(f"{shlex.join(command)} did not finish: {type(error).__name__}: {error}") from error
+        raise NextPullRequestUnreadable(f"checking whether the plan refuses pull request {pull_request['number']}, "
+                                        f"{shlex.join(command)} did not finish: {type(error).__name__}: {error}") from error
     if result.returncode == PULL_REQUEST_REVIEW_PLAN_CONTENT_REFUSAL_EXIT_STATUS:
         return one_line_snippet(result.stderr, FAILURE_REASON_SNIPPET_CHARS)
     if result.returncode not in PULL_REQUEST_REVIEW_PLAN_EXIT_STATUSES_WITH_A_PLAN:
         raise NextPullRequestUnreadable(
+            f"checking whether the plan refuses pull request {pull_request['number']}, "
             f"{shlex.join(command)} exited {result.returncode}: "
             f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
     return None
@@ -1123,10 +1126,11 @@ def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, opt
     except NextPullRequestUnreadable as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: cannot name {lane}'s next pull request, because "
              f"{error}.\n"
-             f"  Run the same command again once; if it fails again, tell merge-lane-2, which runs the "
-             f"watcher, quoting this message.\n"
-             f"  While it fails, scripts/pull-request-review-plan.py plans without checking the NEXT: line: "
-             f"review the oldest pull request listed above as WAITS-FOR-VERDICT.\n"
+             f"  If you are {lane}: run the same command again once; if it fails again, send merge-lane-2, which "
+             f"runs the watcher, this message with the SendMessage tool.\n"
+             f"  While this command fails, scripts/pull-request-review-plan.py plans any pull request of {lane}'s "
+             f"without checking the NEXT: line: review those listed above as WAITS-FOR-VERDICT from the top down; "
+             f"when none is listed, {lane} has nothing to review.\n"
              f"  If you are a subagent, report this message to the agent that dispatched you instead of acting on it.")
         return 1
     for skipped_number, reason in skipped:

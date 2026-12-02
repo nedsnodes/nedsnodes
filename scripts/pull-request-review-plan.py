@@ -103,7 +103,7 @@ another string.
 
 Rule 4: a pull request that adds or changes an nn-architecture-overview, a
 file at the path scripts/architecture_overview_path_template_and_checked_against_commit_reader__common.py
-gives for a directory under nn-systems/ at the head, is refused, with exit 1
+gives for a directory under nn-systems/ at the head, is refused, with exit 4
 and no plan, until the newest claim-check report for the overview's text at
 the head says every claim is supported, or that no must-fix claim remains.
 nn-systems/skills/overview-write/overview-write-architecture-overview-claim-check-by-fresh-agent.py
@@ -154,25 +154,28 @@ four read-only gh calls, the pull request again while GitHub's mergeable
 answers UNKNOWN, and each replaced pull request and its reviews through
 two more. Reads commits, refs and diffs from the local repository,
 the cold-read-records the description names, and, under rule 4, the
-claim-check reports.
+claim-check reports. For a reviewing merge-lane, it also runs the lane's list
+program, as below.
 Never fetches, pushes or writes refs. git merge-tree --write-tree may write
 tree objects. Writes no file except the cold-read-fast-read target files, the
-optional --brief-skeleton file, and, when markdown-it-py is missing, what
+optional --brief-skeleton file, a reviewing merge-lane's review-under-way
+record, as below, and, when markdown-it-py is missing, what
 nn-systems/general-tools/markdown_commonmark_parser_with_tables__common.py
 writes to install it: an install lock, a record of a failed attempt, and the
 pinned packages. The program refuses, with exit 1 and no
 plan, to write --brief-skeleton over an existing file, because a rerun must not
 erase the checks the merge-lane wrote into it by hand.
 Exit 0: success. Exit 1: refusal, including malformed arguments or unavailable
-inputs. Exit 2: program defect, with exception and traceback on stderr.
+inputs, except a refusal for the pull request's content, which exits 4. Exit 2: program defect, with exception and traceback on stderr.
 Exit 3: the plan is printed, but a listed message has neither a
 cold-read-fast-read command nor a cold-read-record, so that a caller notices
 the missing reads. Exit 4: refusal because the pull request itself must change:
 an nn-architecture-overview's Rule 4 check, a requested Markdown path it does
 not change, or a #replaces line that cannot be followed.
 
-When GIT_AUTHOR_NAME, which the agent-seat launchers set, names a merge-lane
-that reviews, and --github-repository is nedsnodes/nedsnodes, the program
+When GIT_AUTHOR_NAME, which the agent-seat launchers set, names merge-lane-1
+or merge-lane-3, the merge-lanes that review, and --github-repository is
+nedsnodes/nedsnodes, its default, the program
 plans only the pull request that the NEXT: line of
 `scripts/merge-lane-open-prs-watch-and-reviewer-assign.py
 --merge-lane-pr-review-assignments-list-for <lane>` names, and refuses any
@@ -1763,7 +1766,8 @@ def next_line_refusal_message(lane, number):
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False,
                                 timeout=NEXT_LINE_LIST_PROGRAM_TIMEOUT_SECONDS)
-        failure = f"exited {result.returncode}: {result.stderr.strip()}" if result.returncode else None
+        failure = (f"exited {result.returncode}: {(result.stderr or result.stdout).strip() or 'with no output'}"
+                   if result.returncode else None)
         if failure is None:
             next_number = next_review.next_line_pull_request_number(result.stdout)
             if next_number == number:
@@ -1777,16 +1781,16 @@ def next_line_refusal_message(lane, number):
         failure = f"did not finish: {type(error).__name__}: {error}"
     except ValueError as error:
         failure = f"exited 0, but {error}"
-    print(f"pull-request-review-plan: {lane}'s NEXT: line could not be read, because `{shlex.join(command)}` "
-          f"{failure}\nThis plan is computed without checking that pull request {number} is the one {lane} "
-          f"reviews next.\nTell merge-lane-2, which runs the open pull request watcher, quoting this message.",
-          file=sys.stderr)
+    print(f"pull-request-review-plan: {lane}'s NEXT: line, which names the pull request {lane} reviews next, could "
+          f"not be read, because `{shlex.join(command)}` {failure}\nThis plan was computed without checking that pull "
+          f"request {number} is that one; go on with it.\nSend merge-lane-2, which runs the open pull request watcher, "
+          f"this message with the SendMessage tool.", file=sys.stderr)
     return None
 
 
-def review_under_way_recorded(lane, number, head):
+def review_under_way_recorded(lane, number, head, rerun):
     """Record the lane's review of pull request `number` at `head` as under way; raise ReviewPlanRefusal
-    when the record cannot be written."""
+    when the record cannot be written. rerun is the command that runs this plan again."""
     path = next_review.review_under_way_record_path(next_review.MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE, lane)
     try:
         next_review.review_under_way_record_write(
@@ -1794,10 +1798,12 @@ def review_under_way_recorded(lane, number, head):
     except (OSError, next_review.ReviewUnderWayRecordUnreadable) as error:
         raise ReviewPlanRefusal(
             f"{lane}'s review of pull request {number} could not be recorded as under way in {path} ({error}), so "
-            f"no plan is printed: without that record, a fix-round or high-priority pull request arriving "
-            f"mid-review would move {lane}'s NEXT: line, and this review could not be planned again to post it.\n"
-            f"Tell merge-lane-2, which owns that directory, quoting this message; once it says the record can be "
-            f"written, run this again.") from error
+            f"no plan is printed. The record keeps pull request {number} as {lane}'s NEXT: line until the review is "
+            f"posted; without it, a fix-round or high-priority pull request arriving mid-review would move the NEXT: "
+            f"line, and the posting program, which plans the review again, would be refused.\n"
+            f"Send merge-lane-2, which owns that directory, this message with the SendMessage tool, and start no "
+            f"review until it answers.\n"
+            f"Once merge-lane-2 says the record can be written, run `{rerun}` again.") from error
 
 
 def review_plan_of_one_pull_request_print(arguments, number):
@@ -1822,7 +1828,7 @@ def review_plan_of_one_pull_request_print(arguments, number):
                 raise ReviewPlanRefusal(refusal)
         plan = compute_pull_request_review_plan(arguments)
         if lane is not None and plan["state"] == "OPEN":
-            review_under_way_recorded(lane, arguments.pull_request, plan["head"])
+            review_under_way_recorded(lane, arguments.pull_request, plan["head"], review_plan_rerun_command_line(arguments))
         if arguments.brief_skeleton is not None:
             write_brief_skeleton_exclusively(arguments.brief_skeleton, render_pull_request_brief_skeleton(plan))
         sys.stdout.write(json.dumps(plan, indent=2) + "\n" if arguments.json else render_pull_request_review_plan_text(plan))

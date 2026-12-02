@@ -1408,7 +1408,7 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
             watcher_module.pull_request_review_plan_content_refusal_reason = saved_refusal
         check("a plan that fails for a reason other than the pull request's content makes the lookup exit 1, "
               "quoting the failure, with no NEXT: line",
-              exit_code == 1 and "gh is logged out" in errors and "tell merge-lane-2" in errors
+              exit_code == 1 and "gh is logged out" in errors and "send merge-lane-2" in errors
               and not any(line.startswith("NEXT:") for line in lines), errors)
 
 
