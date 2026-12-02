@@ -11,7 +11,7 @@ file rather than answering in chat.
 
 Usage:
   nn-systems/cold-read/cold-read-agy-cell.py --cell fast-clarify --tier fast \\
-      --target docs/walk/foo-draft.md \\
+      --target docs/walk/foo__draft.md \\
       --report cold-read-records/foo-2026-01-01/cold-read-fast-read.md
 
 The reviewer writes its findings to --report. This program prints progress

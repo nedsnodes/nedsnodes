@@ -7,7 +7,7 @@ The naming and location standards for this project's files. Where a tool this pr
 `docs/nedsnodes-wiki/nedsnodes-glossary.md` defines the project-terms. `.claude/skills/skills-glossary.md`, `docs/design-to-main/design-to-main-glossary.md` and `nn-systems/main-gatekeeper/main-gatekeeper-glossary.md` define the system-terms of the skills, of design-to-main and of the main-gatekeeper. We avoid spaces in directory and file names, using a hyphen, `-`, instead.
 
 - **stem**: a filename without its extension.
-- **suffix**: the closing part of a filename stem that marks the file's kind, written with its leading hyphen or dot and without the extension, such as `-draft` or `-hack`; a design's `.<kind>.design`, a test-design's `.<kind>.test-design` and a design-contract's `.<kind>.contract` take dots; a stem need not have one.
+- **suffix**: the closing part of a filename stem that marks the file's kind, written with its leading hyphen or double underscore and without the extension, such as `__draft` in `<subject>__draft.md` or `-hack`; a design's `.<kind>.design`, a test-design's `.<kind>.test-design` and a design-contract's `.<kind>.contract` take dots; a stem need not have one.
 
 ## Desired locations or file names for various components
 
@@ -49,9 +49,9 @@ A file in a queue directory is named as it will be in its final location, apart 
   - **Location:** where the agents who should read it look: `docs/nedsnodes-wiki/` when every agent should read it; otherwise the `docs/` directory of the system whose program reads it, or `nn-systems/general-tools/docs/` when that program belongs to no one system
   - **Naming:** by that location's rule
   - **Pairing:** each program that reads the file names the file in one constant, and the file names, before its data, each program that reads it
-- **A `-draft` file of a kind that has no queue**
+- **A `<subject>__draft.md` file of a kind that has no queue**
   - **Location:** `docs/drafts/`
-  - **Naming:** `<subject>-draft.md`; a version frozen for reviewers is `<subject>-candidate.md`. A `-draft` or `-candidate` file moves to the log-store's `seats/<agent-seat name>/` when the work it served merges or is dropped. A later candidate of the same subject adds the next number, such as `<subject>-candidate-2.md`.
+  - **Naming:** `<subject>__draft.md`, a version frozen for reviewers included. A `<subject>__draft.md` file moves to the log-store's `seats/<agent-seat name>/` when the work it served merges or is dropped.
 
 ## Files the user reviews
 
@@ -70,11 +70,10 @@ The list does not reach the places for documents pending approval, where agents 
 * `-log`: a record of what a program or agent-session did, in time order.
 * `-report`: a finished account written for a reader, such as a reviewer's findings.
 * `-capture`: a verbatim copy of something seen, such as terminal output or a web page.
-* `-draft`: a document still being written; a cold-read-fast-read may read it, but no one has been asked to approve it yet.
-* `-candidate`: a version frozen for reviewers to read.
+* `__draft`: a document still being written, or a version of it frozen for reviewers to read; a cold-read-fast-read may read it, but no one has approved it yet.
 * `-analysis`: a study of data, with its method and conclusions.
 
-A file with one of the six suffixes above whose extension is `.md`, `.txt`, `.log`, `.out`, `.err`, `.json`, `.jsonl` or `.patch` is a log, kept in the log-store and never in git, with two exceptions: a `-draft` or `-candidate` file while it is pending approval, in `docs/drafts/` or a queue directory; and a GHI-MD, which is its GHI's substance even when it ends `-report`, such as `docs/issues/142-draft-md-prompt-research-report.md`. The log-store's `README.md`, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/README.md`, names the program or skill that owns each of its directories, and that owner names the files. A file with one of the six suffixes and the extension of code, settings or a picture, `.py`, `.sh`, `.js`, `.mjs`, `.cjs`, `.ts`, `.cts`, `.yml`, `.yaml`, `.toml`, `.png` or `.svg`, is not a log; such a file, and one whose extension neither list names, goes where this page's entry for its kind says.
+A file with one of the five suffixes above whose extension is `.md`, `.txt`, `.log`, `.out`, `.err`, `.json`, `.jsonl` or `.patch` is a log, kept in the log-store and never in git, with two exceptions: a `<subject>__draft.md` file while it is pending approval, in `docs/drafts/` or a queue directory; and a GHI-MD, which is its GHI's substance even when it ends `-report`, such as `docs/issues/142-draft-md-prompt-research-report.md`. The log-store's `README.md`, `nedlern@ned-box:/home/nedlern/nedsnodes-logs/README.md`, names the program or skill that owns each of its directories, and that owner names the files. A file with one of the five suffixes and the extension of code, settings or a picture, `.py`, `.sh`, `.js`, `.mjs`, `.cjs`, `.ts`, `.cts`, `.yml`, `.yaml`, `.toml`, `.png` or `.svg`, is not a log; such a file, and one whose extension neither list names, goes where this page's entry for its kind says.
 
 One more suffix is not a log suffix: `-hack`, the end of the name of a file whose whole content is nn-hack, just before any extension, such as `scripts/log-store-session-dialogs-refresh-hack.py`; no file without the suffix holds nn-hack code. The project glossary, `docs/nedsnodes-wiki/nedsnodes-glossary.md`, defines -hack and nn-hack.
 
