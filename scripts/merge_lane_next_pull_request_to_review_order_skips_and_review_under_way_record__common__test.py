@@ -89,7 +89,12 @@ with tempfile.TemporaryDirectory() as scratch:
     next_review.review_under_way_record_write(path, 6, "c" * 40, "2026-12-02T12:00:00Z")
     check("planning another pull request starts a new record",
           next_review.review_under_way_record_read(path)["planned_at"] == "2026-12-02T12:00:00Z")
-    for text in ("not json", json.dumps({"pull_request": "5", "head": "a", "planned_at": "t"})):
+    path.write_text("not json", encoding="utf-8")
+    next_review.review_under_way_record_write(path, 7, "d" * 40, "2026-12-02T13:00:00Z")
+    check("a record that cannot be read is replaced when a review is planned",
+          next_review.review_under_way_record_read(path) == {
+              "pull_request": 7, "head": "d" * 40, "planned_at": "2026-12-02T13:00:00Z"})
+    for text in ("not json",json.dumps({"pull_request": "5", "head": "a", "planned_at": "t"})):
         path.write_text(text, encoding="utf-8")
         try:
             next_review.review_under_way_record_read(path)

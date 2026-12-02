@@ -1784,7 +1784,7 @@ def next_line_refusal_message(lane, number):
     print(f"pull-request-review-plan: {lane}'s NEXT: line, which names the pull request {lane} reviews next, could "
           f"not be read, because `{shlex.join(command)}` {failure}\nThis plan was computed without checking that pull "
           f"request {number} is that one; go on with it.\nSend merge-lane-2, which runs the open pull request watcher, "
-          f"this message with the SendMessage tool.", file=sys.stderr)
+          f"this whole message with the SendMessage tool.", file=sys.stderr)
     return None
 
 
@@ -1795,13 +1795,13 @@ def review_under_way_recorded(lane, number, head, rerun):
     try:
         next_review.review_under_way_record_write(
             path, number, head, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
-    except (OSError, next_review.ReviewUnderWayRecordUnreadable) as error:
+    except OSError as error:
         raise ReviewPlanRefusal(
             f"{lane}'s review of pull request {number} could not be recorded as under way in {path} ({error}), so "
             f"no plan is printed. The record keeps pull request {number} as {lane}'s NEXT: line until the review is "
             f"posted; without it, a fix-round or high-priority pull request arriving mid-review would move the NEXT: "
             f"line, and the posting program, which plans the review again, would be refused.\n"
-            f"Send merge-lane-2, which owns that directory, this message with the SendMessage tool, and start no "
+            f"Send merge-lane-2, which owns that directory, this whole message with the SendMessage tool, and start no "
             f"review until it answers.\n"
             f"Once merge-lane-2 says the record can be written, run `{rerun}` again.") from error
 

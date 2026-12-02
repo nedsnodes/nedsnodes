@@ -78,10 +78,13 @@ def review_under_way_record_read(path):
 
 
 def review_under_way_record_write(path, number, head, now_iso):
-    """Record the lane's review of pull request `number` at `head` as under way. Raises OSError, or
-    ReviewUnderWayRecordUnreadable when the record already there cannot be read."""
+    """Record the lane's review of pull request `number` at `head` as under way, replacing a record
+    that cannot be read. Raises OSError."""
     path = Path(path)
-    earlier = review_under_way_record_read(path)
+    try:
+        earlier = review_under_way_record_read(path)
+    except ReviewUnderWayRecordUnreadable:
+        earlier = None
     planned_at = earlier["planned_at"] if earlier and earlier["pull_request"] == number else now_iso
     partial = path.with_name(path.name + ".partial")
     partial.write_text(json.dumps({"pull_request": number, "head": head, "planned_at": planned_at}), encoding="utf-8")

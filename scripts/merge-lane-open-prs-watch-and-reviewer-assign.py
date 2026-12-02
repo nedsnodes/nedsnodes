@@ -1127,7 +1127,7 @@ def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, opt
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: cannot name {lane}'s next pull request, because "
              f"{error}.\n"
              f"  If you are {lane}: run the same command again once; if it fails again, send merge-lane-2, which "
-             f"runs the watcher, this message with the SendMessage tool.\n"
+             f"runs the watcher, this whole message with the SendMessage tool.\n"
              f"  While this command fails, scripts/pull-request-review-plan.py plans any pull request of {lane}'s "
              f"without checking the NEXT: line: review those listed above as WAITS-FOR-VERDICT from the top down; "
              f"when none is listed, {lane} has nothing to review.\n"
