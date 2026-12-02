@@ -102,7 +102,8 @@ def build_scratch_repository(scratch):
     repository = scratch / "scratch-checkout"
     scratch_prompts = repository / ".claude" / "skills" / "cold-read" / "prompts"
     scratch_prompts.mkdir(parents=True)
-    for prompt_path in PROMPTS_DIR.glob("*.md"):
+    # The terminology cell's answer schema is a .json file beside the prompts.
+    for prompt_path in PROMPTS_DIR.glob("*"):
         shutil.copy2(prompt_path, scratch_prompts / prompt_path.name)
     return scratch_repository_fixture.commit_seeded_cold_read_scratch_repository(repository)
 
@@ -312,6 +313,17 @@ with tempfile.TemporaryDirectory() as scratch:
           "cold-read-codex-cell: cause: logged-out — "
           + CODEX_LOGGED_OUT_LINE.split(" ", 1)[1] in result.stderr,
           repr(result.stderr))
+
+    # --- Each attempt starts with no answer file -----------------------------
+    # Otherwise a model that exits 0 without writing -o would have the last
+    # model's refused answer read as its own.
+    stale_answer_file = scratch / "stale-codex-answer.json"
+    stale_answer_file.write_text('{"document_kind": "the last attempt\'s answer"}', encoding="utf-8")
+    build_invocation = codex_module.cold_read_cell_structured_answer_invocation_builder(
+        "xhigh", scratch / "schema.json", stale_answer_file)
+    build_invocation("gpt-6-luna", "the prompt")
+    check("building the next attempt's command removes the last attempt's answer file",
+          not stale_answer_file.exists(), "the stale answer file is still there")
 
     # --- A --cell outside the list, without --prompt-file, is a refusal ----
     # The check left argparse (it depends on --prompt-file, which argparse
@@ -542,7 +554,10 @@ with tempfile.TemporaryDirectory() as scratch:
             "nn-systems/general-tools/codex_run_processes_left_running_kill_by_environment_marker__common.py",
             "nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py",
             "nn-systems/general-tools/ned_box_home_directory_and_its_mac_mount_point_path_constants__common.py",
-            "nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py"):
+            "nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py",
+            "nn-systems/cold-read/cold_read_terminology_answer_rules_check_glossary_lookups_and_report_render__common.py",
+            "nn-systems/general-tools/json_schema_keyword_subset_answer_check__common.py",
+            "nn-systems/general-tools/glossary_entries_of_project_and_system_glossaries_read__common.py"):
         (copied_checkout / relative_path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / relative_path, copied_checkout / relative_path)
     copied_temporary_directory = scratch / "a-temporary-directory"

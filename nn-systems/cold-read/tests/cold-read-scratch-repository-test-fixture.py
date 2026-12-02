@@ -83,6 +83,13 @@ CLAUDE_CODE_COMMAND_LINE_PREFIX_MODULE = (
 CODEX_LEFT_RUNNING_KILL_MODULE = (
     SYSTEM_DIRECTORY.parent / "general-tools"
     / "codex_run_processes_left_running_kill_by_environment_marker__common.py")
+# cold_read_cell__common.py checks a JSON answer and looks its terms up in the
+# glossaries through these two modules.
+JSON_SCHEMA_CHECK_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools" / "json_schema_keyword_subset_answer_check__common.py")
+GLOSSARY_ENTRIES_MODULE = (
+    SYSTEM_DIRECTORY.parent / "general-tools"
+    / "glossary_entries_of_project_and_system_glossaries_read__common.py")
 
 # cold-read-fast-read.py runs several --target reads through this module, which loads the second.
 REPEATABLE_COMMAND_LINE_OPTION_MODULES = (
@@ -130,6 +137,8 @@ def commit_seeded_cold_read_scratch_repository(repository):
     shutil.copy2(CODEX_LEFT_RUNNING_KILL_MODULE, repository / "nn-systems" / "general-tools")
     (repository / "scripts").mkdir(exist_ok=True)
     shutil.copy2(NEW_SHARED_NAMES_LIST_PROGRAM, repository / "scripts")
+    shutil.copy2(JSON_SCHEMA_CHECK_MODULE, repository / "nn-systems" / "general-tools")
+    shutil.copy2(GLOSSARY_ENTRIES_MODULE, repository / "nn-systems" / "general-tools")
     # The records tree is gitignored in the real repository, which is what
     # keeps a reviewer's own report out of the detector's sight; so is the bytecode of a module
     # that a cell loads first.
