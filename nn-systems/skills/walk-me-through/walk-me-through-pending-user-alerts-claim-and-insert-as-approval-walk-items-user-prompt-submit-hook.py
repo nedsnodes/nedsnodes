@@ -131,7 +131,7 @@ USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES = (
     "After you act on the user's prompt, {remedy}",
 )
 # Leads a context whose claim lines would push the full message past Claude Code's 2,000-character preview.
-USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_SUMMARY_LINE = (
+USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_SUMMARY_LINE = (
     "The user-alerts hook could not read this agent-session's transcript ({error}); what that means and what to do "
     "follow the claim's lines below.")
 TRANSCRIPT_READ_FAILED_REMEDIES = (  # first match wins, so OSError, the widest, comes last
@@ -295,7 +295,7 @@ def output_for(payload, environment, user_alerts=None):
     if output is None:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(lines)}}
     specific = output["hookSpecificOutput"]
-    summary = USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_SUMMARY_LINE.format(error=repr(transcript_error))
+    summary = USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_SUMMARY_LINE.format(error=repr(transcript_error))
     specific["additionalContext"] = "\n".join([summary, specific["additionalContext"]] + lines)
     return output
 
