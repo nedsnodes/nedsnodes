@@ -64,7 +64,6 @@ import argparse
 import importlib.util
 import json
 import os
-import queue
 import shlex
 import shutil
 import signal
@@ -110,7 +109,7 @@ TEST_RUNNER_EXIT_SOME_SUITE_FAILED = 1
 # A Claude agent-session that ends sends its background commands SIGTERM, and SIGKILL about 1.4
 # seconds later, so the runner's stop and the worktree's removal must fit in that.
 TEST_RUNNER_STOP_GRACE_SECONDS = 1.0
-TEST_RUNNER_ENDED = "ended"
+TEST_RUNNER_ENDED_WITHOUT_SIGKILL = "ended"
 TEST_RUNNER_KILLED = "killed"
 TEST_RUNNER_NOT_CONFIRMED_ENDED = "not confirmed ended"
 TEST_RUNNER_KILLED_FROM_OUTSIDE = "killed from outside"
@@ -203,7 +202,7 @@ def process_ended_within(process, seconds):
     return True
 
 
-def command_run_reaped_without_popen_wait(argv, timeout):
+def git_or_gh_command_run_reaping_with_os_waitpid(argv, timeout):
     """subprocess.run for this program's git and gh steps, which reaps the process itself, as
     process_ended_within says why: subprocess.run, unwinding from a stop signal, waits on its
     Popen again. Output goes to files, not pipes, so no thread reads it. Bytes that are not
@@ -230,7 +229,7 @@ def command_run_reaped_without_popen_wait(argv, timeout):
 
 
 def test_runner_stop_outcome(process, reader):
-    """SIGTERM the test runner, while reader goes on reading and dropping its output; SIGKILL it
+    """SIGTERM the test runner, while reader goes on reading its output; SIGKILL it
     after TEST_RUNNER_STOP_GRACE_SECONDS. Return TEST_RUNNER_KILLED only when the grace ran out
     and its exit status says the SIGKILL ended it, since it can end of SIGTERM between the grace
     running out and the SIGKILL; TEST_RUNNER_KILLED_FROM_OUTSIDE when a SIGKILL this command did
@@ -241,7 +240,7 @@ def test_runner_stop_outcome(process, reader):
     process.terminate()
     if process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
         outcome = (TEST_RUNNER_KILLED_FROM_OUTSIDE if process.returncode == -signal.SIGKILL
-                   else TEST_RUNNER_ENDED)
+                   else TEST_RUNNER_ENDED_WITHOUT_SIGKILL)
     else:
         process.kill()
         if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
@@ -249,14 +248,14 @@ def test_runner_stop_outcome(process, reader):
         elif process.returncode == -signal.SIGKILL:
             outcome = TEST_RUNNER_KILLED
         else:
-            outcome = TEST_RUNNER_ENDED
+            outcome = TEST_RUNNER_ENDED_WITHOUT_SIGKILL
     reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
     if not reader.is_alive():
         process.stdout.close()
     return outcome
 
 
-def test_runner_stop_report(outcome, pid, cwd, stop_opening, rerun_line):
+def test_runner_stop_problem_stderr_report_build(outcome, pid, cwd, stop_opening, rerun_line):
     """The stderr report of a test runner's stop that may have left its suites' process groups
     behind, or ''. stop_opening says, for the program that ran the runner, what the stop left
     undone; rerun_line, how to run that program again: each caller has its own."""
@@ -264,10 +263,11 @@ def test_runner_stop_report(outcome, pid, cwd, stop_opening, rerun_line):
     stopped = f"{stop_opening} The test runner, pid {pid}, "
     late = f"did not end within {TEST_RUNNER_STOP_GRACE_SECONDS:g} s of SIGTERM "
     confirm = ("Then repeat the search above. If a process group is still there: ask the user, "
-               "in an approval-walk, to end it, naming its pgid, and stop here.\n")
+               "in an approval-walk, to end it, naming its pgid, and do not run this command again "
+               "until it has ended.\n")
     find = ("run ps -eo pid,pgid,stat,args and look for a process {}whose process group is not "
-            f"{own_group}, this command's own, and whose current directory, which "
-            f"lsof -a -d cwd -p <pid> prints, is under {cwd}.\n")
+            f"{own_group}, the one this command and the test runner are in, and whose current "
+            f"directory, which lsof -a -d cwd -p <pid> prints, is under {cwd}.\n")
     kill_groups = ("For each process group found: run kill -KILL -- -<its pgid> once.\n"
                    + confirm)
     again = f"If none is left: {rerun_line}\n"
@@ -289,8 +289,8 @@ def test_runner_stop_report(outcome, pid, cwd, stop_opening, rerun_line):
                 f"To find them: look for pid {pid} with ps -p {pid}, then "
                 + find.format("")
                 + f"If pid {pid} is still there: run kill -KILL {pid}; kill it by its pid, since "
-                "its process group is this command's own.\n"
-                "For each other process group found: run kill -KILL -- -<its pgid> once.\n"
+                "its process group is the one this command is in.\n"
+                "For each process group the search found: run kill -KILL -- -<its pgid> once.\n"
                 + confirm + again)
     return ""
 
@@ -298,7 +298,32 @@ def test_runner_stop_report(outcome, pid, cwd, stop_opening, rerun_line):
 END_OF_OUTPUT = object()
 
 
-def output_lines_put_on_queue_then_end(stream, lines):
+class OutputLinesRead:
+    """The lines read from the runner's output, in order, then END_OF_OUTPUT or the exception
+    reading raised. They are kept, not taken off: a line taken off a queue is held only by the
+    thread passing it on, and a stop that comes before that thread records it loses it."""
+
+    def __init__(self):
+        self.items = []
+        self.added = threading.Condition()
+
+    def put(self, item):
+        with self.added:
+            self.items.append(item)
+            self.added.notify()
+
+    def item_at(self, index):
+        with self.added:
+            while len(self.items) <= index:
+                self.added.wait()
+            return self.items[index]
+
+    def lines_from(self, index):
+        with self.added:
+            return [item for item in self.items[index:] if isinstance(item, str)]
+
+
+def output_lines_put_then_end(stream, lines):
     """Put each line read from stream on lines, then END_OF_OUTPUT, or the exception reading raised.
     After that exception, such as a decode error, read the rest without decoding and drop it: the
     runner, stopped, writes its report, and blocks writing it when nothing reads the pipe."""
@@ -316,55 +341,83 @@ def output_lines_put_on_queue_then_end(stream, lines):
         lines.put(END_OF_OUTPUT)
 
 
+def lines_passed_on_until_end(lines, line_received, passing):
+    """Pass each line of lines to line_received, counting them in passing["passed"], until
+    END_OF_OUTPUT or an exception comes in lines or line_received raises one; then put it in
+    passing["end"]. Run in its own thread: CPython runs a signal handler only in the main
+    thread, so no stop can land between passing a line on and counting it."""
+    while True:
+        item = lines.item_at(passing["passed"])
+        if not isinstance(item, str):
+            passing["end"] = item
+            return
+        try:
+            line_received(item)
+        except BaseException as error:
+            passing["end"] = error
+            return
+        passing["passed"] += 1
+
+
+def lines_not_passed_on_report(passing, lines, stop, writer_ended):
+    """The stderr report, or '', of a stop that left lines of the test run's output not passed
+    on: because passing one on raised something other than stop, or because passing one on
+    had not ended when the wait for it did, as on a full stdout pipe."""
+    failure = passing["end"]
+    left = lines.lines_from(passing["passed"])
+    if isinstance(failure, BaseException) and failure is not stop:
+        why = (f"Passing the test run's output on to this command's output failed ({failure}), so "
+               "the stop that followed did not pass on ")
+    elif left and not writer_ended:
+        why = (f"This command's output took no more of the test run's output within "
+               f"{STOP_SIGNAL_LONGEST_WAIT_SECONDS:g} s of the stop, so it did not pass on, or "
+               "only partly, ")
+    else:
+        return ""
+    if not left:
+        return why + "any line, since none was waiting.\n"
+    return why + "these lines, given here instead:\n" + "".join(
+        line if line.endswith("\n") else line + "\n" for line in left)
+
+
 def run_passing_on_each_output_line(command, cwd, line_received, stop_opening, rerun_line):
     """Run command in cwd, calling line_received with each line of its standard output as it
     arrives; return its exit status. If anything stops this first, stop the command too: with
-    SIGTERM, on which the test runner kills its suites, its further output read and dropped so
-    that it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
-    runner may then have left a suite's process group stopped, or may not have ended at all. A
-    stop signal is acted on within STOP_SIGNAL_LONGEST_WAIT_SECONDS, while the runner prints
-    nothing."""
+    SIGTERM, on which the test runner kills its suites, its further output still read so that
+    it can write its report, then, if it is slow to end, SIGKILL, said on stderr, since the
+    runner may then have left a suite's process group stopped, or may not have ended at all.
+    Lines read before the stop are still passed on, or, if that fails or blocks, written on
+    stderr. A stop signal is acted on within STOP_SIGNAL_LONGEST_WAIT_SECONDS."""
     process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                text=True)
-    lines = queue.SimpleQueue()
-    # A daemon: a runner's suite that keeps the pipe open must not keep this program alive.
-    reader = threading.Thread(target=output_lines_put_on_queue_then_end,
+    lines = OutputLinesRead()
+    passing = {"passed": 0, "end": None}
+    # Daemons: a runner's suite that keeps the pipe open, or a stdout nobody reads, must not keep
+    # this program alive.
+    reader = threading.Thread(target=output_lines_put_then_end,
                               args=(process.stdout, lines), daemon=True)
-    # The line taken off the queue and not yet passed on; assigned straight from lines.get, so
-    # that no stop can land between taking it and keeping it.
-    in_flight = None
+    writer = threading.Thread(target=lines_passed_on_until_end,
+                              args=(lines, line_received, passing), daemon=True)
     try:
         reader.start()
-        while True:
-            try:
-                in_flight = lines.get(timeout=STOP_SIGNAL_LONGEST_WAIT_SECONDS)
-            except queue.Empty:
-                continue
-            if in_flight is END_OF_OUTPUT:
-                break
-            if isinstance(in_flight, Exception):
-                raise in_flight
-            line_received(in_flight)
-            in_flight = None
+        writer.start()
+        while writer.is_alive():
+            writer.join(STOP_SIGNAL_LONGEST_WAIT_SECONDS)
+        if passing["end"] is not END_OF_OUTPUT:
+            raise passing["end"]
         while not process_ended_within(process, STOP_SIGNAL_LONGEST_WAIT_SECONDS):
             pass
-    except BaseException:
+    except BaseException as stop:
         # The runner is stopped first: passing a line on writes to this command's output, which
         # can block, and must not keep the runner from being stopped.
         outcome = test_runner_stop_outcome(process, reader)
         try:
-            # Lines read before the stop, such as the runner's first, naming its log directory,
-            # are still passed on: the one in flight, then those queued when the runner was
-            # stopped. A line that cannot be passed on ends this, so that the exception that
-            # stopped the run is the one raised.
-            for line in [in_flight] + [lines.get_nowait() for _ in range(lines.qsize())]:
-                if isinstance(line, str):
-                    try:
-                        line_received(line)
-                    except Exception:
-                        break
+            if writer.ident is not None:
+                writer.join(STOP_SIGNAL_LONGEST_WAIT_SECONDS)
+            sys.stderr.write(lines_not_passed_on_report(passing, lines, stop,
+                                                        not writer.is_alive()))
         finally:
-            sys.stderr.write(test_runner_stop_report(outcome, process.pid, cwd, stop_opening,
+            sys.stderr.write(test_runner_stop_problem_stderr_report_build(outcome, process.pid, cwd, stop_opening,
                                                      rerun_line))
         raise
     process.stdout.close()
@@ -762,7 +815,7 @@ def check_and_mark_ready(number, runner, lines_runner, output):
                          "test run on Linux removes it two days after this one.\n")
 
 
-def main(argv=None, runner=command_run_reaped_without_popen_wait, output=sys.stdout, errors=sys.stderr,
+def main(argv=None, runner=git_or_gh_command_run_reaping_with_os_waitpid, output=sys.stdout, errors=sys.stderr,
          lines_runner=run_passing_on_each_output_line):
     parser = argparse.ArgumentParser(
         description="Mark one draft pull request ready for review, after checking that this "
