@@ -894,10 +894,14 @@ def run_model_chain(
     recognised_failure_texts=(), child_environment=None,
     per_model_run_timeout_seconds=None, parse_agent_binary_final_result_from_stdout_line=None,
     report_wait_after_result_line_seconds: float = 0.0, model_run_slot=None,
+    agent_binary_stdout_to_response_text=None,
 ) -> int:
     """Try models until one produces a report, then stamp the report. Each model
     run takes and releases `model_run_slot`, when given, an object with take(),
-    release() and pass_fds."""
+    release() and pass_fds.
+
+    agent_binary_stdout_to_response_text, when given, turns each run's stdout into the
+    response text, for an agent-binary whose stdout is stream events, before anything reads it."""
     # parse_agent_binary_final_result_from_stdout_line takes effect only with per_model_run_timeout_seconds.
     # build_invocation must apply the same per-model effort mapping used by the stamp.
     failed_attempts: list[str] = []
@@ -958,6 +962,8 @@ def run_model_chain(
         finally:
             if model_run_slot is not None:
                 model_run_slot.release()
+        if agent_binary_stdout_to_response_text is not None and completed.stdout:
+            completed.stdout = agent_binary_stdout_to_response_text(completed.stdout)
         if completed.stderr:
             print(completed.stderr, file=sys.stderr, end="")
         if isinstance(completed, ReviewerRunEndedByResultLine):
@@ -1071,6 +1077,7 @@ def run_cell(
     cold_read_cell_launcher_own_command_line_options_adder=None,
     per_model_run_timeout_seconds_from_parsed_arguments_getter=None,
     model_run_slot=None, prompt_refusal_check=None,
+    agent_binary_stdout_to_response_text=None,
 ) -> int:
     """prompt_refusal_check, when given, takes the composed prompt and raises
     CellRefusal for one the agent-binary cannot take; it runs before this
@@ -1165,6 +1172,7 @@ def run_cell(
             parse_agent_binary_final_result_from_stdout_line=parse_agent_binary_final_result_from_stdout_line,
             report_wait_after_result_line_seconds=report_wait_after_result_line_seconds,
             model_run_slot=model_run_slot,
+            agent_binary_stdout_to_response_text=agent_binary_stdout_to_response_text,
         )
         if exit_code == 0 and staging_directory is not None:
             exit_code = move_staged_report(program, reviewer_report, report)
