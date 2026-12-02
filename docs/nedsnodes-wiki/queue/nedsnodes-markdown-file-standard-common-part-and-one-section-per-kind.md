@@ -71,11 +71,11 @@ It contains, in this order:
 
 1. A first paragraph: the model's job, and what the program gives it.
 2. The steps that need judgment, each with what the model judges by.
-3. The output: its form, exactly as the program reads it, or the path of the JSON Schema the program checks it against.
+3. Where a program reads the output: its form, exactly as the program reads it, or the path of the JSON Schema the program checks it against.
 
 A prompt or prompt template leaves out:
 
-- Steps the program does, such as reading and writing files, putting steps in order, retrying and checking the output's form, as the code-prompt-code rule in `CLAUDE.md` says.
+- Steps the program does, such as reading and writing files, retrying, checking the output's form, and steps whose next step depends on a result, a count or a limit, as the code-prompt-code rule in `CLAUDE.md` says.
 - The text the program puts in place of a placeholder.
 - History and citations, which `CLAUDE.md` keeps out of standing-agent-instructions.
 
