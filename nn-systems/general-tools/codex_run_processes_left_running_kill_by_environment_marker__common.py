@@ -29,10 +29,11 @@ stderr, at two times:
   the generator resumes is raised there, and the cleanup runs when the generator is closed.
 A process still found KILLED_PROCESS_END_WAIT_SECONDS after the block ends is printed as such,
 saying whether SIGKILL was sent to it or could not be; a process first found, or not yet signalled,
-once that time has passed gets one more such wait. Each process the listing that ends that wait
-finds and SIGKILL was not yet sent to is then sent it once, and only those processes the listing
-found are looked for again, so each process printed was sent SIGKILL, or SIGKILL failed on it at
-every try. Each is printed
+once that time has passed gets one more such wait. A process once found stays found until a read
+of its environment shows it ended or no longer holds the variable; one whose environment cannot be
+read for another reason is printed as not known to have ended. When the waits end, each process
+found that SIGKILL was not yet sent to is sent it once, and then only the processes found are looked
+at again, with no new listing of /proc, so a kill was tried on each process printed. Each is printed
 on a line holding CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE, and
 exit_code_unchanged_or_zero_replaced_by_codex_process_left_running_survived_kill_exit_status(), which the program
 passes its exit code through, turns exit 0 into
@@ -57,8 +58,8 @@ What it does not handle:
   of its environment, when the listing finds no other: its child is not found.
 - A process Codex left that holds Codex's output pipes open and survives SIGKILL, as one stuck in
   the kernel: subprocess.run waits for it until its timeout, and the program's timeout path follows.
-- A process first found by the look that follows the last SIGKILL, as one a killed process started
-  just before it ended: it is neither killed nor printed, so that the last kill ends.
+- A process that starts after the last listing of /proc that the waits make, as one a killed process
+  started just before it ended: it is neither killed nor printed, so that the last kill ends.
 - /proc mounted with hidepid, where another user's process is listed but its stat cannot be read:
   every look fails, the watcher stops, and what Codex left is killed only when the block ends. Such a
   process cannot be told from a child of this process that made itself non-dumpable, as Codex does,
@@ -170,34 +171,65 @@ def kill_and_print_processes_found(program, marker, found, printed):
     return signalled
 
 
+def processes_not_shown_ended_with_read_error(pids, marker):
+    """{pid: None, or the OSError that kept its environment from being read} for each of `pids` that
+    still holds `marker` or whose environment cannot be read for a reason other than its end."""
+    left = {}
+    for pid in pids:
+        try:
+            if process_holds_marker(pid, marker):
+                left[pid] = None
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+        except OSError as error:
+            # A killed process's environment is refused, with EACCES, once it is a zombie.
+            try:
+                if state_and_parent_pid(pid)[0] not in ("Z", "X"):
+                    left[pid] = error
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+            except OSError:
+                left[pid] = error
+    return left
+
+
 def kill_processes_whose_environment_holds_codex_run_marker_and_report_survivors(
         program, marker, printed=None):
     printed = set() if printed is None else printed
     deadline = time.monotonic() + KILLED_PROCESS_END_WAIT_SECONDS
-    found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
+    command_lines = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
+    # The listing passes over a process it cannot read, as another user's, so a pid already found is
+    # dropped only when a read of its own shows it ended.
+    found = dict.fromkeys(command_lines)
     signalled, waited_again = set(), False
     # A process first found, or not yet signalled, once the deadline has passed, as one still in exec
     # at the listing before, gets one more wait of its own, and no more, so the loop always ends.
     while found:
-        signalled |= kill_and_print_processes_found(program, marker, found, printed)
+        signalled |= kill_and_print_processes_found(
+            program, marker, {pid: command_lines[pid] for pid in found}, printed)
         time.sleep(KILLED_PROCESS_END_POLL_SECONDS)
-        found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
+        listed = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
+        command_lines = {**listed, **command_lines}
+        found = {**processes_not_shown_ended_with_read_error(found.keys() - listed.keys(), marker),
+                 **dict.fromkeys(listed)}
         if time.monotonic() >= deadline:
             if waited_again or signalled.issuperset(found):
                 break
             waited_again = True
             deadline = time.monotonic() + KILLED_PROCESS_END_WAIT_SECONDS
-    # A pid the last listing found first is sent SIGKILL here, so none is printed unsignalled; the
-    # look after it keeps only pids already found, since a pid it finds first would need another kill.
-    not_signalled = {pid: found[pid] for pid in found.keys() - signalled}
+    not_signalled = found.keys() - signalled
     if not_signalled:
-        signalled |= kill_and_print_processes_found(program, marker, not_signalled, printed)
+        signalled |= kill_and_print_processes_found(
+            program, marker, {pid: command_lines[pid] for pid in not_signalled}, printed)
         time.sleep(KILLED_PROCESS_END_POLL_SECONDS)
-        still_found = command_lines_of_processes_whose_environment_holds_codex_run_marker(marker)
-        found = {pid: command_line for pid, command_line in found.items() if pid in still_found}
-    for pid, command_line in found.items():
+        found = processes_not_shown_ended_with_read_error(found.keys(), marker)
+    for pid, read_error in found.items():
+        command_line = command_lines[pid]
         killed_processes_still_running.append((program, pid))
-        if pid in signalled:
+        if read_error is not None:
+            what_failed = (f"its environment could not be read to see whether it has ended ({read_error})",
+                           "this program could not see whether it ended")
+        elif pid in signalled:
             what_failed = (f"it still runs after {KILLED_PROCESS_END_WAIT_SECONDS:g} s of trying",
                            "SIGKILL has already failed on it")
         else:
