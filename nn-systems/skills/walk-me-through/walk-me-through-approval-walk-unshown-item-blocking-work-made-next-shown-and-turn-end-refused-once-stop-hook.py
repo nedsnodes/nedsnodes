@@ -30,14 +30,15 @@ NOTHING IS BUMPED, and the hook is silent:
   he typed in this turn, at its start or while it ran, is a short answer that
   records something, as the short-answer hook's parsed_answer reads it (R, E, O,
   M and bump record nothing), and has no answer line of its own.
-  Each letter of the turn, oldest first, pairs with one of the walk-minutes'
-  last answer lines, oldest first, and the answer line gives its time to the
-  minute, so a line of the prompt's own minute counts as recording it only when
-  it holds his words as typed, squeezed;
+  Each prompt of the turn is matched to the `#user_message_copied` line the
+  short-answer hook wrote when he typed it, and a letter counts as recorded
+  only when a `the user answered` line in his words follows its own copied
+  line, as letter_not_yet_recorded says;
   otherwise the bump waits for a later turn, since a letter taken for the
   blocking item would answer a question he has not seen. When the hook cannot
-  tell, because the payload names no transcript that exists or a letter's
-  record has no time, it bumps nothing either;
+  tell, because the payload names no transcript that exists, a prompt's record
+  has no time, or a prompt of a turn with a letter has no copied line of its
+  own, it bumps nothing either;
 - when the check program prints NOTHING_TO_BUMP or HELD.
 
 When the check program prints HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER, the
@@ -84,6 +85,11 @@ BLOCKS_WORK_TAG = "#approval_walk_item_blocks_work"
 # Codes the short-answer hook reads that record nothing in the walk-minutes.
 CODES_RECORDING_NOTHING = ("R", "E", "O", "M")
 CHECK_TIMEOUT_SECONDS = 50  # under the 60 seconds .claude/settings.json gives this hook
+# The short-answer hook's copy of a prompt, in either form its writer gives.
+COPIED_LINE = re.compile(r"^#user_message_copied#? (?:needs_no_outcome|\d+) "
+                         r"(?P<time>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) .*?, in his words: (?P<words>.+)$")
+# The copy is written as he submits, a second or less after the transcript's record of the prompt.
+COPY_WRITTEN_AFTER_PROMPT_SLACK = datetime.timedelta(seconds=5)
 STATE_BUMPED, STATE_NOTHING, STATE_HELD = "BUMPED", "NOTHING_TO_BUMP", "HELD"
 STATE_HELD_TELL_USER = "HELD_BEHIND_ITEM_USER_PUT_NEXT_TELL_USER"
 
@@ -150,47 +156,43 @@ def records_something(answer):
 
 def letter_not_yet_recorded(records, minutes, parser):
     """Whether a short answer the user typed in this turn, one that records something, has no answer line of its own
-    in the walk-minutes. Each check run records one letter on one item, so the turn's letters, oldest first, pair with
-    the walk-minutes' last answer lines, oldest first; two letters of one minute in the same words cannot both rest on
-    one line."""
+    in the walk-minutes; True too when the hook cannot tell.
+
+    Each prompt of the turn is paired with its own `#user_message_copied` line, which the short-answer hook wrote when
+    he typed it: newest prompt with newest copied line, each pair in the same words, no copied line older than the
+    turn's first prompt by more than COPY_WRITTEN_AFTER_PROMPT_SLACK. A letter is recorded once a `the user answered`
+    line in its words follows its copied line; each answer line records one letter, the oldest still waiting, so a
+    letter of an earlier turn, an unasked settlement or a line shown to the user never stands for this turn's."""
     answer_hook = load_module("walk_me_through_short_answer_hook_for_blocking_bump", ANSWER_HOOK_FILE)
-    letters = [(text, time) for text, time in typed_prompts(records)
-               if records_something(answer_hook.parsed_answer(text))]
-    if not letters:
+    prompts = [(text, time) for text, time in typed_prompts(records) if text.strip()]
+    letters = [records_something(answer_hook.parsed_answer(text)) for text, _ in prompts]
+    if not any(letters):
         return False
-    if any(time is None for _, time in letters):
+    if any(time is None for _, time in prompts):
         return True
-    letters.sort(key=lambda letter: letter[1])
-    lines = last_answer_lines_text(minutes, parser, len(letters))
-    if len(lines) < len(letters):
-        return True
-    return any(not answer_line_records_letter(line, text, typed) for (text, typed), line in zip(letters, lines))
-
-
-def answer_line_records_letter(line, text, typed):
-    """Whether an answer line is the record of the letter text typed at the datetime typed."""
-    stamp = answer_line_minute(line)
-    if stamp is None:
-        return False
-    typed_minute = typed.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
-    if stamp != typed_minute:
-        return stamp > typed_minute
-    words = " ".join(text.split())
-    return f"in his words \"{walk_finder.text_wrapped_as_markdown_code_span(words)}\"" in line
-
-
-def last_answer_lines_text(minutes, parser, count):
-    """The walk-minutes' last count answer lines, oldest first; fewer when the walk-minutes hold fewer."""
     check = load_module("walk_me_through_check_program_for_blocking_bump", CHECK_PROGRAM)
-    lines = [line for line in walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser)
-             if check.ANSWER_LINE.match(line)]
-    return lines[-count:] if count else []
-
-
-def answer_line_minute(line):
-    """The `YYYY-MM-DD HH:MM` of an answer line's `(YYYY-MM-DD HH:MMZ)`, or None."""
-    match = re.search(r"\((\d{4}-\d\d-\d\d \d\d:\d\d)Z\)", line)
-    return match[1] if match else None
+    lines = walk_finder.prose_lines(minutes.read_text(encoding="utf-8"), parser)
+    copies = [(index, match) for index, line in enumerate(lines) for match in [COPIED_LINE.match(line)] if match]
+    if len(copies) < len(prompts):
+        return True
+    earliest = min(time for _, time in prompts) - COPY_WRITTEN_AFTER_PROMPT_SLACK
+    waiting = []
+    for (text, _), is_letter, (index, copy) in zip(prompts, letters, copies[-len(prompts):]):
+        words = walk_finder.text_wrapped_as_markdown_code_span(text)
+        copied_at = datetime.datetime.strptime(copy["time"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        if copy["words"] != words or copied_at < earliest:
+            return True
+        if is_letter:
+            waiting.append((index, f"in his words \"{words}\""))
+    for index, line in enumerate(lines):
+        answer = check.ANSWER_LINE.match(line)
+        if not answer or answer["settled"].lower() != "the user answered":
+            continue
+        for position, (copied_index, words) in enumerate(waiting):
+            if copied_index < index and words in line:
+                del waiting[position]
+                break
+    return bool(waiting)
 
 
 def block(reason):

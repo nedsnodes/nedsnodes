@@ -61,6 +61,17 @@ def minute_of(moment):
     return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
+def copied(words, moment, item="item 1 of 9"):
+    """The short-answer hook's copy of a bare answer typed at moment, written within the second."""
+    return (f"#user_message_copied needs_no_outcome {moment.strftime('%Y-%m-%dT%H:%M:%SZ')} {item}, "
+            f"in his words: `{words}`")
+
+
+def settled_line(minute):
+    return (f"item 4 of 9: settled without asking the user, approved #case_against_none ({minute}Z), which makes its "
+            "change. Fast reads:")
+
+
 NOW = datetime.datetime.now(datetime.timezone.utc).replace(second=30, microsecond=0)
 ANSWERED_BEFORE = answer_line(minute_of(NOW - datetime.timedelta(minutes=5)))
 
@@ -156,24 +167,47 @@ def test_a_turn_another_agent_seat_started_is_checked_too():
 
 
 def test_nothing_is_bumped_while_the_users_letter_is_not_yet_recorded():
+    later = NOW + datetime.timedelta(seconds=20)
+    earlier = NOW - datetime.timedelta(seconds=25)
+    this_minute = minute_of(NOW)
     for case_name, records, minutes_lines, bumps in (
-            ("a letter typed this turn, with no answer line since, holds the bump", [opening("A")],
-             ANSWERED_BEFORE, False),
-            ("a letter typed while the turn ran holds the bump", [opening("what next?"), queued("d")],
-             ANSWERED_BEFORE, False),
-            ("a letter with no answer line in the minutes at all holds the bump", [opening("A")], "", False),
-            ("an answer line of a later minute records the letter", [opening("A")],
-             answer_line(minute_of(NOW + datetime.timedelta(minutes=1))), True),
-            ("an answer line of the letter's own minute holding his words records it", [opening("a")],
-             answer_line(minute_of(NOW), words="a"), True),
-            ("an answer line of the letter's own minute holding other words does not", [opening("a")],
-             answer_line(minute_of(NOW), words="d"), False),
+            ("a letter typed this turn, with no answer line since its copy, holds the bump", [opening("A")],
+             ANSWERED_BEFORE + "\n" + copied("A", NOW), False),
+            ("a letter typed while the turn ran holds the bump", [opening("what next?"), queued("d", moment=later)],
+             ANSWERED_BEFORE + "\n" + copied("what next?", NOW) + "\n" + copied("d", later), False),
+            ("a letter with no answer line in the minutes at all holds the bump", [opening("A")], copied("A", NOW),
+             False),
+            ("a letter with no copied line of its own holds the bump, since the hook cannot tell", [opening("A")],
+             ANSWERED_BEFORE + "\n" + answer_line(this_minute), False),
+            ("an answer line after the letter's copy, in his words, records it", [opening("a")],
+             copied("a", NOW) + "\n" + answer_line(this_minute, words="a"), True),
+            ("an answer line after the letter's copy holding other words does not", [opening("a")],
+             copied("a", NOW) + "\n" + answer_line(this_minute, words="d"), False),
+            ("an answer line in his words before the letter's copy does not record it", [opening("A")],
+             answer_line(this_minute) + "\n" + copied("A", NOW), False),
             ("two letters of one minute in the same words, only the first recorded, hold the bump",
-             [opening("A"), queued("A", moment=NOW + datetime.timedelta(seconds=20))],
-             ANSWERED_BEFORE + "\n" + answer_line(minute_of(NOW)), False),
+             [opening("A"), queued("A", moment=later)],
+             ANSWERED_BEFORE + "\n" + copied("A", NOW) + "\n" + copied("A", later) + "\n" + answer_line(this_minute),
+             False),
             ("two letters of one minute in the same words, each with its own answer line, record both",
-             [opening("A"), queued("A", moment=NOW + datetime.timedelta(seconds=20))],
-             ANSWERED_BEFORE + "\n" + answer_line(minute_of(NOW)) + "\n" + answer_line(minute_of(NOW)), True),
+             [opening("A"), queued("A", moment=later)],
+             copied("A", NOW) + "\n" + copied("A", later) + "\n" + answer_line(this_minute) + "\n"
+             + answer_line(this_minute), True),
+            ("an earlier turn's letter of the same minute does not stand for this turn's second letter",
+             [opening("A"), queued("A", moment=later)],
+             copied("A", earlier) + "\n" + answer_line(this_minute) + "\n" + copied("A", NOW) + "\n"
+             + copied("A", later) + "\n" + answer_line(this_minute), False),
+            ("an unasked settlement between two recorded letters leaves both recorded",
+             [opening("A"), queued("A", moment=later)],
+             copied("A", NOW) + "\n" + copied("A", later) + "\n" + answer_line(this_minute) + "\n"
+             + settled_line(this_minute) + "\n" + answer_line(this_minute), True),
+            ("three letters, each recorded after its copy, are all recorded",
+             [opening("A"), queued("D", moment=later), queued("A", moment=later + datetime.timedelta(seconds=5))],
+             copied("A", NOW) + "\n" + copied("D", later) + "\n" + copied("A", later + datetime.timedelta(seconds=5))
+             + "\n" + answer_line(this_minute) + "\n" + answer_line(this_minute, words="D") + "\n"
+             + answer_line(this_minute), True),
+            ("a copied line older than the turn's first prompt is not the letter's own",
+             [opening("A")], copied("A", earlier) + "\n" + answer_line(this_minute), False),
             ("R records nothing, so it holds no bump", [opening("R")], ANSWERED_BEFORE, True),
             ("a numbered answer giving only R holds no bump", [opening("2 r")], ANSWERED_BEFORE, True),
             ("a reply in his own words is no letter", [opening("tell me more about two")], ANSWERED_BEFORE, True),
