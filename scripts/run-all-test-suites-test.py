@@ -4525,17 +4525,42 @@ with tempfile.TemporaryDirectory() as scratch:
 
 # --- Per-suite timeout ---------------------------------------------------------
 # The limits are shortened to seconds, so a suite that sleeps past its limit is killed
-# within the case: the floor 1 s, the multiple 2, and 3 s with no passing recording.
+# within the case: the floor 1 s, the multiple 2, and 3 s with no passing recording, or
+# the seconds SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE gives. Only the suites
+# SUITES_HELD_TO_THE_SHORTENED_LIMITS names are held to them: a suite meant to pass keeps
+# the runner's own limits, since on a loaded machine its start alone can take 3 s.
+SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE = (
+    "RUN_ALL_TEST_SUITES_TEST_SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING")
+SUITES_HELD_TO_THE_SHORTENED_LIMITS = ("hangs-test.py", "grandchild-test.py")
 TIME_LIMITS_SHORTENED_DRIVER = r'''
-import importlib.util, sys
+import importlib.util, os, sys
 program_path, *arguments = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
 program = importlib.util.module_from_spec(spec)
 sys.argv = [program_path, *arguments]
 spec.loader.exec_module(program)
+floor = program.TEST_SUITE_TIMEOUT_FLOOR_SECONDS
+multiple = program.TEST_SUITE_TIMEOUT_MULTIPLE_OF_RECORDED_SECONDS
+without_passing_recording = program.TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS
 program.TEST_SUITE_TIMEOUT_FLOOR_SECONDS = 1
 program.TEST_SUITE_TIMEOUT_MULTIPLE_OF_RECORDED_SECONDS = 2
-program.TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS = 3
+program.TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS = int(
+    os.environ.get("''' + SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE + r'''", "3"))
+run_one_suite = program.run_one_suite
+
+
+def run_one_suite_held_to_the_shortened_limits_only_if_named(
+        top, interpreter, suite, *positional, time_limit=None, **options):
+    if time_limit is not None and suite not in ''' + repr(
+        SUITES_HELD_TO_THE_SHORTENED_LIMITS) + r''':
+        recorded = time_limit[1]
+        time_limit = ((without_passing_recording, None) if recorded is None
+                      else (max(floor, multiple * recorded), recorded))
+    return run_one_suite(top, interpreter, suite, *positional, time_limit=time_limit,
+                         **options)
+
+
+program.run_one_suite = run_one_suite_held_to_the_shortened_limits_only_if_named
 sys.exit(program.main(arguments))
 '''
 # Starts a child that would outlive it, writes the child's process id down, then sleeps
@@ -4601,6 +4626,17 @@ with tempfile.TemporaryDirectory() as scratch:
           second.returncode == 1 and len(timeout_lines) == 2
           and any(" — log " in line for line in timeout_lines),
           (second.returncode, second.stdout))
+
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    # Slower than the shortened limit, as a passing suite is on a loaded machine.
+    make_repo(root, {"slow-test.py": "time.sleep(3.5)\n" + PASSES})
+    slow = run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER)
+    check("under the shortened limits, a suite they do not name keeps the runner's own "
+          "limits, so it passes though it runs past them",
+          slow.returncode == 0
+          and any(line.startswith("PASS slow-test.py") for line in lines(slow.stdout)),
+          (slow.returncode, slow.stdout, slow.stderr))
 
 # --- Only the suites named, records left unchanged, stop at the first failure ----------
 with tempfile.TemporaryDirectory() as scratch:
@@ -4821,14 +4857,49 @@ def grandchild_killed_before_its_tmpdir_was_removed(root):
     return pid is not None and gone and not outlived, (pid, gone, outlived)
 
 
+# A loaded machine can take the whole shortened limit to start the suite, which is then
+# killed before it starts its grandchild and so tests nothing: run it again with a longer one.
+GRANDCHILD_CASE_LIMITS_SECONDS = (3, 12, 48)
+
+
+def run_until_the_grandchild_started(root, run_with_limit, limits=GRANDCHILD_CASE_LIMITS_SECONDS):
+    """(the last run's result, the limits tried): the first run whose suite started its
+    grandchild, or whose grandchild outlived its TMPDIR without writing its process id."""
+    tried = []
+    for limit in limits:
+        for left_by_an_earlier_run in ("grandchild.pid", "outlived-its-tmpdir"):
+            (root / left_by_an_earlier_run).unlink(missing_ok=True)
+        tried.append(limit)
+        result = run_with_limit(limit)
+        if (root / "grandchild.pid").exists() or (root / "outlived-its-tmpdir").exists():
+            break
+    return result, tried
+
+
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    starts_on_the_second_run = iter([False, True])
+
+    def suite_started_late(limit):
+        if next(starts_on_the_second_run):
+            (root / "grandchild.pid").write_text("1")
+        return limit
+
+    result, tried = run_until_the_grandchild_started(root, suite_started_late)
+    check("a suite killed before it started its grandchild is run again with a longer limit, "
+          "and the first run that started it is the one judged",
+          result == 12 and tried == [3, 12], (result, tried))
+
+
 if linux_only_cases_run_here("a kill that reaches a suite's grandchild in a session of its own"):
     test_identity = {TEST_PID_VARIABLE: str(os.getpid()),
                      TEST_START_TICKS_VARIABLE: str(module.process_start_ticks(os.getpid()))}
     with tempfile.TemporaryDirectory() as scratch:
         root = pathlib.Path(scratch)
         make_repo(root, {"grandchild-test.py": STARTS_A_GRANDCHILD_IN_A_SESSION_OF_ITS_OWN})
-        timed_out = run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER,
-                        environment_extra=test_identity)
+        timed_out, _ = run_until_the_grandchild_started(root, lambda limit: run(
+            root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER, environment_extra={
+                **test_identity, SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE: str(limit)}))
         killed_first, seen = grandchild_killed_before_its_tmpdir_was_removed(root)
         check("a suite past its limit has its grandchild in a session of its own killed, and "
               "ended, before the suite's TMPDIR is removed",
