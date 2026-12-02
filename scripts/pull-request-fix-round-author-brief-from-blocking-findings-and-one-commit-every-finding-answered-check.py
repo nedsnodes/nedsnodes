@@ -1585,7 +1585,10 @@ def failing_suites_in_scratch_worktree(commit, command_for_checkout, merge_lane)
             command = command_for_checkout(checkout)
             print(f"Running the nn-test-suites in a scratch worktree of {commit[:12]}: {shlex.join(command)}",
                   flush=True)
-            status = ready_command.run_passing_on_each_output_line(command, checkout, line_received)
+            status = ready_command.run_passing_on_each_output_line(
+                command, checkout, line_received,
+                "fix-round --check: its test run was stopped before its end, so the check did not finish.",
+                f"run python3 {shlex.join(sys.argv)} again, from {os.getcwd()}, to finish the check.")
         finally:
             git(["worktree", "remove", "--force", str(checkout)])
     # The runner exits 1 when a suite failed even if others never ran, so a failure the
@@ -2082,7 +2085,7 @@ def main(argv=None):
             move_finish(arguments.number, arguments.reviewer_login, arguments.title, arguments.body_file)
         elif arguments.check:
             # A stop by SIGTERM or SIGHUP still removes the scratch worktree.
-            with ready_command.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+            with ready_command.stop_signals_raise_system_exit_then_exit_at_once_after_cleanup():
                 check_round(arguments.number, arguments.reviewer_login, arguments.answers,
                             arguments.commit,
                             arguments.confirm_dispatching_agent_checked_new_shared_names,

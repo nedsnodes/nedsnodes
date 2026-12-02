@@ -17,7 +17,6 @@ import importlib.util
 import io
 import json
 import os
-import queue
 import shutil
 import signal
 import subprocess
@@ -71,11 +70,31 @@ def process_is_running(process_id):
 
 
 def stop_outcome_with_output_reader(process):
-    """program.test_runner_stop_outcome on process, with the output reader the program starts."""
-    reader = threading.Thread(target=program.output_lines_put_on_queue_then_end,
-                              args=(process.stdout, queue.SimpleQueue()), daemon=True)
+    """program.stop_test_runner_by_sigterm_then_sigkill_after_grace_and_return_stop_outcome on process, with the output reader the program starts."""
+    reader = threading.Thread(target=program.reader_thread_keep_each_test_runner_stdout_line_then_end_marker_or_read_error,
+                              args=(process.stdout, program.OutputLinesOfTestRunnerKeptInOrderUntilPassedOnWithWaitCondition()), daemon=True)
     reader.start()
-    return program.test_runner_stop_outcome(process, reader)
+    return program.stop_test_runner_by_sigterm_then_sigkill_after_grace_and_return_stop_outcome(process, reader)
+
+
+class StderrFileDescriptorCaptured:
+    """What is written on file descriptor 2, where the stop path writes its reports with os.write,
+    from now until restore()."""
+
+    def __init__(self):
+        sys.stderr.flush()
+        self.file = tempfile.TemporaryFile()
+        self.saved = os.dup(2)
+        os.dup2(self.file.fileno(), 2)
+
+    def getvalue(self):
+        self.file.seek(0)
+        return self.file.read().decode(errors="replace")
+
+    def restore(self):
+        os.dup2(self.saved, 2)
+        os.close(self.saved)
+        self.file.close()
 
 
 def check(case_name, condition, detail=""):
@@ -172,9 +191,16 @@ class FakeRunner:
         return self.behaviours[kind](command)
 
 
+STOP_OPENING = "the test run was stopped, so the step that needed it was not done."
+RERUN_LINE = "run the example command again."
+STOP_LINES_PASSED = []
+
+
 def lines_run_by(runner):
-    """The test suite run answered by runner, its whole output given line by line at its end."""
-    def lines_runner(command, cwd, line_received):
+    """The test suite run answered by runner, its whole output given line by line at its end.
+    The stop opening and rerun line it is given are kept in STOP_LINES_PASSED."""
+    def lines_runner(command, cwd, line_received, stop_opening, rerun_line):
+        STOP_LINES_PASSED.append((stop_opening, rerun_line))
         answer = runner(command, cwd=cwd)
         for line in (answer.stdout or "").splitlines(keepends=True):
             line_received(line)
@@ -371,6 +397,14 @@ def main():
           and f"#77 ({URL}) is marked ready for review." in output
           and "merge-lane-2" not in output + errors,
           (status, runner.calls, output, errors))
+    check("the ready command gives the test run its own stop opening and a rerun line naming "
+          "itself and the pull request's number, since the fix-round check runs it too",
+          STOP_LINES_PASSED[-1] == (
+              program.MESSAGE_PREFIX + "the test run was stopped, so the pull request was not "
+              "marked ready.",
+              f"to mark the pull request ready, run python3 scripts/{PROGRAM_PATH.name} 77 again, "
+              "from the pull request's checkout."),
+          STOP_LINES_PASSED[-1:])
     added = runner.commands["worktree-add"]
     scratch = added[5]
     check("the test suites run in a detached scratch worktree of the pushed nn-head-commit, with that "
@@ -503,10 +537,234 @@ def main():
              f"while not pathlib.Path({str(received)!r}).exists() and time.monotonic() < deadline:\n"
              "    time.sleep(0.01)\n"
              f"print('seen' if pathlib.Path({str(received)!r}).exists() else 'not seen')\n"
-             "sys.exit(3)\n"], scratch, first_line_marks_received)
+             "sys.exit(3)\n"], scratch, first_line_marks_received, STOP_OPENING, RERUN_LINE)
         check("each line of the test run's output is received while the run is still going, and its "
               "exit status is returned", (status, lines) == (3, ["first\n", "seen\n"]),
               (status, lines))
+
+        # A runner line that is not UTF-8 stops the run; the runner, stopped, then writes more
+        # than a pipeful, which is still read, so it ends of the SIGTERM and is not killed.
+        captured_stderr = StderrFileDescriptorCaptured()
+        try:
+            try:
+                program.run_passing_on_each_output_line(
+                    [sys.executable, "-c",
+                     "import os, signal, sys, time\n"
+                     "def stopped(*_):\n"
+                     "    sys.stdout.buffer.write(b'x' * 1000000)\n"
+                     "    sys.stdout.flush()\n"
+                     "    os._exit(0)\n"
+                     "signal.signal(signal.SIGTERM, stopped)\n"
+                     "sys.stdout.buffer.write(b'\\xff\\n')\n"
+                     "sys.stdout.flush()\n"
+                     "time.sleep(60)\n"], scratch, lambda line: None, STOP_OPENING, RERUN_LINE)
+                raised = None
+            except UnicodeDecodeError as error:
+                raised = error
+            report = captured_stderr.getvalue()
+        finally:
+            captured_stderr.restore()
+        check("after a runner line that is not UTF-8, the rest of its output is still read, so "
+              "the runner writing more than a pipeful as it stops ends of SIGTERM and no stop "
+              "report is written", raised is not None and report == "", (raised, report))
+
+        # A stop signal is sent from inside the pass-on thread, and the run waits there until the
+        # main thread has acted on it, so the stop lands at that thread's exact step.
+        def run_stopped_from_pass_on(runner_source, line_received):
+            captured_stderr = StderrFileDescriptorCaptured()
+            try:
+                with program.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
+                    try:
+                        program.run_passing_on_each_output_line(
+                            [sys.executable, "-c", runner_source], scratch, line_received,
+                            STOP_OPENING, RERUN_LINE)
+                        stop = None
+                    except SystemExit as error:
+                        stop = error.code
+                return stop, captured_stderr.getvalue()
+            finally:
+                captured_stderr.restore()
+
+        def stop_signal_sent_and_acted_on():
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(0.05)
+
+        first_line_runner = "import time\nprint('log directory line', flush=True)\ntime.sleep(60)\n"
+
+        # A stop landing just after the first line is taken to be passed on, before it is.
+        class LinesStoppedAfterFirstTaken(program.OutputLinesOfTestRunnerKeptInOrderUntilPassedOnWithWaitCondition):
+            stopped = False
+
+            def item_at(self, index):
+                line = super().item_at(index)
+                if not LinesStoppedAfterFirstTaken.stopped:
+                    LinesStoppedAfterFirstTaken.stopped = True
+                    stop_signal_sent_and_acted_on()
+                return line
+
+        taken_lines = []
+        saved_lines = program.OutputLinesOfTestRunnerKeptInOrderUntilPassedOnWithWaitCondition
+        program.OutputLinesOfTestRunnerKeptInOrderUntilPassedOnWithWaitCondition = LinesStoppedAfterFirstTaken
+        try:
+            stop, report = run_stopped_from_pass_on(first_line_runner, taken_lines.append)
+        finally:
+            program.OutputLinesOfTestRunnerKeptInOrderUntilPassedOnWithWaitCondition = saved_lines
+        check("a stop landing just after the runner's first line was taken to be passed on, "
+              "before it was, still passes that line on once",
+              stop == 128 + signal.SIGTERM and taken_lines == ["log directory line\n"]
+              and "not pass on" not in report, (stop, taken_lines, report))
+
+        # A stop landing just after a line was passed on, before that was recorded.
+        passed_lines = []
+
+        def stopped_after_passing_on(line):
+            passed_lines.append(line)
+            stop_signal_sent_and_acted_on()
+
+        stop, report = run_stopped_from_pass_on(first_line_runner, stopped_after_passing_on)
+        check("a stop landing just after a line was passed on does not pass it on again",
+              stop == 128 + signal.SIGTERM and passed_lines == ["log directory line\n"]
+              and "not pass on" not in report, (stop, passed_lines, report))
+
+        # Passing a line on fails, as on a closed stdout, just after a stop signal landed.
+        def copy_failing_after_stop(line):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(0.05)
+            raise program.StepFailed("copying the test run's output failed (closed stdout)")
+
+        stop, report = run_stopped_from_pass_on(first_line_runner, copy_failing_after_stop)
+        check("a pass-on that fails after a stop signal is reported on stderr with the lines not "
+              "passed on, and the signal's exit status is kept",
+              stop == 128 + signal.SIGTERM
+              and "Passing the test run's output on to this command's output failed (copying the "
+                  "test run's output failed (closed stdout))" in report
+              and "these lines, given here instead:\nlog directory line\n" in report,
+              (stop, report))
+
+        # A stop while passing a line on blocks on a full stdout pipe that nothing reads.
+        full_read, full_write = os.pipe()
+        os.set_blocking(full_write, False)
+        try:
+            while True:
+                os.write(full_write, b"x" * 65536)
+        except BlockingIOError:
+            pass
+        os.set_blocking(full_write, True)
+        full_stdout = os.fdopen(full_write, "w")
+        terminated = Path(scratch, "terminated")
+
+        def pass_on_to_full_stdout(line):
+            full_stdout.write(line * 100000)
+            full_stdout.flush()
+
+        timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+        started = time.monotonic()
+        timer.start()
+        try:
+            stop, report = run_stopped_from_pass_on(
+                "import os, pathlib, signal, time\n"
+                "def stop(number, frame):\n"
+                f"    pathlib.Path({str(terminated)!r}).touch()\n"
+                "    os._exit(1)\n"
+                "signal.signal(signal.SIGTERM, stop)\n"
+                "print('log directory line', flush=True)\n"
+                "time.sleep(60)\n", pass_on_to_full_stdout)
+            stop_seconds = time.monotonic() - started
+        finally:
+            timer.cancel()
+            os.close(full_read)
+        check("a stop while passing a line on blocks on a full stdout pipe still stops the runner "
+              "and ends, writing on stderr the lines not passed on",
+              stop == 128 + signal.SIGTERM and terminated.exists() and stop_seconds < 10
+              and "The stop came before this command had passed on to its output" in report
+              and "these lines, given here instead:\nlog directory line\n" in report,
+              (stop, terminated.exists(), stop_seconds, report))
+
+        # A pass-on failure with every line already passed on is still reported; a pass-on that
+        # ended has nothing to report.
+        all_passed = program.OutputLinesOfTestRunnerKeptInOrderUntilPassedOnWithWaitCondition()
+        all_passed.put("only line\n")
+        stop = SystemExit(143)
+        failed_with_none_left = program.stop_left_test_runner_output_lines_not_passed_on_stderr_report_build(
+            {"passed": 1, "end": OSError("closed")}, all_passed, stop)
+        ended_with_none_left = program.stop_left_test_runner_output_lines_not_passed_on_stderr_report_build(
+            {"passed": 1, "end": program.TEST_RUNNER_OUTPUT_END_MARKER}, all_passed, stop)
+        check("a pass-on failure with no line left says so, and a pass-on that ended reports "
+              "nothing",
+              failed_with_none_left.endswith("did not pass on any line, since none was waiting.\n")
+              and "(closed)" in failed_with_none_left and ended_with_none_left == "",
+              (failed_with_none_left, ended_with_none_left))
+
+        # A stop before the pass-on thread has started, or before it has passed anything on: the
+        # report is made from the lines counted as passed on, not from whether that thread runs.
+        none_passed = program.OutputLinesOfTestRunnerKeptInOrderUntilPassedOnWithWaitCondition()
+        none_passed.put("log directory line\n")
+        before_any_passed = program.stop_left_test_runner_output_lines_not_passed_on_stderr_report_build(
+            {"passed": 0, "end": None}, none_passed, stop)
+        check("a stop before any line was passed on reports the lines read, though the pass-on "
+              "thread never ran",
+              "these lines, given here instead:\nlog directory line\n" in before_any_passed,
+              before_any_passed)
+
+        # End to end, in a process of its own: a stop while passing a line on blocks on a full
+        # stdout pipe nobody reads, once with stderr apart and once on that same pipe (2>&1).
+        stop_driver = (
+            "import importlib.util, pathlib, sys, time\n"
+            f"spec = importlib.util.spec_from_file_location('program', {str(PROGRAM_PATH)!r})\n"
+            "program = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(program)\n"
+            "scratch = pathlib.Path(sys.argv[1])\n"
+            "def line_received(line):\n"
+            "    (scratch / 'passing').touch()\n"
+            "    sys.stdout.write(line * 100000)\n"
+            "    sys.stdout.flush()\n"
+            "with program.stop_signals_raise_system_exit_then_exit_at_once_after_cleanup():\n"
+            "    try:\n"
+            "        program.run_passing_on_each_output_line(\n"
+            "            [sys.executable, '-c', \"import time; print('log directory line', flush=True); "
+            "time.sleep(60)\"], str(scratch), line_received, 'stopped.', 'run it again.')\n"
+            "    finally:\n"
+            "        (scratch / 'cleaned-up').touch()\n")
+        for label, stderr_on_stdout in (("with stderr apart", False),
+                                        ("with stderr on the same pipe", True)):
+            with tempfile.TemporaryDirectory() as driver_scratch:
+                full_read, full_write = os.pipe()
+                os.set_blocking(full_write, False)
+                try:
+                    while True:
+                        os.write(full_write, b"x" * 65536)
+                except BlockingIOError:
+                    pass
+                os.set_blocking(full_write, True)
+                stderr_file = tempfile.TemporaryFile()
+                driver = subprocess.Popen(
+                    [sys.executable, "-c", stop_driver, driver_scratch], stdout=full_write,
+                    stderr=full_write if stderr_on_stdout else stderr_file)
+                os.close(full_write)
+                deadline = time.monotonic() + 30
+                while (not Path(driver_scratch, "passing").exists()
+                       and time.monotonic() < deadline):
+                    time.sleep(0.02)
+                time.sleep(0.3)
+                started = time.monotonic()
+                driver.send_signal(signal.SIGTERM)
+                try:
+                    status = driver.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    driver.kill()
+                    status = driver.wait()
+                seconds = time.monotonic() - started
+                os.close(full_read)
+                stderr_file.seek(0)
+                driver_errors = stderr_file.read().decode(errors="replace")
+                stderr_file.close()
+                cleaned_up = Path(driver_scratch, "cleaned-up").exists()
+            check(f"a stop while passing a line on blocks on a full stdout pipe, {label}, reaches "
+                  "the caller's cleanup and exits 143 at once",
+                  status == 128 + signal.SIGTERM and cleaned_up and seconds < 10
+                  and (stderr_on_stdout
+                       or "these lines, given here instead:\nlog directory line\n" in driver_errors),
+                  (status, cleaned_up, seconds, driver_errors))
 
         # After the runner's last line, a stop signal landing inside Popen.wait can leave its
         # waitpid lock held, so the end of the run is waited for without Popen.wait.
@@ -519,7 +777,7 @@ def main():
         try:
             status = program.run_passing_on_each_output_line(
                 [sys.executable, "-c", "import sys\nprint('last', flush=True)\nsys.exit(3)\n"],
-                scratch, lambda line: None)
+                scratch, lambda line: None, STOP_OPENING, RERUN_LINE)
         except AssertionError as error:
             status = error
         finally:
@@ -547,7 +805,8 @@ def main():
                  "signal.signal(signal.SIGTERM, stop)\n"
                  "print(os.getpid(), flush=True)\n"
                  "time.sleep(60)\n"
-                 f"pathlib.Path({str(ended)!r}).touch()\n"], scratch, stop_at_first_line)
+                 f"pathlib.Path({str(ended)!r}).touch()\n"], scratch, stop_at_first_line,
+                STOP_OPENING, RERUN_LINE)
             stopped = None
         except RuntimeError as error:
             stopped = str(error)
@@ -562,7 +821,7 @@ def main():
                 [sys.executable, "-c", "import os, signal, time; "
                                        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
                                        "print(os.getpid(), flush=True); time.sleep(60)"],
-                scratch, stop_at_first_line)
+                scratch, stop_at_first_line, STOP_OPENING, RERUN_LINE)
             stopped = None
         except RuntimeError as error:
             stopped = str(error)
@@ -580,22 +839,23 @@ def main():
                  "    sys.exit(1)\n"
                  "signal.signal(signal.SIGTERM, stop)\n"
                  "print(os.getpid(), flush=True)\n"
-                 "time.sleep(60)\n"], scratch, stop_at_first_line)
+                 "time.sleep(60)\n"], scratch, stop_at_first_line, STOP_OPENING,
+                RERUN_LINE)
         except RuntimeError:
             pass
         check("the test run is stopped with SIGTERM, on which the runner kills its suites",
               stopped_by.exists() and stopped_by.read_text() == "SIGTERM", "SIGTERM not received")
 
         def run_capturing_stderr(command, line_received):
-            errors = io.StringIO()
-            saved, sys.stderr = sys.stderr, errors
+            errors = StderrFileDescriptorCaptured()
             try:
-                program.run_passing_on_each_output_line(command, scratch, line_received)
+                program.run_passing_on_each_output_line(command, scratch, line_received, STOP_OPENING,
+                                                       RERUN_LINE)
             except RuntimeError:
                 pass
-            finally:
-                sys.stderr = saved
-            return errors.getvalue()
+            report = errors.getvalue()
+            errors.restore()
+            return report
 
         errors = run_capturing_stderr(
             [sys.executable, "-c", "import os, signal, time; "
@@ -605,10 +865,13 @@ def main():
         check("a test run killed after the grace is said on stderr, naming how to find a suite's "
               "process group it left stopped",
               "did not end within 1 s of SIGTERM and was killed" in errors
-              and f"is under {scratch}." in errors and "kill -KILL -<its pgid>" in errors, errors)
-        check("the kill report says the pull request was not marked ready, and finds a stopped "
-              "group with lsof, which the Mac has, not /proc, which it lacks",
-              "the pull request was not marked ready" in errors
+              and f"is under {scratch}." in errors and "kill -KILL -- -<its pgid>" in errors, errors)
+        check("the kill report opens with its caller's stop opening, ends with its caller's rerun "
+              "line, leaves this command's own process group out of the search, and finds a "
+              "stopped group with lsof, which the Mac has, not /proc, which it lacks",
+              errors.startswith(STOP_OPENING + " The test runner, pid ")
+              and errors.endswith(f"If none is left: {RERUN_LINE}\n")
+              and f"whose process group is not {os.getpgrp()}, the one this command and the test runner are in," in errors
               and "lsof -a -d cwd -p <pid>" in errors and "/proc" not in errors, errors)
 
         ended_on_its_own = Path(scratch, "ended_on_its_own")
@@ -651,7 +914,7 @@ def main():
         runner_process.stdout.close()
         check("a runner whose Popen waitpid lock an interrupted wait left held is still stopped, "
               "ended by its SIGTERM and not reported as killed",
-              ended and stop_result == [program.TEST_RUNNER_ENDED] and runner_process.returncode == -signal.SIGTERM,
+              ended and stop_result == [program.TEST_RUNNER_ENDED_WITHOUT_SIGKILL] and runner_process.returncode == -signal.SIGTERM,
               (ended, stop_result, runner_process.returncode))
 
         # An interrupted Popen.wait can reap the runner before recording its exit status.
@@ -691,7 +954,7 @@ def main():
             os.close(ended_read)
         check("a runner that ends of SIGTERM after the grace but before the SIGKILL is not "
               "reported as killed",
-              outcome == program.TEST_RUNNER_ENDED and late_process.returncode == 3,
+              outcome == program.TEST_RUNNER_ENDED_WITHOUT_SIGKILL and late_process.returncode == 3,
               (outcome, late_process.returncode))
 
         # A SIGKILL from outside, before the stop, ends the runner within the grace.
@@ -700,12 +963,115 @@ def main():
         os.kill(outside_killed.pid, signal.SIGKILL)
         outcome = stop_outcome_with_output_reader(outside_killed)
         outside_killed.stdout.close()
+        outside_report = program.test_runner_stop_problem_stderr_report_build(outcome, outside_killed.pid, scratch,
+                                                        STOP_OPENING, RERUN_LINE)
         check("a runner killed from outside before the grace ran out is not reported as killed "
-              "by this command",
-              outcome == program.TEST_RUNNER_ENDED
+              "by this command, and its suites' process groups are still reported as possibly "
+              "left behind",
+              outcome == program.TEST_RUNNER_KILLED_FROM_OUTSIDE
               and outside_killed.returncode == -signal.SIGKILL
-              and program.test_runner_stop_report(outcome, outside_killed.pid, scratch) == "",
-              (outcome, outside_killed.returncode))
+              and "a SIGKILL this command did not send" in outside_report
+              and "and was killed" not in outside_report
+              and "did not end within" not in outside_report
+              and f"is under {scratch}." in outside_report
+              and "kill -KILL -- -<its pgid> once" in outside_report
+              and "Then repeat the search above." in outside_report
+              and f"whose process group is not {os.getpgrp()}, the one this command and the test runner are in," in outside_report
+              and outside_report.endswith(f"If none is left: {RERUN_LINE}\n"),
+              (outcome, outside_killed.returncode, outside_report))
+
+        # A SIGKILL from outside can end the runner after the grace, just before this command's
+        # SIGKILL, which Popen.kill then does not send: the kill report searches for running
+        # process groups too, since this command cannot show its own SIGKILL ended the runner.
+        killed_read, killed_write = os.pipe()
+
+        class KilledFromOutsideJustBeforeTheKill(subprocess.Popen):
+            def kill(self):
+                os.kill(self.pid, signal.SIGKILL)
+                while os.read(killed_read, 1):
+                    pass
+                super().kill()
+
+        program.TEST_RUNNER_STOP_GRACE_SECONDS = 0.2
+        try:
+            boundary_process = KilledFromOutsideJustBeforeTheKill(
+                [sys.executable, "-c",
+                 "import signal, time\n"
+                 "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                 "print('ready', flush=True)\n"
+                 "time.sleep(60)\n"], stdout=subprocess.PIPE, text=True,
+                pass_fds=(killed_write,))
+            os.close(killed_write)
+            boundary_process.stdout.readline()
+            outcome = stop_outcome_with_output_reader(boundary_process)
+            boundary_process.stdout.close()
+        finally:
+            program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
+            os.close(killed_read)
+        boundary_report = program.test_runner_stop_problem_stderr_report_build(outcome, boundary_process.pid, scratch,
+                                                         STOP_OPENING, RERUN_LINE)
+        check("a runner a SIGKILL from outside ends just before this command's own is reported "
+              "with a search for running process groups, not only suspended ones",
+              outcome == program.TEST_RUNNER_KILLED
+              and "may still be running or suspended" in boundary_report
+              and "STAT begins with T" not in boundary_report
+              and "kill -KILL -- -<its pgid> once" in boundary_report,
+              (outcome, boundary_report))
+
+        # A runner still alive after SIGKILL keeps its stdout open, so the reader thread never
+        # reaches its end; the stop must not wait for it before the scratch worktree's cleanup.
+        held_read, held_write = os.pipe()
+
+        class StuckRunnerHoldingItsPipe:
+            pid = 424243
+            returncode = None
+
+            def __init__(self, *arguments, **keywords):
+                os.write(held_write, b"first line\n")
+                self.stdout = os.fdopen(held_read, encoding="utf-8")
+
+            def terminate(self):
+                pass
+
+            def kill(self):
+                pass
+
+            def wait(self, timeout=None):
+                raise AssertionError("waited through Popen")
+
+        def stop_at_first_line(line):
+            raise RuntimeError("stopped")
+
+        saved_popen, saved_waitpid = program.subprocess.Popen, program.os.waitpid
+        program.subprocess.Popen = StuckRunnerHoldingItsPipe
+        program.os.waitpid = lambda pid, options: (0, 0)
+        program.TEST_RUNNER_STOP_GRACE_SECONDS = 0.2
+        captured_stderr = StderrFileDescriptorCaptured()
+        stop_result = []
+
+        def run_and_record():
+            try:
+                program.run_passing_on_each_output_line(["runner"], scratch, stop_at_first_line,
+                                                       STOP_OPENING, RERUN_LINE)
+            except RuntimeError as error:
+                stop_result.append(str(error))
+
+        try:
+            stopping = threading.Thread(target=run_and_record, daemon=True)
+            stopping.start()
+            stopping.join(timeout=10)
+            stopped_in_time = not stopping.is_alive()
+            held_report = captured_stderr.getvalue()
+        finally:
+            program.subprocess.Popen, program.os.waitpid = saved_popen, saved_waitpid
+            program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
+            captured_stderr.restore()
+            os.close(held_write)
+        check("a stop whose runner is not reaped after SIGKILL and keeps its stdout open still "
+              "ends, after its report, without waiting for the pipe's end",
+              stopped_in_time and stop_result == ["stopped"]
+              and "was not seen to end" in held_report,
+              (stopped_in_time, stop_result, held_report))
 
         # A runner stuck in an uninterruptible disk wait is not reaped even after SIGKILL;
         # a process waitpid never reaps stands in for it.
@@ -730,15 +1096,16 @@ def main():
         finally:
             program.os.waitpid = saved_waitpid
             program.TEST_RUNNER_STOP_GRACE_SECONDS = saved_grace
-        report = program.test_runner_stop_report(outcome, stuck.pid, scratch)
+        report = program.test_runner_stop_problem_stderr_report_build(outcome, stuck.pid, scratch, STOP_OPENING,
+                                                 RERUN_LINE)
         check("a runner not seen to end after SIGKILL is reported as possibly still running, "
               "naming its pid, how to kill it by pid, and how to find its suites' process groups",
               outcome == program.TEST_RUNNER_NOT_CONFIRMED_ENDED
               and f"The test runner, pid {stuck.pid}, did not end within" in report
               and "was not seen to end" in report and "may still be running" in report
-              and f"run kill -KILL {stuck.pid};" in report and "this command's own" in report
-              and f"is under {scratch}." in report and "kill -KILL -<its pgid> once" in report
-              and "the pull request was not marked ready" in report
+              and f"run kill -KILL {stuck.pid};" in report and "the one this command is in" in report
+              and f"is under {scratch}." in report and "kill -KILL -- -<its pgid> once" in report
+              and report.startswith(STOP_OPENING) and report.endswith(f"If none is left: {RERUN_LINE}\n")
               and stuck.signals == ["SIGTERM", "SIGKILL"],
               (outcome, report, stuck.signals))
 
@@ -751,11 +1118,11 @@ def main():
         saved_wait = subprocess.Popen.wait
         subprocess.Popen.wait = popen_wait_blocked
         try:
-            finished = program.command_run_reaped_without_popen_wait(
+            finished = program.git_or_gh_command_run_reaping_with_os_waitpid(
                 [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr); "
                                        "sys.exit(4)"], timeout=30)
             try:
-                program.command_run_reaped_without_popen_wait(
+                program.git_or_gh_command_run_reaping_with_os_waitpid(
                     [sys.executable, "-c", "import time; time.sleep(60)"], timeout=0.3)
                 timed_out = False
             except subprocess.TimeoutExpired:
@@ -766,7 +1133,7 @@ def main():
             with program.stop_signals.stop_signals_raise_system_exit_so_cleanup_runs():
                 timer.start()
                 try:
-                    program.command_run_reaped_without_popen_wait(
+                    program.git_or_gh_command_run_reaping_with_os_waitpid(
                         ["sleep", "60"], timeout=30)
                 except BaseException as error:
                     stop_raised = type(error).__name__
@@ -777,20 +1144,37 @@ def main():
               "through Popen",
               (finished.returncode, finished.stdout, finished.stderr) == (4, "out\n", "err\n")
               and timed_out and stop_raised == "SystemExit" and stop_seconds < 10
-              and program.main.__defaults__[1] is program.command_run_reaped_without_popen_wait,
+              and program.main.__defaults__[1] is program.git_or_gh_command_run_reaping_with_os_waitpid,
               (finished, timed_out, stop_raised, stop_seconds))
 
     # Output that cannot be decoded, such as a git status path in invalid UTF-8 with
-    # core.quotePath false, must fail the step, not read as empty output.
+    # core.quotePath false, must fail the step that needs it, not read as empty output, and must
+    # not fail a step whose output is not needed, such as git worktree add with a hook that
+    # prints it.
+    not_utf8 = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'?? \\xff\\n')"]
     try:
-        program.run_command([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'?? \\xff\\n')"],
-                            program.command_run_reaped_without_popen_wait, 30, "git status",
-                            "Retry.")
+        program.run_command(not_utf8, program.git_or_gh_command_run_reaping_with_os_waitpid, 30,
+                            "git status", "Retry.")
         undecodable = "no error"
-    except UnicodeDecodeError:
-        undecodable = "UnicodeDecodeError"
-    check("a git or gh step whose output cannot be decoded fails, rather than reading as empty output",
-          undecodable == "UnicodeDecodeError", undecodable)
+    except program.StepFailed as refusal:
+        undecodable = str(refusal)
+    check("a git or gh step whose needed output cannot be decoded fails as a named step, rather "
+          "than reading as empty output",
+          undecodable.startswith("git status failed: ") and "not UTF-8" in undecodable
+          and undecodable.endswith("\nRetry."), undecodable)
+    try:
+        program.run_command(not_utf8, program.git_or_gh_command_run_reaping_with_os_waitpid, 30,
+                            "git worktree add", "Retry.", output_needed=False)
+        unneeded = "succeeded"
+    except Exception as error:  # pylint: disable=broad-except
+        unneeded = repr(error)
+    check("a step whose output is not needed succeeds though its output is not UTF-8",
+          unneeded == "succeeded", unneeded)
+    errors_not_utf8 = program.git_or_gh_command_run_reaping_with_os_waitpid(
+        [sys.executable, "-c", "import sys; sys.stderr.buffer.write(b'bad \\xff'); sys.exit(1)"],
+        30)
+    check("a step's stderr that is not UTF-8 is still quoted, with the bad bytes replaced",
+          errors_not_utf8.stderr == "bad \ufffd", errors_not_utf8.stderr)
 
     # A stop signal landing just after the child starts must still kill it, so a gh pr ready
     # cannot go on after this command has exited. A SystemExit raised at the first step after
@@ -812,7 +1196,7 @@ def main():
         program.process_ended_within, threading.Thread.start = ended_within_stopped_first, start_stopped
         try:
             try:
-                program.command_run_reaped_without_popen_wait(
+                program.git_or_gh_command_run_reaping_with_os_waitpid(
                     [sys.executable, "-c", "import sys, time; time.sleep(1); "
                                            "open(sys.argv[1], 'w').close()", str(marker)], timeout=30)
                 stop_raised = None
@@ -824,39 +1208,36 @@ def main():
         check("a stop signal landing just after a git or gh step's child starts kills the child",
               stop_raised == "SystemExit" and not marker.exists(), (stop_raised, marker.exists()))
 
-    # A stop signal landing after the test runner starts, while its output reader is being made
-    # or started, must still stop the runner and leave the stop's own exit, not a join's
-    # RuntimeError. A SystemExit raised there stands in for that signal.
+    # A stop signal landing after the test runner starts, while its output reader or its pass-on
+    # thread is being started, must still stop the runner and leave the stop's own exit, not a
+    # join's RuntimeError. A SystemExit raised there stands in for that signal.
     runner_source = ("import sys, time; print('started', flush=True); time.sleep(1); "
                      "open(sys.argv[1], 'w').close()")
-    saved_queue, saved_start = queue.SimpleQueue, threading.Thread.start
-    for place in ("while its output queue is made", "while its output reader starts"):
+    saved_start = threading.Thread.start
+    for place, stopped_call in (("while its output reader starts", 1),
+                                ("while its pass-on thread starts", 2)):
         with tempfile.TemporaryDirectory() as scratch:
             marker = Path(scratch) / "runner-went-on"
-            stopped_once = []
+            calls = []
 
-            def stop_first_call(real):
-                def call(*arguments, **options):
-                    if not stopped_once:
-                        stopped_once.append(True)
-                        raise SystemExit(143)
-                    return real(*arguments, **options)
-                return call
+            def start_stopped_at_call(thread):
+                calls.append(thread)
+                if len(calls) == stopped_call:
+                    raise SystemExit(143)
+                return saved_start(thread)
 
-            if place.startswith("while its output queue"):
-                queue.SimpleQueue = stop_first_call(saved_queue)
-            else:
-                threading.Thread.start = stop_first_call(saved_start)
+            threading.Thread.start = start_stopped_at_call
             errors = io.StringIO()
             saved_stderr, sys.stderr = sys.stderr, errors
             try:
                 program.run_passing_on_each_output_line(
-                    [sys.executable, "-c", runner_source, str(marker)], scratch, lambda line: None)
+                    [sys.executable, "-c", runner_source, str(marker)], scratch, lambda line: None,
+                    STOP_OPENING, RERUN_LINE)
                 stop_raised = None
             except BaseException as error:
                 stop_raised = type(error).__name__
             finally:
-                queue.SimpleQueue, threading.Thread.start = saved_queue, saved_start
+                threading.Thread.start = saved_start
                 sys.stderr = saved_stderr
             time.sleep(2)
             check(f"a stop signal landing after the test runner starts, {place}, stops the runner "
@@ -873,12 +1254,12 @@ def main():
     unmarked = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                                 stdout=subprocess.PIPE, text=True)
     try:
-        outcome = program.test_runner_stop_outcome(unmarked, ReaderNotYetMarkedStarted())
+        outcome = program.stop_test_runner_by_sigterm_then_sigkill_after_grace_and_return_stop_outcome(unmarked, ReaderNotYetMarkedStarted())
     finally:
         unmarked.stdout.close()
     check("stopping the test runner when its reader is running but not yet marked started "
           "ends the runner without raising",
-          outcome == program.TEST_RUNNER_ENDED and unmarked.returncode is not None,
+          outcome == program.TEST_RUNNER_ENDED_WITHOUT_SIGKILL and unmarked.returncode is not None,
           (outcome, unmarked.returncode))
 
     # The runner's output reader failing to start for another reason, as when no thread can be
@@ -894,7 +1275,8 @@ def main():
         saved_stderr, sys.stderr = sys.stderr, errors
         try:
             program.run_passing_on_each_output_line(
-                [sys.executable, "-c", runner_source, str(marker)], scratch, lambda line: None)
+                [sys.executable, "-c", runner_source, str(marker)], scratch, lambda line: None,
+                STOP_OPENING, RERUN_LINE)
             raised = None
         except BaseException as error:
             raised = type(error).__name__
