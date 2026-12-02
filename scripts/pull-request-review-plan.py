@@ -322,9 +322,10 @@ class BashGuardHooksDispatcherGuardListUnreadableAtRevision(ReviewPlanRefusal):
         # A program that imports the planner shows this text, so its next step names the planner, never
         # the importing program's own command line.
         super().__init__(
-            f"{self.reason}\nTo learn who fixes it, and to try again once it is fixed: run "
+            f"{self.reason}\nTo learn who fixes the list: run "
             f"`{shlex.join(['python3', str(Path(__file__).resolve()), '--pull-request'])} <the pull request's number> "
-            f"--repository {shlex.quote(str(Path(repository).resolve()))}`.")
+            f"--repository {shlex.quote(str(Path(repository).resolve()))}`; its refusal names who fixes it.\n"
+            "Once the list is fixed: run that command again.")
 
 
 class RefusingArgumentParser(argparse.ArgumentParser):
@@ -710,17 +711,23 @@ def pull_request_review_plan_refusal_message_for_unreadable_bash_guard_hooks_dis
         _, main_problem = bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision(
             error.repository, "refs/remotes/origin/main")
     except ReviewPlanRefusal as main_read_failure:
-        main_problem = str(main_read_failure)
+        # A failed read says nothing about main's list, so no one is sent to fix it.
+        return (f"{error.reason}\n"
+                f"Whether origin/main's copy of {list_path} can be read could not be checked, because git failed: "
+                f"{main_read_failure}\n"
+                f"Once git can read origin/main: run `{rerun}` again; that run names who fixes the list.")
     if main_problem is not None:
         next_step = (
-            f"origin/main's copy of {list_path} cannot be read either ({main_problem}), so no Bash guard runs.\n"
-            "Send agent-controls-master, which owns the Bash guards, an agent message holding this whole message.\n"
-            f"Once its fix is on origin/main and in the pull request's branch: run `{rerun}` again.")
+            f"origin/main's copy of {list_path} cannot be read either ({main_problem}), so the Bash guard hooks "
+            "dispatcher on origin/main runs no Bash guard.\n"
+            "Send agent-controls-master, which owns the Bash guards, an agent message with SendMessage holding this "
+            "whole message.\n"
+            f"Once its fix is on origin/main, and main is merged into the pull request's branch: run `{rerun}` again.")
     else:
         next_step = (
             f"origin/main's copy of {list_path} can be read, so only the pull request's branch holds this list.\n"
-            "Send the pull request's author an agent message holding this whole message; the author fixes that file, "
-            "or merges main on the pull request's branch.\n"
+            "Send the pull request's author an agent message with SendMessage holding this whole message, asking the "
+            "author to fix that file, or to merge main on the pull request's branch.\n"
             f"Once the author has pushed the new head: run `{rerun}` again.")
     return f"{error.reason}\n{next_step}"
 
@@ -1104,9 +1111,19 @@ def plan_entries_missing_fast_read_command(plan):
 
 
 def review_plan_rerun_command_line(arguments):
-    """This run's command line for its one pull request, as json_rerun_command_line's docstring says, keeping --json."""
-    words = shlex.split(json_rerun_command_line(arguments))
-    return shlex.join(words if arguments.json else [word for word in words if word != "--json"])
+    """This run's command line for its one pull request, with --json and --brief-skeleton as this run had them,
+    since the refusal it is printed in comes before any skeleton is written. Every path is absolute, so the
+    command runs from any directory."""
+    words = ["python3", str(Path(__file__).resolve()),
+             "--pull-request", str(arguments.pull_request), "--repository", str(arguments.repository.resolve()),
+             "--github-repository", arguments.github_repository]
+    if arguments.json:
+        words.append("--json")
+    if arguments.brief_skeleton is not None:
+        words += ["--brief-skeleton", str(arguments.brief_skeleton.resolve())]
+    words += ["--overview-write-architecture-overview-claim-check-report-directory",
+              str(arguments.overview_write_architecture_overview_claim_check_report_directory.resolve())]
+    return shlex.join(words)
 
 
 def json_rerun_command_line(arguments):

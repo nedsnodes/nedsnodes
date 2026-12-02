@@ -11,6 +11,7 @@ Run: python3 scripts/pull-request-review-plan-test.py
 Prints one line per case and exits non-zero if any case fails.
 """
 
+import argparse
 import contextlib
 import importlib.util
 import io
@@ -739,8 +740,8 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
               "agent-controls-master only",
               result.returncode == 1 and list_path in result.stderr and main_head in result.stderr
               and expected in result.stderr and "Traceback" not in result.stderr
-              and "Send agent-controls-master, which owns the Bash guards, an agent message holding this whole "
-                  "message." in result.stderr.splitlines()
+              and "Send agent-controls-master, which owns the Bash guards, an agent message with SendMessage holding "
+                  "this whole message." in result.stderr.splitlines()
               and "author" not in result.stderr and "run `" in result.stderr,
               (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
 
@@ -753,8 +754,8 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
     check("only the head's guard list is unreadable: the refusal names the head and sends it to the pull request's "
           "author only",
           result.returncode == 1 and head in result.stderr and "holds the entry" in result.stderr
-          and "Send the pull request's author an agent message holding this whole message; the author fixes that "
-              "file, or merges main on the pull request's branch." in result.stderr.splitlines()
+          and "Send the pull request's author an agent message with SendMessage holding this whole message, asking "
+              "the author to fix that file, or to merge main on the pull request's branch." in result.stderr.splitlines()
           and "agent-controls-master" not in result.stderr and "Traceback" not in result.stderr,
           (result.returncode, result.stdout[-300:], result.stderr[-1500:]))
 
@@ -838,10 +839,34 @@ def run_bash_guard_hooks_dispatcher_guard_list_cases(fixture):
     finally:
         review_plan_module.bash_guard_hooks_dispatcher_guard_paths_or_problem_at_revision = real_reader
     check("an unreadable guard list raises its typed refusal without reading origin/main, so a failing read there "
-          "cannot stop the whole-pull-request fallback; the planner's refusal then names that failure",
+          "cannot stop the whole-pull-request fallback; the planner's refusal then names that failure, says main's "
+          "list could not be checked, and sends no one to fix the list",
           isinstance(raised, review_plan_module.BashGuardHooksDispatcherGuardListUnreadableAtRevision)
-          and "injected git failure" in message and "agent-controls-master" in message,
+          and "injected git failure" in message and "could not be checked" in message
+          and "agent-controls-master" not in message and "author" not in message
+          and "runs no Bash guard" not in message,
           (type(raised).__name__, str(raised), message))
+
+    def rerun_arguments(**overrides):
+        values = {"pull_request": 7, "repository": Path("relative-checkout"), "github_repository": "owner/name",
+                  "json": False, "brief_skeleton": Path("relative-skeleton.md"),
+                  "overview_write_architecture_overview_claim_check_report_directory": Path("reports")}
+        return argparse.Namespace(**{**values, **overrides})
+
+    for name, arguments, wants_json in (
+            ("a run with --brief-skeleton", rerun_arguments(), False),
+            ("a --json run with --brief-skeleton", rerun_arguments(json=True), True)):
+        words = shlex.split(review_plan_module.review_plan_rerun_command_line(arguments))
+        check(f"the guard-list refusal's rerun line for {name} runs the planner by its absolute path, keeps "
+              "--brief-skeleton, and keeps --json only when the run had it",
+              words[1] == str(REVIEW_PLAN_SCRIPT.resolve()) and Path(words[1]).is_absolute()
+              and "--brief-skeleton" in words
+              and words[words.index("--brief-skeleton") + 1] == str(Path("relative-skeleton.md").resolve())
+              and ("--json" in words) == wants_json,
+              words)
+    words = shlex.split(review_plan_module.review_plan_rerun_command_line(rerun_arguments(brief_skeleton=None)))
+    check("the guard-list refusal's rerun line for a run without --brief-skeleton names none",
+          "--brief-skeleton" not in words, words)
 
     merge_queue_program = REVIEW_PLAN_SCRIPT.with_name(
         "merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py")
