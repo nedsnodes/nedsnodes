@@ -276,6 +276,13 @@ class GeminiTaskTests(unittest.TestCase):
                 self.assertIn("deadline passed", result.stderr)
                 self.assert_process_dies(int(self.child.read_text()))
 
+    def test_a_stat_read_that_finds_the_process_gone_counts_as_dead(self):
+        for error in (FileNotFoundError, ProcessLookupError):
+            # sys.platform is set so the /proc branch, the one injected into, also runs on macOS.
+            with self.subTest(error=error.__name__), patch.object(sys, "platform", "linux"), \
+                    patch.object(Path, "read_text", side_effect=error):
+                self.assert_process_dies(os.getpid(), timeout=1)
+
     def assert_process_dies(self, pid, timeout=10):
         # SIGKILL takes effect asynchronously; under load the child can still be running
         # when the launcher returns. Linux can keep a dead orphan as a zombie until PID 1 reaps it.
@@ -285,7 +292,8 @@ class GeminiTaskTests(unittest.TestCase):
             if sys.platform.startswith("linux"):
                 try:
                     last = Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][0]
-                except FileNotFoundError:
+                # The second when the process is reaped between the open and the read.
+                except (FileNotFoundError, ProcessLookupError):
                     return
                 if last == "Z":
                     return
