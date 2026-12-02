@@ -57,8 +57,10 @@ Options that widen what Codex may do, each off by default:
                           ends with a list of them.
 
 --deadline-minutes bounds the whole run: the --prefetch-github commands and
-Codex together. A deadline longer than the selector's millisecond timeout can
-hold, about 24 days, is not handled: writing the brief to Codex's stdin then
+Codex together. A deadline longer than about 24 days is not handled on
+Python builds whose poll timeout is a signed 32-bit number of
+milliseconds: a --prefetch-github command or the writing of the brief to
+Codex's stdin, whichever is given a remaining time over that limit, then
 raises OverflowError.
 
 --resume <session-id> sends the brief as a follow-up to that Codex session.
