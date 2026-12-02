@@ -1391,25 +1391,30 @@ def after_merge_test_run_command_build(compared_with, merge_commit_first_parent)
 
 def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_text):
     """Return the command that tests main by hand as the after-merge test run would, before the
-    program could check whether the recorded suite selection main commit is an ancestor of the merge
-    commit: the command makes that check,
+    program could read the merge commit's test runner or check whether the recorded suite
+    selection main commit is an ancestor of the merge commit: the command makes both checks,
     because a recovery printed before the merge commit is fetched cannot."""
-    first_parent = f"{merge_commit_text}^1"
-    without_it = after_merge_test_run_command_build(
-        after_merge_test_run_suite_selection_commits_choose(None, head_tested, head_commit),
-        first_parent)
-    path = after_merge_test_run_suite_selection_main_commit_file()
-    try:
-        commit = path.read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        return without_it
-    if len(commit) != 40 or any(character not in "0123456789abcdef" for character in commit):
-        return without_it
-    with_it = after_merge_test_run_command_build(
-        after_merge_test_run_suite_selection_commits_choose(commit, head_tested, head_commit),
-        first_parent)
-    return (f"if git merge-base --is-ancestor {commit} {merge_commit_text}; then "
-            f"{with_it}; else {without_it}; fi")
+    def command(first_parent):
+        without_it = after_merge_test_run_command_build(
+            after_merge_test_run_suite_selection_commits_choose(None, head_tested, head_commit),
+            first_parent)
+        path = after_merge_test_run_suite_selection_main_commit_file()
+        try:
+            commit = path.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            return without_it
+        if len(commit) != 40 or any(character not in "0123456789abcdef" for character in commit):
+            return without_it
+        with_it = after_merge_test_run_command_build(
+            after_merge_test_run_suite_selection_commits_choose(commit, head_tested, head_commit),
+            first_parent)
+        return (f"if git merge-base --is-ancestor {commit} {merge_commit_text}; then "
+                f"{with_it}; else {without_it}; fi")
+
+    marker = shlex.quote(
+        TEST_RUNNER_SOURCE_TEXT_WHOSE_PRESENCE_SHOWS_THE_RUNNER_ACCEPTS_THE_EVERY_SUITE_RUNS_ONLY_WHEN_OPTION)
+    return (f"if grep -qF -- {marker} scripts/run-all-test-suites.py; then "
+            f"{command(f'{merge_commit_text}^1')}; else {command(None)}; fi")
 
 
 def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_path):
