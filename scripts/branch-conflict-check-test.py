@@ -171,7 +171,12 @@ def fake_runner(*, resolves=True, base_resolves=None, head_resolves=None,
                 return gh_base_status, (gh_base or "")
             if not gh_queue:
                 return 1, ""
-            return gh_queue.pop(0)
+            status, value, *changed = gh_queue.pop(0)
+            if status != 0:
+                return status, value
+            answer = {"mergeable": value, "headRefOid": gh_head, "baseRefName": gh_base}
+            answer.update(*changed)
+            return status, json.dumps(answer)
         raise AssertionError("unexpected command: %r" % (command,))
 
     return runner
@@ -182,7 +187,8 @@ def mergeability_reads(log):
 
     Counted apart from the headRefOid read, which is a gh call too.
     """
-    return sum(1 for c in log if c[:2] == ["gh", "pr"] and "mergeable" in c)
+    return sum(1 for c in log if c[:2] == ["gh", "pr"]
+               and any("mergeable" in argument.split(",") for argument in c))
 
 
 def run(runner, pull_request=None, reads=3, sleeps=None, fetch=True,
@@ -862,7 +868,8 @@ def gh_calls(log):
 
 
 def gh_reads_of(log, field):
-    return sum(1 for c in log if c[:2] == ["gh", "pr"] and field in c)
+    return sum(1 for c in log if c[:2] == ["gh", "pr"]
+               and any(field in argument.split(",") for argument in c))
 
 
 # Axis A absent: no --pull-request. GitHub is never asked, and the output is
@@ -935,6 +942,37 @@ for github_name, gh_results, by_git, reads_taken, sleeps_taken in MATCHED_HEAD_C
              gh_reads_of(log, "mergeable") == reads_taken)
         case(label + ": %d sleep(s) between reads" % sleeps_taken,
              len(sleeps) == sleeps_taken)
+
+# The pull request is retargeted, or pushed to, after the base read and
+# while GitHub still answers UNKNOWN: the later answer is about another merge,
+# so it never overrules git, and the read says so.
+for what, changed in (("retargeted to release", {"baseRefName": "release"}),
+                      ("pushed to", {"headRefOid": OTHER_COMMIT})):
+    verdict = CHECK.github_verdict_for_base(
+        353, RESOLVED_HEAD, "origin/main", "main", [],
+        fake_runner(gh_results=[(0, "UNKNOWN"), (0, "CONFLICTING", changed)]),
+        sleep=lambda _s: None, reads=3, sleep_seconds=0)
+    case("a pull request %s between mergeability reads gets no GitHub verdict, "
+         "not the CONFLICTING about the other merge" % what,
+         verdict == (CHECK.GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS, 2))
+    for git_name, merge_status, git_exit in GIT_ANSWERS:
+        status, lines = run(
+            fake_runner(merge_tree_status=merge_status,
+                        gh_results=[(0, "UNKNOWN"), (0, "CONFLICTING", changed)]),
+            pull_request=353, reads=3)
+        label = "a pull request %s between mergeability reads, git %s" % (what, git_name)
+        case(label + ": the exit is git's", status == git_exit)
+        case(label + ": the whole output",
+             lines == verdict_block(git_exit, pull_request=353) + [
+                 "GITHUB: not consulted -- pull request 353's head or base "
+                 "branch changed while GitHub was read, so its mergeability "
+                 "is about another merge -- git's answer stands"])
+for what, answer in (("not JSON", (0, "MERGEABLE")),
+                     ("JSON without the head", (0, '{"mergeable": "MERGEABLE", "baseRefName": "main"}'))):
+    verdict = CHECK.github_mergeable(353, RESOLVED_HEAD, "main", lambda _command: answer,
+                                     sleep=lambda _s: None, reads=3, sleep_seconds=0)
+    case("a mergeability read gh answers with %s is a failed read" % what,
+         verdict == (None, 1))
 
 # Axis A different -- the case the user ruled on 2026-09-23 (walk item 3): the
 # commit checked is not the pull request's pushed head, as after a hand merge
@@ -1549,7 +1587,11 @@ by_head = json.loads(os.environ.get("STUB_GH_NUMBER_BY_HEAD", "{}"))
 if "--head" in sys.argv and sys.argv[sys.argv.index("--head") + 1] in by_head:
     print(by_head[sys.argv[sys.argv.index("--head") + 1]])
     sys.exit(0)
-print(os.environ.get("STUB_GH_" + field.upper(), ""))
+fields = field.split(",")
+if len(fields) > 1:
+    print(json.dumps({name: os.environ.get("STUB_GH_" + name.upper(), "") for name in fields}))
+else:
+    print(os.environ.get("STUB_GH_" + field.upper(), ""))
 '''
 
 
@@ -2590,7 +2632,8 @@ case("one --pull-request with --head is still allowed", status == 0 and asked ==
 # Plain `gh pr view <n>` prints no mergeability field, so nothing may key on it.
 source = (HERE / "branch-conflict-check.py").read_text()
 case("the program never asks gh for mergeability without --json",
-     '"--json", "mergeable"' in source)
+     '"--json", GITHUB_MERGEABLE_READ_FIELDS' in source
+     and CHECK.GITHUB_MERGEABLE_READ_FIELDS.split(",")[0] == "mergeable")
 
 print("%d case(s), %d failed" % (case_count, len(failures)))
 sys.exit(1 if failures else 0)

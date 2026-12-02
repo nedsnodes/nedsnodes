@@ -144,8 +144,7 @@ GitHub decides the merge, and git merge-tree follows a rename that GitHub does
 not, so a head git merges cleanly can still conflict on GitHub. GitHub's
 mergeable is read in the call that reads the head, and read again only for an
 open pull request in which git merge-tree finds no conflict; for a closed or
-merged pull request
-the result follows GitHub's first answer. When git merge-tree cannot compute
+merged pull request GitHub is not read again. When git merge-tree cannot compute
 the merged tree, the result is GitHub's alone. For a pull request whose base
 branch is not main, GitHub's mergeable is about that branch, so the result is
 git merge-tree's alone, and UNREADABLE when git merge-tree cannot compute it.
@@ -1157,19 +1156,16 @@ def posting_rule_and_reason_for_author(author):
     return "a normal review", None
 
 
-def pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(number, github_repository, head, base_branch):
-    """Return (0, GitHub's mergeable) for `head` into `base_branch`, or (1, "") when gh fails or the head or base moved."""
-    try:
-        pull_request = read_github_json_or_refuse(
-            ["pr", "view", str(number), "--repo", github_repository, "--json", GITHUB_PULL_REQUEST_FIELDS],
-            lambda payload: github_pull_request_has_expected_shape(payload) and payload["number"] == number)
-    except ReviewPlanRefusal:
-        return 1, ""
-    # A mergeable read for a newer head would be a verdict about a head this plan does not review.
-    # A retargeted pull request's mergeable is about its new base, not the base the plan reviews.
-    if pull_request["headRefOid"] != head or pull_request["baseRefName"] != base_branch:
-        return 1, ""
-    return 0, pull_request["mergeable"]
+def github_mergeable_reread_runner_bound_to_repository_factory(github_repository):
+    """Return a runner for branch_conflict_check.github_mergeable that runs its gh read in `github_repository`."""
+    def runner(command):
+        try:
+            result = subprocess.run([*command, "--repo", github_repository], capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return 1, ""
+        return result.returncode, result.stdout.strip()
+    return runner
 
 
 def merged_tree_against_origin_main(repository, pull_request, read_mergeable_again, sleep=time.sleep):
@@ -1194,15 +1190,17 @@ def merged_tree_against_origin_main(repository, pull_request, read_mergeable_aga
     else:
         mergeable = "MERGEABLE" if merged_tree["error"] is None else None
     if mergeable == "UNKNOWN" and pull_request["state"] == "OPEN" and not merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]:
-        first_read_answers = [(0, mergeable)]
+        first_read_answers = [(0, json.dumps({field: pull_request[field]
+                                              for field in branch_conflict_check.GITHUB_MERGEABLE_READ_FIELDS.split(",")}))]
 
-        def first_read_then_read_again(_command):
-            return first_read_answers.pop() if first_read_answers else read_mergeable_again()
+        def first_read_then_read_again(command):
+            return first_read_answers.pop() if first_read_answers else read_mergeable_again(command)
         mergeable, _reads = branch_conflict_check.github_mergeable(
-            pull_request["number"], runner=first_read_then_read_again, sleep=sleep)
+            pull_request["number"], head, pull_request["baseRefName"], runner=first_read_then_read_again, sleep=sleep)
     merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD] = (
         "CONFLICT" if merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]
-        else "UNREADABLE" if mergeable is None else GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT[mergeable])
+        else "UNREADABLE" if mergeable in (None, branch_conflict_check.GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS)
+        else GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT[mergeable])
     return merged_tree
 
 
@@ -1442,8 +1440,7 @@ def compute_pull_request_review_plan(arguments):
         "head": head, "base_branch": base_branch, "diff_base": diff_base, "diff_base_reason": diff_base_reason,
         "merge_base": merge_base, "origin_main": origin_main, "base_branch_behind_github_warning": warning,
         "merged_tree": merged_tree_against_origin_main(
-            repository, pull_request, lambda: pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(
-                number, github_repository, head, pull_request["baseRefName"])),
+            repository, pull_request, github_mergeable_reread_runner_bound_to_repository_factory(github_repository)),
         "author": pull_request["author"]["login"],
         "posting_rule": posting_rule, "posting_rule_reason": posting_reason, "tier": tier, "tier_decided_by": tier_reason,
         "round": len(earlier_heads) + 1 + sum(replaced["reviewed_heads"] for replaced in replaced_pull_requests),
