@@ -26,8 +26,9 @@ only when that task cannot be written. The program records the task's id in `fai
 that task, never the rest of the list, so a task file it did not write that cannot be read delays nothing. When an
 agent has marked that task completed or deleted it, the next failed count writes a new one. The first run that makes
 the count marks that task completed, before it writes the count's user-alert. When `failed-count-task.json` cannot be
-read, as when it is empty or is a directory, a failed count writes a new task and records that task's id in its place,
-and a count that is made writes its user-alert and names the file, since it cannot tell which task to mark completed.
+read, as when it is empty, a failed count writes a new task and records that task's id in its place, and a count that
+is made writes its user-alert and names the file, since it cannot tell which task to mark completed. When it is a
+directory, the id cannot be recorded either, so every failed count writes another task until the directory is removed.
 When the task file it names cannot be read, a failed count keeps the recorded id and writes no new task, since that
 task may still be open.
 
@@ -127,7 +128,11 @@ def failed_count_task_open(task_id):
     task_file = failed_count_task_file(task_id)
     if not task_file.is_file():
         return None
-    task = json.loads(task_file.read_text(encoding="utf-8"))
+    try:
+        text = task_file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    task = json.loads(text)
     return None if task.get("status") == "completed" else task
 
 

@@ -178,8 +178,7 @@ with tempfile.TemporaryDirectory() as scratch:
     except OSError as error:
         raised = error
     check("a high-water mark that is not UTF-8 raises OSError, keeps the mark and writes no task",
-          raised is not None and not isinstance(raised, UnicodeDecodeError)
-          and (undecodable_mark / ".highwatermark").read_bytes() == b"\xff\xfe7"
+          raised is not None and (undecodable_mark / ".highwatermark").read_bytes() == b"\xff\xfe7"
           and sorted(path.name for path in undecodable_mark.iterdir()) == [".highwatermark"],
           (raised, sorted(path.name for path in undecodable_mark.iterdir())))
 
