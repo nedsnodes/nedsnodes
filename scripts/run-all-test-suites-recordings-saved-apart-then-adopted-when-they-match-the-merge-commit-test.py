@@ -79,6 +79,29 @@ sys.exit(program.main())
 STRACE_UNUSABLE_DRIVER = STRACE_ANSWER_DRIVER_TEMPLATE.replace("ANSWER", "None")
 STRACE_USABLE_DRIVER = STRACE_ANSWER_DRIVER_TEMPLATE.replace("ANSWER", repr("/usr/bin/strace"))
 
+# Runs the runner with every listing under UNREADABLE refused, as an unreadable directory
+# refuses it; mode bits would not, for a process that reads through them, such as root's.
+LISTING_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE = r'''
+import importlib.util, os, sys
+program_path, *arguments = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
+program = importlib.util.module_from_spec(spec)
+sys.argv = [program_path, *arguments]
+spec.loader.exec_module(program)
+unreadable = os.path.realpath(UNREADABLE)
+real_listdir = os.listdir
+
+def listdir_refusing_under_unreadable(path="."):
+    resolved = os.path.realpath(path)
+    if resolved == unreadable or resolved.startswith(unreadable + os.sep):
+        print(f"injected listing refusal: {path}", file=sys.stderr)
+        raise PermissionError(13, "Permission denied", str(path))
+    return real_listdir(path)
+
+os.listdir = listdir_refusing_under_unreadable
+sys.exit(program.main(arguments))
+'''
+
 # Runs the runner with its save failing and, right after the run reads a recording, another
 # run's save replacing that file.
 SAVE_FAILS_AFTER_ANOTHER_RUN_SAVES_DRIVER = r'''
@@ -449,18 +472,17 @@ def head_test_runs_while_the_after_merge_test_run_runs():
               f"the store's reason",
               selection_line(result) == store_reason, selection_line(result))
 
-    for name, read_only, prepare, restore in (
-            ("missing", "no-such-directory", lambda: None, lambda: None),
-            ("unreadable", "after-merge", lambda: where.chmod(0o000), lambda: where.chmod(0o755))):
-        prepare()
-        try:
-            result = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
-                                 read_only=read_only)
-        finally:
-            restore()
+    for name, read_only, driver, refusal in (
+            ("missing", "no-such-directory", None, ""),
+            ("unreadable", "after-merge",
+             LISTING_REFUSED_UNDER_DIRECTORY_DRIVER_TEMPLATE.replace("UNREADABLE", repr(str(where))),
+             "injected listing refusal: ")):
+        result = scratch.run(a_checkout, since=m1, save_to="pr-a-recordings",
+                             read_only=read_only, driver=driver)
         check(f"a read-only directory that is {name} leaves the selection as the store makes "
               f"it, and the run passes",
-              selection_line(result) == store_reason and result.returncode == 0,
+              selection_line(result) == store_reason and result.returncode == 0
+              and refusal in result.stderr,
               selection_line(result) + result.stderr)
     check("a missing read-only directory is not made",
           not (scratch.root / "no-such-directory").exists())
