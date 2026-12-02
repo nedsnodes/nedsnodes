@@ -1,0 +1,5 @@
+{
+  "astra": "gpt-6.2-astra",
+  "opus": "claude-opus-5-5",
+  "fable": "claude-fable-5-2"
+}

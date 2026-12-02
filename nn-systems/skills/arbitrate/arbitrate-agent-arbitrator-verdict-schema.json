@@ -1,0 +1,75 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["points"],
+  "properties": {
+    "points": {
+      "description": "One entry for each point given, every one once.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "verdict", "evidence"],
+        "properties": {
+          "id": {
+            "description": "The id of the point, as the points file gives it.",
+            "type": "string",
+            "minLength": 1
+          },
+          "verdict": {
+            "description": "side-a when side a's answer is right, side-b when side b's answer is right, side-c when you propose an answer better than both, needs-the-user when neither answer is satisfactory or the sources do not settle the point and you have no better answer to propose. A side-c or needs-the-user point goes to the user, who decides it.",
+            "type": "string",
+            "enum": ["side-a", "side-b", "side-c", "needs-the-user"]
+          },
+          "evidence": {
+            "description": "What the verdict rests on: each source named by its path and line, and what it shows.",
+            "type": "string",
+            "minLength": 1
+          },
+          "side_c_agent_arbitrator_own_answer": {
+            "description": "With side-c only: your own answer to the point's question, side c, which the user may choose instead of side a's or side b's.",
+            "type": "string",
+            "minLength": 1
+          },
+          "side_c_better_than_side_a_answer_because": {
+            "description": "With side-c only: why your answer is better than side a's.",
+            "type": "string",
+            "minLength": 1
+          },
+          "side_c_better_than_side_b_answer_because": {
+            "description": "With side-c only: why your answer is better than side b's.",
+            "type": "string",
+            "minLength": 1
+          },
+          "side_c_answer_drawbacks": {
+            "description": "With side-c only: what speaks against your answer.",
+            "type": "string",
+            "minLength": 1
+          },
+          "needs_the_user_because_neither_answer_satisfies_or_sources_do_not_settle_point": {
+            "description": "With needs-the-user only: why neither side's answer is satisfactory, or why the sources do not settle the point.",
+            "type": "string",
+            "minLength": 1
+          },
+          "no_side_c_answer_because": {
+            "description": "With needs-the-user only: why you propose no answer of your own.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allOf": [
+          {
+            "if": {"required": ["verdict"], "properties": {"verdict": {"enum": ["side-c"]}}},
+            "then": {"required": ["side_c_agent_arbitrator_own_answer", "side_c_better_than_side_a_answer_because",
+                                  "side_c_better_than_side_b_answer_because", "side_c_answer_drawbacks"]}
+          },
+          {
+            "if": {"required": ["verdict"], "properties": {"verdict": {"enum": ["needs-the-user"]}}},
+            "then": {"required": ["needs_the_user_because_neither_answer_satisfies_or_sources_do_not_settle_point",
+                                  "no_side_c_answer_because"]}
+          }
+        ]
+      }
+    }
+  }
+}
