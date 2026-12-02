@@ -141,8 +141,8 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
     running_lock = threading.Lock()
     running = {}
     stopping = threading.Event()
-    # Held while a stop is set, and by a worker from its last look at the stop until its child is in
-    # `running`, so that no child starts once the stop is set.
+    # Held by a worker from its last look at the stop until its child is in `running`, so that the stop path,
+    # which takes it after setting the stop, waits out a launch already under way.
     stop_or_launch_lock = threading.Lock()
     killed_by_signal = set()
     killed_after_cleanup_wait = set()
@@ -234,9 +234,12 @@ def each_input_run_at_once_as_own_process_output_under_input_name_header_and_hig
                 result_print(next_to_print)
                 next_to_print += 1
         except BaseException as error:
-            # Set before running_lock is taken, so that a worker waiting for it starts no child.
+            # Set before either lock is taken, so that no worker that looks again under the launch lock starts a
+            # child; the launch lock is then taken only to wait out a launch already under way, whose child is in
+            # `running` once it is released and is stopped below.
+            stopping.set()
             with stop_or_launch_lock:
-                stopping.set()
+                pass
             with running_lock:
                 began_before_stop = range(next_input[0])
                 told_to_stop = set(running)

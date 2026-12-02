@@ -24,6 +24,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -517,7 +518,9 @@ plan = json.loads""", 1), encoding="utf-8")
         [sys.executable, str(parent_program), str(MODULE_PATH), json.dumps({
             "commands": {str(path): [sys.executable, "-c", ignores_stop, str(path)] for path in ignoring_pid_files},
             "at_most_at_once": 2})],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
+        # A suite run under nohup or `trap '' HUP` would pass SIGHUP on ignored, and the second stop would do nothing.
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
     deadline = time.monotonic() + CHILD_WAIT_SECONDS
     while not all(path.exists() for path in ignoring_pid_files) and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -645,14 +648,17 @@ plan = json.loads""", 1), encoding="utf-8")
           and "SIGKILL" not in ended_after_timeout.stderr
           and f"{header('b')}\nb first\nb second\n" in ended_after_timeout.stdout, ended_after_timeout)
 
-    # The stop comes after a's worker has made its last check for a stop but before it calls Popen; the
-    # Popen wrapper sends the stop and waits up to two seconds for the runner to set it before going on.
-    stop_before_popen_program = scratch / "stop-before-popen-parent.py"
-    stop_before_popen_launched = scratch / "stop-before-popen-a-launched"
-    stop_before_popen_program.write_text(PARENT.replace("plan = json.loads", """
+    # The stop comes while a worker is in its Popen, past its last check for a stop and holding the launch
+    # lock, and the other worker waits to launch its input. The Popen wrapper sends the stop and waits up to
+    # two seconds for the runner to set it before going on, so the stop is set while that launch is under
+    # way; the waiting worker must then start no child, and the child launched must be stopped.
+    stop_during_popen_program = scratch / "stop-during-popen-parent.py"
+    stop_during_popen_program.write_text(PARENT.replace("plan = json.loads", """
 import atexit, os, signal, threading, time
-stop_set_before_popen = []
-atexit.register(lambda: print(f"stop set before a's Popen: {stop_set_before_popen}", file=sys.stderr, flush=True))
+stop_set_during_popen = []
+launched = []
+atexit.register(lambda: print(f"stop set during the first Popen: {stop_set_during_popen}; launched: {launched}",
+                              file=sys.stderr, flush=True))
 stop_signalled = [False]
 stopping_seen = threading.Event()
 real_set = threading.Event.set
@@ -662,25 +668,30 @@ def event_set(self):
         real_set(stopping_seen)
 threading.Event.set = event_set
 real_popen = many_inputs.subprocess.Popen
-class StopBeforePopen(real_popen):
+class StopDuringFirstPopen(real_popen):
     def __init__(self, command, *arguments, **keywords):
-        if command[-1] == "a":
+        if not stop_signalled[0]:
             stop_signalled[0] = True
             os.kill(os.getpid(), signal.SIGTERM)
             stopping_seen.wait(2)
-            stop_set_before_popen.append(stopping_seen.is_set())
+            stop_set_during_popen.append(stopping_seen.is_set())
         super().__init__(command, *arguments, **keywords)
-many_inputs.subprocess.Popen = StopBeforePopen
+        launched.append(command[-1])
+many_inputs.subprocess.Popen = StopDuringFirstPopen
 plan = json.loads""", 1), encoding="utf-8")
-    stop_before_popen = subprocess.run(
-        [sys.executable, str(stop_before_popen_program), str(MODULE_PATH), json.dumps({"commands": {
-            "a": child("a", 0, own_file=stop_before_popen_launched, wait_for=scratch / "never") + ["a"],
-            "b": child("b", 0)}, "at_most_at_once": 1})],
+    stop_during_popen = subprocess.run(
+        [sys.executable, str(stop_during_popen_program), str(MODULE_PATH), json.dumps({"commands": {
+            value: child(value, 0, wait_for=scratch / "never") + [value] for value in ("a", "b")},
+            "at_most_at_once": 2})],
         capture_output=True, text=True, env=environment, timeout=120)
-    check("at once, a stop that comes after a worker's last check for a stop and before its Popen is set only "
-          "once that child has started and can be stopped, so no child starts once the stop is set",
-          stop_before_popen.returncode == 128 + signal.SIGTERM
-          and "stop set before a's Popen: [False]" in stop_before_popen.stderr, stop_before_popen)
+    first_launched = re.search(r"launched: \['(\w)'\]", stop_during_popen.stderr)
+    other = {"a": "b", "b": "a"}.get(first_launched.group(1)) if first_launched else None
+    check("at once, a stop that comes while one worker launches its input is set at once, the other worker "
+          "then starts no child, and the child launched is stopped",
+          stop_during_popen.returncode == 128 + signal.SIGTERM
+          and "stop set during the first Popen: [True]" in stop_during_popen.stderr
+          and other is not None and f"Never started: --item {other}.\n" in stop_during_popen.stderr,
+          stop_during_popen)
 
     for at_most_at_once in (0, -1):
         # In a process of its own, because a runner that starts no worker waits for ever.
