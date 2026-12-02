@@ -169,6 +169,20 @@ with tempfile.TemporaryDirectory() as scratch:
           raised is not None and sorted(path.name for path in unwritable_mark.iterdir())
           == [".highwatermark"], (raised, sorted(path.name for path in unwritable_mark.iterdir())))
 
+    undecodable_mark = root / "undecodable-mark"
+    undecodable_mark.mkdir()
+    (undecodable_mark / ".highwatermark").write_bytes(b"\xff\xfe7")
+    try:
+        write(undecodable_mark, "subject", "description")
+        raised = None
+    except OSError as error:
+        raised = error
+    check("a high-water mark that is not UTF-8 raises OSError, keeps the mark and writes no task",
+          raised is not None and not isinstance(raised, UnicodeDecodeError)
+          and (undecodable_mark / ".highwatermark").read_bytes() == b"\xff\xfe7"
+          and sorted(path.name for path in undecodable_mark.iterdir()) == [".highwatermark"],
+          (raised, sorted(path.name for path in undecodable_mark.iterdir())))
+
     linked_then_failed = root / "linked-then-failed"
     linked_then_failed.mkdir()
     (linked_then_failed / ".highwatermark").mkdir()

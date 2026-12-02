@@ -48,7 +48,10 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
         if TASK_FILE_NAME_PATTERN.fullmatch(path.name):
             highest = max(highest, int(path.stem))
     mark_path = list_directory / TASK_HIGH_WATER_MARK_FILE_NAME
-    mark = mark_path.read_text(encoding="utf-8").strip() if mark_path.is_file() else ""
+    try:
+        mark = mark_path.read_text(encoding="utf-8").strip() if mark_path.is_file() else ""
+    except UnicodeDecodeError as error:
+        raise OSError(f"the task list's {mark_path} is not UTF-8 text: {error}") from error
     if mark.isdigit():
         highest = max(highest, int(mark))
     task_id = highest + 1
