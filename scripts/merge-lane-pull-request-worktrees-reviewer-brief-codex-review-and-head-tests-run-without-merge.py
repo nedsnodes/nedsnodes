@@ -40,7 +40,11 @@ tier of this round: its delta tier when it says the round is reviewed by its
 new commits alone and its earlier reviewed head is the commit this run's Codex
 review starts from, its tier otherwise. At no-reviewer-tier, steps 3 and 5
 are skipped, and the output says so, because that tier calls for no
-reviewer; step 4, the head test run, still runs.
+reviewer; step 4, the head test run, still runs. The plan's
+merged_tree.merge_into_main_conflict_check_result must be CLEAN: on CONFLICT
+no step runs, because GitHub refuses to merge the head, so its author merges
+main in first and the new head is reviewed; on UNKNOWN or UNREADABLE no step
+runs, and the output says to run this again in a minute.
 
 Runs at the same time need separate --review-tools-worktree-at-main
 worktrees: each run checks its worktree out at main, and moving a worktree
@@ -91,7 +95,8 @@ not fetch, read or check out a commit, the brief
 specifications file is unreadable, lacks a field, has a claude_reviewer that
 is not true or false, or disagrees with the
 commits, the filled-in copy could not be written, or the review plan exited
-other than 0 or 3, printed no tier, or planned another head, named on stdout.
+other than 0 or 3, printed no tier, planned another head, or gave a
+merge_into_main_conflict_check_result other than CLEAN, named on stdout.
 """
 
 import argparse
@@ -112,6 +117,7 @@ CLAUDE_REVIEWER_STEP = "merge-lane-pull-request-claude-reviewer-headless-run-and
 STEPS = (WORKTREES_REBUILD_STEP, REVIEWER_BRIEF_STEP, CODEX_REVIEW_STEP, HEAD_TEST_RUN_STEP,
          CLAUDE_REVIEWER_STEP)
 REVIEW_PLAN_SCRIPT = "pull-request-review-plan.py"
+MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD = "merge_into_main_conflict_check_result"
 # pull-request-review-plan.py's exit 3 still prints the whole plan.
 REVIEW_PLAN_PRINTED_EXIT_CODES = (0, 3)
 TRACEBACK_HEADER = "Traceback (most recent call last):"
@@ -298,7 +304,8 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
 
     `delta_base` is the commit this run's Codex review starts from when it reviews the
     round's new commits alone, else None. The plan's delta tier is this round's only when
-    the plan's earlier reviewed head is that same commit; a plan for another head refuses.
+    the plan's earlier reviewed head is that same commit; a plan for another head refuses,
+    and so does a plan whose merge_into_main_conflict_check_result is not CLEAN.
     """
     command = [sys.executable, str(checkout / "scripts" / REVIEW_PLAN_SCRIPT),
                "--pull-request", str(number), "--repository", str(checkout), "--json"]
@@ -362,7 +369,47 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
         raise RefusedBeforeAnyStep(
             f"{what_ran}, but its plan's tier field for this round holds {tier!r}, not a tier "
             f"name such as {NO_REVIEWER_TIER!r}, so this round's review tier is not known.")
+    merged_tree = plan.get("merged_tree")
+    conflict_check_result = (merged_tree.get(MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD)
+                             if isinstance(merged_tree, dict) else None)
+    head_merges_refusal = head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_result)
+    if head_merges_refusal:
+        raise head_merges_refusal
     return tier
+
+
+def head_does_not_merge_cleanly_refusal(number, head_commit, conflict_check_result):
+    """Return the refusal for a plan whose merged_tree.merge_into_main_conflict_check_result is not CLEAN, else None."""
+    field = f"merged_tree.{MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD}"
+    if conflict_check_result == "CLEAN":
+        return None
+    if conflict_check_result == "CONFLICT":
+        return RefusedBeforeAnyStep(
+            f"the review plan's {field} is CONFLICT: pull request {number}'s head {head_commit} "
+            f"conflicts with main, by git merge-tree or by GitHub, and GitHub refuses to merge it, "
+            f"so a review of this head could never merge.",
+            instruction=f"Tell the pull request's author agent-seat, as you do for a merge-batch "
+                        f"hold, that pull request {number} conflicts with main: its author merges "
+                        f"main in and pushes, and the new nn-head-commit is then reviewed.")
+    if conflict_check_result in ("UNKNOWN", "UNREADABLE"):
+        why = ("GitHub had not yet worked out whether the head merges into main"
+               if conflict_check_result == "UNKNOWN" else
+               "gh failed while it read GitHub's answer again, or the head moved between reads")
+        return RefusedBeforeAnyStep(
+            f"the review plan's {field} is {conflict_check_result}: {why}, so it is not known "
+            f"whether pull request {number}'s head {head_commit} merges into main.",
+            instruction=f"Run this program again in a minute with the same arguments; this "
+                        f"cause usually passes.\n"
+                        f"If it refuses this way three times in a row, tell the user this text: "
+                        f"\"On {socket.gethostname()}, the review of pull request {number} cannot "
+                        f"start: three tries a minute apart could not learn from GitHub whether "
+                        f"its head merges into main ({conflict_check_result}).\"\n"
+                        f"If you are a subagent, pass that text to the agent that dispatched you "
+                        f"instead of telling the user.")
+    return RefusedBeforeAnyStep(
+        f"the review plan's {field} holds {conflict_check_result!r}, not one of CLEAN, "
+        f"CONFLICT, UNKNOWN or UNREADABLE, so it is not known whether pull request {number}'s "
+        f"head {head_commit} merges into main.")
 
 
 def step_command(step, arguments, step_arguments):

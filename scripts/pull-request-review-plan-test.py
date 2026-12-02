@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest.mock
 from pathlib import Path
 
 # Importing these files must not create files in the real checkout either.
@@ -56,7 +57,15 @@ control_directory = pathlib.Path(os.environ[{CONTROL_DIRECTORY_VARIABLE!r}])
 arguments = sys.argv[1:]
 with (control_directory / "calls.jsonl").open("a", encoding="utf-8") as call_log:
     call_log.write(json.dumps(arguments) + "\\n")
-# A replaced pull request's answers sit in files named for its number.
+# A replaced pull request's answers sit in files named for its number. Answers listed in
+# pull-request-answers-in-order.json are given first, one per read of the pull request.
+answers_in_order = control_directory / "pull-request-answers-in-order.json"
+if arguments[:2] == ["pr", "view"] and answers_in_order.exists() and json.loads(answers_in_order.read_text()):
+    answers = json.loads(answers_in_order.read_text())
+    answers_in_order.write_text(json.dumps(answers[1:]))
+    sys.stdout.write(answers[0]["stdout"])
+    sys.stderr.write(answers[0].get("stderr", ""))
+    sys.exit(answers[0].get("exit_code", 0))
 if arguments[:2] == ["pr", "view"]:
     control_name = "pull-request.json"
     if (control_directory / f"pull-request-{{arguments[2]}}.json").exists():
@@ -175,6 +184,10 @@ class ReviewPlanTemporaryRepositoryFixture:
         self.git_command("commit", "-q", "-m", message)
         return self.git_command("rev-parse", "HEAD")
 
+    def commit_fixture_changes_allowing_empty(self, message):
+        self.git_command("commit", "-q", "--allow-empty", "-m", message)
+        return self.git_command("rev-parse", "HEAD")
+
     def reset_fixture_to_base(self):
         self.git_command("checkout", "-q", "--detach", self.base_head)
         self.git_command("reset", "--hard", self.base_head)
@@ -189,13 +202,11 @@ class ReviewPlanTemporaryRepositoryFixture:
 
     def configure_github_answers(self, head, *, author="someone-else", reviews=None, comments=None,
                                  live_base=None, state="OPEN", merge_commit=None, base_branch="main",
-                                 description="Plain description."):
-        self.set_github_response("pull-request.json", {
-            "number": FIXTURE_PULL_REQUEST_NUMBER, "title": "Compute a review plan",
-            "url": "https://github.com/fixture-owner/fixture-repository/pull/852",
-            "state": state, "author": {"login": author}, "headRefOid": head,
-            "baseRefName": base_branch, "mergeCommit": {"oid": merge_commit} if merge_commit else None,
-            "body": description})
+                                 description="Plain description.", mergeable="MERGEABLE"):
+        self.set_github_response("pull-request.json", fixture_pull_request(
+            head, author=author, state=state, merge_commit=merge_commit, base_branch=base_branch,
+            description=description, mergeable=mergeable))
+        (self.control_directory / "pull-request-answers-in-order.json").unlink(missing_ok=True)
         self.set_github_response("reviews.json", reviews if reviews is not None else [[]])
         self.set_github_response("comments.json", comments if comments is not None else [[]])
         self.set_github_response("branch.json", {"commit": {"sha": live_base or self.base_head}})
@@ -232,6 +243,15 @@ class ReviewPlanTemporaryRepositoryFixture:
         head = self.commit_fixture_changes("change " + path)
         self.configure_github_answers(head, description=description)
         return self.read_review_plan()
+
+
+def fixture_pull_request(head, *, author="someone-else", state="OPEN", merge_commit=None, base_branch="main",
+                         description="Plain description.", mergeable="MERGEABLE"):
+    return {"number": FIXTURE_PULL_REQUEST_NUMBER, "title": "Compute a review plan",
+            "url": "https://github.com/fixture-owner/fixture-repository/pull/852",
+            "state": state, "author": {"login": author}, "headRefOid": head,
+            "baseRefName": base_branch, "mergeCommit": {"oid": merge_commit} if merge_commit else None,
+            "body": description, "mergeable": mergeable}
 
 
 def fixture_review(review_id, head, *, state="COMMENTED", submitted_at="2026-01-01T00:00:00Z"):
@@ -1522,7 +1542,7 @@ def run_refusal_and_call_shape_cases(fixture):
     prefix = f"repos/{FIXTURE_GITHUB_REPOSITORY}"
     accepted_calls = [
         ["pr", "view", str(FIXTURE_PULL_REQUEST_NUMBER), "--repo", FIXTURE_GITHUB_REPOSITORY,
-         "--json", "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body"],
+         "--json", "number,title,url,state,author,headRefOid,baseRefName,mergeCommit,body,mergeable"],
         ["api", "--paginate", "--slurp", f"{prefix}/pulls/{FIXTURE_PULL_REQUEST_NUMBER}/reviews"],
         ["api", "--paginate", "--slurp", f"{prefix}/pulls/{FIXTURE_PULL_REQUEST_NUMBER}/comments"],
         *[["api", f"{prefix}/branches/{base}"] for base in ("main", "topic-base", "topic%2Fbase")],
@@ -1790,6 +1810,111 @@ def run_architecture_overview_checked_against_commit_cases(fixture):
     fixture.reset_fixture_to_base()
 
 
+def pull_request_reads_logged(fixture):
+    calls = [json.loads(line) for line in (fixture.control_directory / "calls.jsonl").read_text().splitlines()]
+    return [call for call in calls if call[:2] == ["pr", "view"]]
+
+
+def run_merge_into_main_conflict_check_result_cases(fixture):
+    result_field = review_plan_module.MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD
+    full_read = ["pr", "view", str(FIXTURE_PULL_REQUEST_NUMBER), "--repo", FIXTURE_GITHUB_REPOSITORY,
+                 "--json", review_plan_module.GITHUB_PULL_REQUEST_FIELDS]
+    fixture.reset_fixture_to_base()
+    fixture.write_fixture_file("scripts/example-program.py", BASELINE_FILE_CONTENTS["scripts/example-program.py"].replace('"old"', '"edited by the pull request"'))
+    head = fixture.commit_fixture_changes("edit a file main renames")
+    fixture.git_command("checkout", "-q", "--detach", fixture.base_head)
+    fixture.git_command("mv", "scripts/example-program.py", "scripts/example_program.py")
+    main_head = fixture.commit_fixture_changes("rename the file on main")
+    fixture.git_command("update-ref", "refs/remotes/origin/main", main_head)
+
+    fixture.configure_github_answers(head, live_base=main_head)
+    plan = fixture.read_review_plan()
+    check("a head git merges cleanly and GitHub reports MERGEABLE gets CLEAN",
+          plan["merged_tree"][result_field] == "CLEAN" and not plan["merged_tree"]["conflicting_paths"], plan["merged_tree"])
+
+    fixture.configure_github_answers(head, live_base=main_head, mergeable="CONFLICTING")
+    plan = fixture.read_review_plan()
+    check("a head git merges cleanly across main's rename but GitHub reports CONFLICTING gets CONFLICT",
+          plan["merged_tree"][result_field] == "CONFLICT" and not plan["merged_tree"]["conflicting_paths"], plan["merged_tree"])
+    text = fixture.run_review_plan(json_output=False).stdout
+    check("the text plan's merged tree line shows the result and GitHub's answer before git's",
+          f"merged tree: CONFLICT: GitHub reports CONFLICTING; git merge-tree merges cleanly into tree {plan['merged_tree']['tree']}\n" in text, text)
+
+    (fixture.control_directory / "calls.jsonl").unlink(missing_ok=True)
+    fixture.configure_github_answers(head, live_base=main_head, mergeable="UNKNOWN")
+    (fixture.control_directory / "pull-request-answers-in-order.json").write_text(json.dumps([
+        {"stdout": json.dumps(fixture_pull_request(head, mergeable="UNKNOWN"))},
+        {"stdout": json.dumps(fixture_pull_request(head, mergeable="CONFLICTING"))}]))
+    plan = fixture.read_review_plan()
+    reads = pull_request_reads_logged(fixture)
+    check("an open pull request whose first read is UNKNOWN is read again, whole, until GitHub answers",
+          plan["merged_tree"][result_field] == "CONFLICT" and reads == [full_read] * 2, f"{plan['merged_tree']} {reads}")
+
+    fixture.reset_fixture_to_base()
+    fixture.write_fixture_file("conflicting-example.txt", "pull request\n")
+    conflicting_head = fixture.commit_fixture_changes("pull request conflict")
+    fixture.git_command("checkout", "-q", "--detach", fixture.base_head)
+    fixture.write_fixture_file("conflicting-example.txt", "main\n")
+    conflicting_main = fixture.commit_fixture_changes("main conflict")
+    fixture.git_command("update-ref", "refs/remotes/origin/main", conflicting_main)
+    (fixture.control_directory / "calls.jsonl").unlink(missing_ok=True)
+    fixture.configure_github_answers(conflicting_head, live_base=conflicting_main, mergeable="UNKNOWN")
+    plan = fixture.read_review_plan()
+    reads = pull_request_reads_logged(fixture)
+    check("a head git merge-tree finds conflicting gets CONFLICT without reading GitHub again",
+          plan["merged_tree"][result_field] == "CONFLICT" and reads == [full_read], f"{plan['merged_tree']} {reads}")
+
+    fixture.reset_fixture_to_base()
+    (fixture.control_directory / "calls.jsonl").unlink(missing_ok=True)
+    fixture.configure_github_answers(fixture.base_head, state="CLOSED", mergeable="UNKNOWN")
+    plan = fixture.read_review_plan()
+    reads = pull_request_reads_logged(fixture)
+    check("a pull request that is not open keeps GitHub's first answer, UNKNOWN, and is not read again",
+          plan["merged_tree"][result_field] == "UNKNOWN" and reads == [full_read], f"{plan['merged_tree']} {reads}")
+
+    fixture.reset_fixture_to_base()
+    fixture.configure_github_answers(fixture.base_head, mergeable="SOMETHING-NEW")
+    result = fixture.run_review_plan()
+    check("a mergeable answer other than MERGEABLE, CONFLICTING or UNKNOWN is refused as unexpected JSON",
+          refusal_has_expected_prefix(result) and "unexpected JSON" in result.stderr, result.stderr)
+
+    open_unknown = fixture_pull_request(fixture.base_head, mergeable="UNKNOWN")
+    unknown_reads = review_plan_module.branch_conflict_check.GITHUB_UNKNOWN_READS
+    for case, answers, expected_result, expected_reads in (
+            ("UNKNOWN, then MERGEABLE, gets CLEAN", [(0, "MERGEABLE")], "CLEAN", 2),
+            ("UNKNOWN that stays UNKNOWN gets UNKNOWN after github_mergeable's reads",
+             [(0, "UNKNOWN")] * unknown_reads, "UNKNOWN", unknown_reads),
+            ("UNKNOWN, then a failing gh, gets UNREADABLE", [(1, "")], "UNREADABLE", 2)):
+        remaining = list(answers)
+        reads_again, sleeps = [], []
+
+        def read_mergeable_again():
+            reads_again.append(1)
+            return remaining.pop(0)
+        merged_tree = review_plan_module.merged_tree_against_origin_main(
+            fixture.repository, open_unknown, read_mergeable_again, sleep=sleeps.append)
+        check("an open pull request git merges cleanly whose first read is " + case,
+              merged_tree[result_field] == expected_result and len(reads_again) + 1 == expected_reads
+              and len(sleeps) == expected_reads - 1, f"{merged_tree} reads again {len(reads_again)} sleeps {sleeps}")
+
+    fixture.reset_fixture_to_base()
+    moved_head = fixture.commit_fixture_changes_allowing_empty("a newer head")
+    with unittest.mock.patch.dict(os.environ, fixture.environment):
+        for case, response, expected in (
+                ("gives GitHub's mergeable for the same head",
+                 fixture_pull_request(fixture.base_head, mergeable="MERGEABLE"), (0, "MERGEABLE")),
+                ("fails when the head moved, so no answer is about a head the plan does not review",
+                 fixture_pull_request(moved_head, mergeable="MERGEABLE"), (1, ""))):
+            fixture.set_github_response("pull-request.json", response)
+            answer = review_plan_module.pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(
+                FIXTURE_PULL_REQUEST_NUMBER, FIXTURE_GITHUB_REPOSITORY, fixture.base_head)
+            check("a read of the pull request again " + case, answer == expected, answer)
+        fixture.set_github_response("pull-request.json", stdout="", exit_code=1, stderr="HTTP 502\n")
+        answer = review_plan_module.pull_request_github_mergeable_one_read_for_reviewed_head_or_failure_status(
+            FIXTURE_PULL_REQUEST_NUMBER, FIXTURE_GITHUB_REPOSITORY, fixture.base_head)
+        check("a read of the pull request again fails when gh fails", answer == (1, ""), answer)
+
+
 def main():
     start_time = time.monotonic()
     run_unit_cases()
@@ -1808,6 +1933,7 @@ def main():
         run_git_failure_cases(fixture)
         run_architecture_overview_claim_check_cases(fixture)
         run_architecture_overview_checked_against_commit_cases(fixture)
+        run_merge_into_main_conflict_check_result_cases(fixture)
     print(f"{len(CHECK_FAILURE_NAMES)} failed; elapsed {time.monotonic() - start_time:.2f}s")
     return 1 if CHECK_FAILURE_NAMES else 0
 
