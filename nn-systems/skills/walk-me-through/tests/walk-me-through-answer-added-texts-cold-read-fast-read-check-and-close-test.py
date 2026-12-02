@@ -7242,7 +7242,11 @@ def test_already_decided_takes_a_ruling_90_days_old_and_a_standing_document_at_a
     for citation, why in ((f"walk x's minutes, item 3, approved {days_ago(90)}T02:33:42Z", "dated 90 days ago"),
                           (f"GHI-MD 2118 line 63, the user {days_ago(400)}", "in a GHI-MD, dated 400 days ago"),
                           (f"`docs/nedsnodes-wiki/nedsnodes-glossary.md` line 12, the user {days_ago(400)}",
-                           "at a line of a wiki page, dated 400 days ago")):
+                           "at a line of a wiki page, dated 400 days ago"),
+                          (f"docs/agents/pr-reviewer.prompt.md line 22, the user {days_ago(400)}",
+                           "at a line of a reusable-prompt named .prompt.md, dated 400 days ago"),
+                          ("docs/agents/pr-reviewer.prompt.md line 22",
+                           "at a line of a reusable-prompt named .prompt.md, undated")):
         case = Case(next_to_present="item 3 of 9")
         checked = case.run("check", "--already-decided", citation)
         check(f"check --already-decided takes a ruling {why}",

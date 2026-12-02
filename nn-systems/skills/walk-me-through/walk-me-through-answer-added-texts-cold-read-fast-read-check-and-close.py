@@ -1864,9 +1864,16 @@ ITEM_READ_NOT_RUN = ("{item}: no new cold-read-fast-read: your changes since its
                      "number, path, file or program name, link, or line holding \"Recommendation:\", "
                      "\"The alternative:\" or `#case_against`.")
 RULING_DAYS_APPLIED = 90
+REUSABLE_PROMPT_FILE = (REPOSITORY_TOP / "nn-systems" / "general-tools"
+                        / "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common.py")
+# The reusable-prompt endings come from the recognizer, so a renamed prompt file stays a standing document.
 STANDING_DOCUMENT_PLACE_CITED = re.compile(
     r"(?:GHI-MD\s*\d+|[\w./-]*(?:CLAUDE|AGENTS|SKILL)\.md|docs/nedsnodes-wiki/[\w./&-]+|docs/issues/[\w./-]+"
-    r"|[\w./-]*design\.md|[\w./-]+-instructions\.md)`?(?:'s)?,?\s+(?:at\s+)?(?:lines?\s+\d+|section\b)")
+    r"|[\w./-]*design\.md|[\w./-]+(?:"
+    + "|".join(re.escape(suffix) for suffix in load_module(
+        "reusable_prompt_file_recognized_by_name_ending_and_not_ghi_md__common",
+        REUSABLE_PROMPT_FILE).REUSABLE_PROMPT_SUFFIXES)
+    + r"))`?(?:'s)?,?\s+(?:at\s+)?(?:lines?\s+\d+|section\b)")
 # A standing document named inside the user's quoted words is not what the citation cites.
 QUOTATION = re.compile(r'"[^"]*"|“[^”]*”')
 # A date glued to a hyphen, a letter or a slash is part of a name, such as a walk-minutes file's.
