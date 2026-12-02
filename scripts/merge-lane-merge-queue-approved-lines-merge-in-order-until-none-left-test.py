@@ -67,8 +67,10 @@ for call, lines in state.get("gh_queue_appends", {}).items():
             queue.writelines(line + "\n" for line in lines)
 if argv[:2] == ["pr", "view"]:
     print(json.dumps(state["prs"][argv[2]]))
-elif argv[:2] == ["pr", "list"] and "--label" in argv:
-    print(json.dumps([{"number": n} for n in state.get("high_priority", [])]))
+elif argv[:2] == ["pr", "list"] and "--head" not in argv:
+    print(json.dumps([{"number": int(n), "labels": [{"name": "high-priority"}] if int(n) in state.get("high_priority", []) else [],
+                       "baseRefName": entry.get("baseRefName", "main"), "headRefName": entry.get("headRefName", f"branch-{n}")}
+                      for n, entry in state["prs"].items() if entry.get("state", "OPEN") == "OPEN"]))
 elif argv[:2] == ["pr", "list"]:
     branch = argv[argv.index("--head") + 1]
     print(json.dumps([{"number": n} for n in state.get("branches", {}).get(branch, [])]))
@@ -602,6 +604,12 @@ def merge_order_cases(scratch):
     check("pull requests labeled high-priority merge first, oldest first, even before a "
           "prose-only one", merged_order(case) == [11, 12, 10], merged_order(case))
 
+    case = Case(scratch, "stacked-base-of-high-priority-first", [approved(11, B), approved(10, A)],
+                {"10": pr(A), "11": pr(B), "12": pr(C, base="branch-10")}, high_priority=[12])
+    case.run("merge-batch-run-in-queue-order")
+    check("a pull request that a high-priority one is stacked on merges first, as if labeled",
+          merged_order(case) == [10, 11], merged_order(case))
+
     case = Case(scratch, "prose-only-before-code", [approved(10, A), approved(11, B), approved(12, C)],
                 {"10": pr(A), "11": pr(B), "12": pr(C)}, prose_only_heads={B, C})
     case.run("merge-batch-run-in-queue-order")
@@ -702,7 +710,7 @@ def merge_order_cases(scratch):
           f"{exit_code}\n{stopped}")
 
     case = Case(scratch, "label-read-fails", [approved(10, A), approved(11, B)],
-                {"10": pr(A), "11": pr(B)}, gh_fails=["pr list --repo nedsnodes/nedsnodes --label"])
+                {"10": pr(A), "11": pr(B)}, gh_fails=["pr list --repo nedsnodes/nedsnodes --state open"])
     case.run("merge-batch-run-in-queue-order")
     check("a failed read of the high-priority label stops the merge batch, quoting gh's error",
           case.merge_calls() == [] and "gh pr list --repo exited 1: HTTP 502" in (
@@ -860,7 +868,7 @@ def stopping_cases(scratch):
           len(case.gh_calls("pr view 10")) == 2, case.gh_calls("pr view 10"))
 
     for what, read in (("a pull request's state", "pr view 10"),
-                       ("the high-priority list", "pr list --repo nedsnodes/nedsnodes --label"),
+                       ("the high-priority list", "pr list --repo nedsnodes/nedsnodes --state open"),
                        ("a merge base", f"api repos/nedsnodes/nedsnodes/compare/main...{A}")):
         case = Case(scratch, f"read-fails-once-{what.replace(' ', '-')}", [approved(10, A), approved(11, B)],
                     {"10": pr(A), "11": pr(B)}, prose_only_heads={A, B}, gh_fails_once=[read])

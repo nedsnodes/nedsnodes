@@ -580,11 +580,11 @@ def review(state, head_sha, body=""):
 
 def assignable(number, created_at="2026-11-24T00:00:00Z", head_sha="a", reviews=(), draft=False,
                author="nedlern", base_branch="main", head_branch=None, first_commit_author_name=None,
-               mac_claude_reviews=()):
+               mac_claude_reviews=(), labels=(), ready_at=None):
     """A pull request as fetch_open_pull_requests returns it."""
     return {"number": number, "head_sha": head_sha * 40, "title": f"title {number}",
             "is_draft": draft, "author": author, "first_commit_author_name": first_commit_author_name,
-            "created_at": created_at,
+            "created_at": created_at, "labels": set(labels), "ready_at": ready_at or created_at,
             "base_branch": base_branch, "head_branch": head_branch or f"branch-{number}",
             "reviews": list(reviews), "mac_claude_reviews": list(mac_claude_reviews)}
 
@@ -740,6 +740,65 @@ def run_merge_lane_pull_request_review_assignment_unit_cases():
         path.chmod(0o600)
         check("an unreadable assignment file is refused, naming the error",
               "cannot be read" in outcome and "Permission denied" in outcome, outcome)
+
+
+def run_next_pull_request_input_unit_cases():
+    node = pull_request_node(70, "a" * 40)
+    node.update(labels={"nodes": [{"name": "high-priority"}]},
+                readyForReview={"nodes": [{"createdAt": "2026-11-30T00:00:00Z"}]})
+    read, reason = watcher_module.pull_request_from_node(node)
+    check("a pull request's labels and the time it was first marked ready are read",
+          reason is None and read["labels"] == {"high-priority"} and read["ready_at"] == "2026-11-30T00:00:00Z",
+          (read, reason))
+    read, reason = watcher_module.pull_request_from_node(pull_request_node(71, "a" * 40))
+    check("a pull request with no labels or ready time read counts as ready when opened, with no labels, and "
+          "the poll does not fail",
+          reason is None and read["labels"] == set() and read["ready_at"] == "2026-11-24T00:00:00Z", (read, reason))
+
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        checkout = scratch / "checkout"
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+        subprocess.run(["git", "-C", str(checkout), "-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit",
+                        "-q", "--allow-empty", "-m", "head"], check=True)
+        head = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"], check=True, capture_output=True,
+                              text=True).stdout.strip()
+        with_head = dict(assignable(72), head_sha=head)
+        fake_plan = scratch / "fake-plan.py"
+        saved = (watcher_module.WATCHER_CHECKOUT, watcher_module.PULL_REQUEST_REVIEW_PLAN_PROGRAM,
+                 os.environ.get("GIT_AUTHOR_NAME"))
+        watcher_module.WATCHER_CHECKOUT, watcher_module.PULL_REQUEST_REVIEW_PLAN_PROGRAM = checkout, fake_plan
+        # The plan must run without it, or it would run this program again.
+        os.environ["GIT_AUTHOR_NAME"] = "merge-lane-1"
+        try:
+            for exit_status, expected in ((0, None), (3, None), (4, "pull-request-review-plan: rule 4 refuses it")):
+                fake_plan.write_text("import os, sys\n"
+                                     "sys.stderr.write('pull-request-review-plan: rule 4 refuses it\\n')\n"
+                                     f"sys.exit(9 if 'GIT_AUTHOR_NAME' in os.environ else {exit_status})\n",
+                                     encoding="utf-8")
+                got = watcher_module.pull_request_review_plan_content_refusal_reason(with_head, "nedsnodes/nedsnodes")
+                check(f"a plan run without GIT_AUTHOR_NAME that exits {exit_status} gives "
+                      f"{'its refusal' if expected else 'no refusal'}", got == expected, got)
+            fake_plan.write_text("import sys\nsys.stderr.write('gh: not logged in\\n')\nsys.exit(1)\n", encoding="utf-8")
+            try:
+                watcher_module.pull_request_review_plan_content_refusal_reason(with_head, "nedsnodes/nedsnodes")
+                check("a plan that exits 1 raises NextPullRequestUnreadable, quoting its error", False)
+            except watcher_module.NextPullRequestUnreadable as error:
+                check("a plan that exits 1 raises NextPullRequestUnreadable, quoting its error",
+                      "exited 1" in str(error) and "not logged in" in str(error), error)
+            try:
+                watcher_module.pull_request_review_plan_content_refusal_reason(
+                    dict(with_head, head_sha="f" * 40), "nedsnodes/nedsnodes")
+                check("an nn-head-commit the checkout lacks and cannot fetch raises NextPullRequestUnreadable", False)
+            except watcher_module.NextPullRequestUnreadable as error:
+                check("an nn-head-commit the checkout lacks and cannot fetch raises NextPullRequestUnreadable, "
+                      "naming the fetch", "fetch" in str(error), error)
+        finally:
+            watcher_module.WATCHER_CHECKOUT, watcher_module.PULL_REQUEST_REVIEW_PLAN_PROGRAM, author = saved
+            if author is None:
+                os.environ.pop("GIT_AUTHOR_NAME", None)
+            else:
+                os.environ["GIT_AUTHOR_NAME"] = author
 
 
 def run_watcher_in_process(flags, polls, token_file):
@@ -1187,10 +1246,23 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
         open_at_lookup = [assignable(50), assignable(51, reviews=[review("APPROVED", "a")]),
                           assignable(52, draft=True), assignable(53)]
 
-        def look_up(lane, polls, path=assignments):
-            return run_watcher_in_process(
-                ["--merge-lane-pr-review-assignments-file", str(path),
-                 "--merge-lane-pr-review-assignments-list-for", lane], polls, token_file)
+        poll_state_directory = scratch / "poll-state"
+        poll_state_directory.mkdir()
+
+        def look_up(lane, polls, path=assignments, refused=None, conflicts=None):
+            """The lookup, with the plan's content refusals and the cron run's conflict check given."""
+            (poll_state_directory / "poll-state.json").write_text(json.dumps(
+                {"waiting_pull_request_conflicts": {"main_checked": conflicts or {}}}), encoding="utf-8")
+            saved_refusal = watcher_module.pull_request_review_plan_content_refusal_reason
+            watcher_module.pull_request_review_plan_content_refusal_reason = (
+                lambda pull_request, repo: (refused or {}).get(pull_request["number"]))
+            try:
+                return run_watcher_in_process(
+                    ["--merge-lane-pr-review-assignments-file", str(path), "--poll-once-directory",
+                     str(poll_state_directory), "--merge-lane-pr-review-assignments-list-for", lane],
+                    polls, token_file)
+            finally:
+                watcher_module.pull_request_review_plan_content_refusal_reason = saved_refusal
 
         exit_code, lines, errors = look_up("merge-lane-1", [open_at_lookup])
         check("the lookup lists the agent-seat's open pull requests that are not drafts, and "
@@ -1199,7 +1271,8 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
                   "merge-lane-1: 2 open pull request(s) that are not drafts are assigned to it; "
                   "1 of them wait for its verdict on their newest commit",
                   f"PR #50 WAITS-FOR-VERDICT {'a' * 8} nedlern: title 50",
-                  f"PR #51 HAS-VERDICT {'a' * 8} nedlern: title 51"],
+                  f"PR #51 HAS-VERDICT {'a' * 8} nedlern: title 51",
+                  "NEXT: PR #50"],
               f"exit {exit_code!r} {errors}\n" + "\n".join(lines))
         exit_code, lines, errors = look_up("merge-lane-1", ["gh: HTTP 503"])
         check("the lookup exits 1 when GitHub cannot be read, naming the failure",
@@ -1256,6 +1329,87 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
             watcher_module.merge_lane_pull_request_review_assignments_file_lock = real_lock
         check("the lookup exits 1 when the assignment file's lock cannot be taken, naming it",
               exit_code == 1 and "cannot be opened or locked" in errors and not lines, errors)
+
+        # The NEXT: line.
+        assignments.write_text("".join(f"{number} merge-lane-1\n" for number in range(60, 70)), encoding="utf-8")
+        oldest, older, newer = "2026-11-01T00:00:00Z", "2026-11-10T00:00:00Z", "2026-11-20T00:00:00Z"
+        fix_round = assignable(61, head_sha="b", ready_at=newer, reviews=[review("CHANGES_REQUESTED", "a")])
+        labelled = assignable(62, ready_at=newer, labels=["high-priority"])
+        plain = assignable(63, ready_at=oldest)
+        exit_code, lines, errors = look_up("merge-lane-1", [[plain, labelled, fix_round]])
+        check("the NEXT: line names a fix-round before an older high-priority pull request or an older plain one",
+              exit_code == 0 and lines[-1] == "NEXT: PR #61", f"{errors}\n" + "\n".join(lines))
+        exit_code, lines, errors = look_up("merge-lane-1", [[plain, labelled]])
+        check("the NEXT: line names a high-priority pull request before an older plain one",
+              exit_code == 0 and lines[-1] == "NEXT: PR #62", f"{errors}\n" + "\n".join(lines))
+        base = assignable(64, ready_at=newer)
+        above = assignable(65, ready_at=newer, base_branch="branch-64", labels=["high-priority"], draft=True)
+        exit_code, lines, errors = look_up("merge-lane-1", [[plain, base, above]])
+        check("a pull request a high-priority one is stacked on counts as high-priority",
+              exit_code == 0 and lines[-1] == "NEXT: PR #64", f"{errors}\n" + "\n".join(lines))
+        stacked = assignable(66, ready_at=oldest, base_branch="branch-64")
+        conflicting = assignable(67, ready_at=oldest)
+        refused = assignable(68, ready_at=older)
+        exit_code, lines, errors = look_up(
+            "merge-lane-1", [[stacked, conflicting, refused, base]], refused={68: "rule 4 refuses it"},
+            conflicts={"67": {"head": "a" * 40, "main": "m" * 40, "files": ["scripts/x.py"]}})
+        check("a stacked pull request, one the cron run found conflicting with main, and one the plan refuses for "
+              "its content are skipped, each on a SKIPPED line, before the NEXT: line",
+              exit_code == 0 and lines[-4:] == [
+                  "PR #66 SKIPPED: it is stacked on branch-64, which merges first",
+                  "PR #67 SKIPPED: it conflicts with main, and its author has been told to replace it",
+                  "PR #68 SKIPPED: scripts/pull-request-review-plan.py refuses it: rule 4 refuses it",
+                  "NEXT: PR #64"], f"{errors}\n" + "\n".join(lines))
+        exit_code, lines, errors = look_up(
+            "merge-lane-1", [[conflicting]], conflicts={"67": {"head": "z" * 40, "main": "m" * 40, "files": ["x"]}})
+        check("a conflict found at an earlier nn-head-commit skips nothing",
+              exit_code == 0 and lines[-1] == "NEXT: PR #67", f"{errors}\n" + "\n".join(lines))
+        exit_code, lines, errors = look_up("merge-lane-1", [[stacked]])
+        check("with every pull request skipped, the NEXT: line names none",
+              exit_code == 0 and lines[-1] == "NEXT: none", f"{errors}\n" + "\n".join(lines))
+
+        record = scratch / "merge-lane-review-under-way-merge-lane-1.json"
+        record.write_text(json.dumps({"pull_request": 63, "head": "a" * 40, "planned_at": oldest}), encoding="utf-8")
+        exit_code, lines, errors = look_up("merge-lane-1", [[plain, labelled, fix_round]])
+        check("the lane's review under way stays its NEXT: line when a fix-round arrives mid-review",
+              exit_code == 0 and lines[-1] == "NEXT: PR #63", f"{errors}\n" + "\n".join(lines))
+        posted = assignable(63, ready_at=oldest, head_sha="c", reviews=[review("APPROVED", "a")])
+        exit_code, lines, errors = look_up("merge-lane-1", [[posted, labelled, fix_round]])
+        check("once a verdict is posted on the recorded nn-head-commit, the record no longer holds the NEXT: line",
+              exit_code == 0 and lines[-1] == "NEXT: PR #61", f"{errors}\n" + "\n".join(lines))
+        exit_code, lines, errors = look_up("merge-lane-1", [[labelled]])
+        check("a closed pull request's record no longer holds the NEXT: line",
+              exit_code == 0 and lines[-1] == "NEXT: PR #62", f"{errors}\n" + "\n".join(lines))
+        record.write_text("{not json", encoding="utf-8")
+        exit_code, lines, errors = look_up("merge-lane-1", [[labelled]])
+        check("an unreadable review-under-way record makes the lookup exit 1, naming it, with no NEXT: line",
+              exit_code == 1 and str(record) in errors and not any(line.startswith("NEXT:") for line in lines), errors)
+        record.unlink()
+        (poll_state_directory / "poll-state.json").write_text("{", encoding="utf-8")
+        exit_code, lines, errors = run_watcher_in_process(
+            ["--merge-lane-pr-review-assignments-file", str(assignments), "--poll-once-directory",
+             str(poll_state_directory), "--merge-lane-pr-review-assignments-list-for", "merge-lane-1"],
+            [[labelled]], token_file)
+        check("an unreadable record of conflicts with main makes the lookup exit 1, naming the file",
+              exit_code == 1 and "poll-state.json" in errors and "cannot be read" in errors, errors)
+
+        def plan_fails(pull_request, repo):
+            raise watcher_module.NextPullRequestUnreadable("injected: the plan exited 1: gh is logged out")
+
+        saved_refusal = watcher_module.pull_request_review_plan_content_refusal_reason
+        (poll_state_directory / "poll-state.json").write_text("{}", encoding="utf-8")
+        watcher_module.pull_request_review_plan_content_refusal_reason = plan_fails
+        try:
+            exit_code, lines, errors = run_watcher_in_process(
+                ["--merge-lane-pr-review-assignments-file", str(assignments), "--poll-once-directory",
+                 str(poll_state_directory), "--merge-lane-pr-review-assignments-list-for", "merge-lane-1"],
+                [[labelled]], token_file)
+        finally:
+            watcher_module.pull_request_review_plan_content_refusal_reason = saved_refusal
+        check("a plan that fails for a reason other than the pull request's content makes the lookup exit 1, "
+              "quoting the failure, with no NEXT: line",
+              exit_code == 1 and "gh is logged out" in errors and "tell merge-lane-2" in errors
+              and not any(line.startswith("NEXT:") for line in lines), errors)
 
 
 class PollsRanOut(Exception):
@@ -3323,6 +3477,7 @@ def run_waiting_pull_request_conflict_message_cases():
 if __name__ == "__main__":
     run_waiting_pull_request_conflict_message_cases()
     run_unit_cases()
+    run_next_pull_request_input_unit_cases()
     run_merge_lane_pull_request_review_assignment_unit_cases()
     run_merge_lane_pull_request_review_assignment_watcher_cases()
     run_needs_a_look_unit_cases()

@@ -85,7 +85,16 @@ next poll. Each failure prints a WATCH line whenever its case differs from
 the last poll's.
 --merge-lane-pr-review-assignments-file-write-from-seed-and-reviewed-prs-then-exit
 makes the file once, and --merge-lane-pr-review-assignments-list-for lists
-one agent-seat's pull requests.
+one agent-seat's pull requests, then a line PR #<number> SKIPPED: <why> for each
+pull request skipped, and last a NEXT: line naming the pull request the lane
+reviews next, as in NEXT: PR #5221, or NEXT: none, chosen as
+scripts/merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py
+says. It reads which pull requests conflict with main from the state file in
+--poll-once-directory, the default one for the default --repo, and none for
+another --repo without that option; and it runs scripts/pull-request-review-plan.py
+on each pull request that might be skipped for its content, in this checkout,
+fetching its nn-head-commit by commit when the checkout lacks it. When any of
+these cannot be read, it prints what failed and exits 1.
 Without --merge-lane-pr-review-assignments-file, the default assignment file
 is used for DEFAULT_REPO only, its owner and name read in any case, as GitHub
 reads them; each other repository needs its own file, named with that option.
@@ -208,6 +217,17 @@ _agent_seat_name_spec = importlib.util.spec_from_file_location(
     / "agent_seat_name_regular_expression_constant_same_as_launch_claude_ubuntu_check__common.py")
 agent_seat_name = importlib.util.module_from_spec(_agent_seat_name_spec)
 _agent_seat_name_spec.loader.exec_module(agent_seat_name)
+_high_priority_spec = importlib.util.spec_from_file_location(
+    "pull_request_high_priority_label_or_stacked_base_of_labelled_one__common",
+    Path(__file__).resolve().with_name("pull_request_high_priority_label_or_stacked_base_of_labelled_one__common.py"))
+high_priority = importlib.util.module_from_spec(_high_priority_spec)
+_high_priority_spec.loader.exec_module(high_priority)
+_next_review_spec = importlib.util.spec_from_file_location(
+    "merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common",
+    Path(__file__).resolve().with_name(
+        "merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py"))
+next_review = importlib.util.module_from_spec(_next_review_spec)
+_next_review_spec.loader.exec_module(next_review)
 
 DEFAULT_REPO = "nedsnodes/nedsnodes"
 DEFAULT_POLL_SECONDS = 60.0
@@ -242,10 +262,9 @@ WATCH_OPEN_PULL_REQUESTS_MINIMUM_SECONDS_BETWEEN_EVENTS_TASKS = 1200
 WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK = 10
 # Every message to an agent follows
 # docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
-MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE = Path(
-    "/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-lane-pr-review-assignments.txt")
+MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE = next_review.MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE
 # In tie order. merge-lane-2 only merges, so no line of the assignment file may name it.
-MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER = ("merge-lane-1", "merge-lane-3")
+MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER = next_review.MERGE_LANES_THAT_REVIEW
 ASSIGNMENT_LINE_FORMAT = (f"<pull request number> "
                           f"<one of {', '.join(MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER)}>, "
                           f"with one space between")
@@ -275,6 +294,12 @@ WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED = 5
 # The cron job runs this program from the reference-checkout, a checkout of DEFAULT_REPO.
 WATCHER_CHECKOUT = Path(__file__).resolve().parents[1]
 WAITING_PULL_REQUEST_CONFLICT_CHECK_FAILURE_KIND = "it could not check or tell waiting pull requests' conflicts"
+PULL_REQUEST_REVIEW_PLAN_PROGRAM = Path(__file__).resolve().with_name("pull-request-review-plan.py")
+# As scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py allows the plan.
+PULL_REQUEST_REVIEW_PLAN_TIMEOUT_SECONDS = 300
+# As scripts/pull-request-review-plan.py's docstring gives them.
+PULL_REQUEST_REVIEW_PLAN_EXIT_STATUSES_WITH_A_PLAN = (0, 3)
+PULL_REQUEST_REVIEW_PLAN_CONTENT_REFUSAL_EXIT_STATUS = 4
 
 OPEN_PULL_REQUESTS_QUERY = """
 query($owner: String!, $name: String!, $cursor: String) {
@@ -289,6 +314,9 @@ query($owner: String!, $name: String!, $cursor: String) {
         headRefOid
         author { login }
         createdAt
+        labels(first: 20) { nodes { name } }
+        readyForReview: timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], first: 1) {
+          nodes { ... on ReadyForReviewEvent { createdAt } } }
         baseRefName
         headRefName
         commits(first: 1) { nodes { commit { author { name } } } }
@@ -387,6 +415,11 @@ def pull_request_from_node(node):
                 isinstance(review, dict) and isinstance(review.get("state"), str) for review in reviews):
             return None, f"pull request #{number} came back with no usable list of {field}"
         review_lists[field] = reviews
+    # Labels and the time first marked ready only order the NEXT: line, so a missing one fails no poll.
+    labels = {label.get("name") for label in ((node.get("labels") or {}).get("nodes") or [])
+              if isinstance(label, dict)}
+    ready_events = (node.get("readyForReview") or {}).get("nodes") or [{}]
+    ready_at = ready_events[0].get("createdAt") if isinstance(ready_events[0], dict) else None
     first_commits = (node.get("commits") or {}).get("nodes") or [{}]
     first_commit_author = (first_commits[0].get("commit") or {}).get("author") or {}
     return {
@@ -399,6 +432,8 @@ def pull_request_from_node(node):
         # The agent-seat launchers set GIT_AUTHOR_NAME to the agent-seat's name.
         "first_commit_author_name": first_commit_author.get("name"),
         "created_at": node["createdAt"],
+        "labels": labels,
+        "ready_at": ready_at if isinstance(ready_at, str) else node["createdAt"],
         "base_branch": node["baseRefName"],
         "head_branch": node["headRefName"],
         "reviews": review_lists["reviews"],
@@ -679,6 +714,20 @@ def pull_request_waits_for_merge_lane_verdict(pull_request):
                     for review in pull_request["mac_claude_reviews"] if on_head(review)))
 
 
+def merge_lane_review_verdicts_oldest_first(pull_request):
+    """[(commit, APPROVE or REQUEST_CHANGES)] of the merge-lane account's reviews that carry a verdict."""
+    return [((review.get("commit") or {}).get("oid"), verdict) for review in pull_request["reviews"]
+            for verdict in [fix_round.merge_lane_review_verdict_from_review_state_or_comment_review_first_line(
+                review, pull_request["author"], fix_round.MERGE_LANE_2_REVIEWER_LOGIN)] if verdict]
+
+
+def pull_request_in_fix_round(pull_request):
+    """Whether the pull request waits for a verdict on a push made after a verdict asking for changes."""
+    verdicts = merge_lane_review_verdicts_oldest_first(pull_request)
+    return (pull_request_waits_for_merge_lane_verdict(pull_request)
+            and bool(verdicts) and verdicts[-1][1] == "REQUEST_CHANGES")
+
+
 def merge_lane_pull_request_reviews_waiting_counts(pull_requests, assignments):
     counts = dict.fromkeys(MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER, 0)
     for pull_request in pull_requests:
@@ -950,7 +999,80 @@ def merge_lane_pull_request_review_assignments_seed(path, seed_path, repo, token
         return 0
 
 
-def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, options_in_use=()):
+class NextPullRequestUnreadable(Exception):
+    """Something the NEXT: line is chosen by cannot be read; the text says what and why."""
+
+
+def pull_requests_conflicting_with_main(poll_state_directory, pull_requests):
+    """The numbers of the pull requests that the cron run's last conflict check found conflicting
+    with main at their present nn-head-commit; a pull request it has not checked is not among them."""
+    if poll_state_directory is None:
+        return set()
+    path = Path(poll_state_directory) / WATCH_OPEN_PULL_REQUESTS_POLL_STATE_BETWEEN_CRON_RUNS_FILE_NAME
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        checked = (state.get("waiting_pull_request_conflicts") or {}).get("main_checked") or {}
+        heads = {pull_request["number"]: pull_request["head_sha"] for pull_request in pull_requests}
+        return {int(number) for number, entry in checked.items()
+                if heads.get(int(number)) == entry["head"] and entry["files"]}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        raise NextPullRequestUnreadable(
+            f"the cron run's record of which pull requests conflict with main, in {path}, cannot be "
+            f"read ({type(error).__name__}: {error})") from error
+
+
+def pull_request_review_plan_content_refusal_reason(pull_request, repo):
+    """The reason scripts/pull-request-review-plan.py refuses the pull request for its content, or None.
+    Raises NextPullRequestUnreadable when the plan fails for any other reason."""
+    head = pull_request["head_sha"]
+    try:
+        if waiting_pull_request_conflict_check_git(WATCHER_CHECKOUT, ["cat-file", "-e", f"{head}^{{commit}}"]).returncode:
+            # By commit and without FETCH_HEAD, as the conflict check fetches.
+            waiting_pull_request_conflict_check_git_output(
+                WATCHER_CHECKOUT, ["fetch", "--quiet", "--no-write-fetch-head", "origin", head])
+    except WaitingPullRequestConflictCheckFailed as error:
+        raise NextPullRequestUnreadable(str(error)) from error
+    # Without GIT_AUTHOR_NAME the plan makes no NEXT: check of its own, which would run this program again.
+    environment = {name: value for name, value in os.environ.items() if name != "GIT_AUTHOR_NAME"}
+    command = [sys.executable, str(PULL_REQUEST_REVIEW_PLAN_PROGRAM), "--pull-request", str(pull_request["number"]),
+               "--repository", str(WATCHER_CHECKOUT), "--github-repository", repo]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment,
+                                timeout=PULL_REQUEST_REVIEW_PLAN_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise NextPullRequestUnreadable(f"{shlex.join(command)} did not finish: {type(error).__name__}: {error}") from error
+    if result.returncode == PULL_REQUEST_REVIEW_PLAN_CONTENT_REFUSAL_EXIT_STATUS:
+        return one_line_snippet(result.stderr, FAILURE_REASON_SNIPPET_CHARS)
+    if result.returncode not in PULL_REQUEST_REVIEW_PLAN_EXIT_STATUSES_WITH_A_PLAN:
+        raise NextPullRequestUnreadable(
+            f"{shlex.join(command)} exited {result.returncode}: "
+            f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
+    return None
+
+
+def merge_lane_next_pull_request_to_review(path, lane, repo, pull_requests, waiting, poll_state_directory):
+    """(the number of the pull request the lane reviews next or None, [(number, why skipped)]), as
+    scripts/merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py
+    says. Raises NextPullRequestUnreadable."""
+    record_path = next_review.review_under_way_record_path(path, lane)
+    try:
+        record = next_review.review_under_way_record_read(record_path)
+    except next_review.ReviewUnderWayRecordUnreadable as error:
+        raise NextPullRequestUnreadable(str(error)) from error
+    by_number = pull_requests_by_number(pull_requests)
+    if record is not None and record["pull_request"] in by_number and not any(
+            commit == record["head"] for commit, _ in merge_lane_review_verdicts_oldest_first(by_number[record["pull_request"]])):
+        return record["pull_request"], []
+    return next_review.next_pull_request_to_review(
+        waiting,
+        fix_round_numbers={pull_request["number"] for pull_request in waiting if pull_request_in_fix_round(pull_request)},
+        high_priority_numbers=high_priority.high_priority_pull_request_numbers(pull_requests),
+        conflicts_with_main_numbers=pull_requests_conflicting_with_main(poll_state_directory, pull_requests),
+        content_refusal_reason=lambda number: pull_request_review_plan_content_refusal_reason(by_number[number], repo))
+
+
+def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, options_in_use=(),
+                                                    poll_state_directory=None):
     """Print the lane's open pull requests that are not drafts, and whether each waits for its
     verdict. Return the exit status."""
     try:
@@ -995,6 +1117,21 @@ def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, opt
     for pull_request in mine:
         emit(event_line(pull_request, "WAITS-FOR-VERDICT" if pull_request in waiting
                         else "HAS-VERDICT"))
+    try:
+        number, skipped = merge_lane_next_pull_request_to_review(
+            path, lane, repo, pull_requests, waiting, poll_state_directory)
+    except NextPullRequestUnreadable as error:
+        warn(f"merge-lane-open-prs-watch-and-reviewer-assign: cannot name {lane}'s next pull request, because "
+             f"{error}.\n"
+             f"  Run the same command again once; if it fails again, tell merge-lane-2, which runs the "
+             f"watcher, quoting this message.\n"
+             f"  While it fails, scripts/pull-request-review-plan.py plans without checking the NEXT: line: "
+             f"review the oldest pull request listed above as WAITS-FOR-VERDICT.\n"
+             f"  If you are a subagent, report this message to the agent that dispatched you instead of acting on it.")
+        return 1
+    for skipped_number, reason in skipped:
+        emit(f"PR #{skipped_number} SKIPPED: {reason}")
+    emit(next_review.next_line(number))
     return 0
 
 
@@ -1950,7 +2087,9 @@ def main(argv=None):
     if arguments.merge_lane_pr_review_assignments_list_for is not None:
         return merge_lane_pull_request_review_assignments_list(
             assignments_file, arguments.merge_lane_pr_review_assignments_list_for,
-            arguments.repo, token, options_in_use)
+            arguments.repo, token, options_in_use,
+            poll_state_directory=arguments.poll_once_directory or (
+                OPEN_PRS_WATCH_POLL_ONCE_STATE_EVENTS_AND_LOCK_DEFAULT_DIRECTORY if repo_is_default else None))
     assignment_state = {}
 
     known_pull_requests = None
