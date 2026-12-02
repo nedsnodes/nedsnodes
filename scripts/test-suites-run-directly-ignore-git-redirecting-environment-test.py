@@ -141,6 +141,9 @@ FILES_THE_SUITE_RUN_WITH_EVERY_VARIABLE_READS = (
     "nn-systems/general-tools/git_machine_readable_output_runner_and_parser__common.py",
     "nn-systems/general-tools/codex_run_processes_left_running_kill_by_environment_marker__common.py",
     "nn-systems/general-tools/stop_signal_sigterm_or_sighup_raises_system_exit_so_cleanup_runs__common.py",
+    "nn-systems/cold-read/cold_read_terminology_answer_rules_check_glossary_lookups_and_report_render__common.py",
+    "nn-systems/general-tools/json_schema_keyword_subset_answer_check__common.py",
+    "nn-systems/general-tools/glossary_entries_of_project_and_system_glossaries_read__common.py",
 )
 
 # Where each variable points, relative to the named repository's top
