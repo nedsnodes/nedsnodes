@@ -257,6 +257,18 @@ with tempfile.TemporaryDirectory() as workspace:
     problems = problems_for("run `scripts/real-script.py --thresh 5`", root)
     check("a prefix of a real flag is reported, not silently accepted",
           any("--thresh" in p for p in problems), str(problems))
+    (root / "scripts" / "argparse-script.py").write_text(
+        'import argparse\nparser = argparse.ArgumentParser()\n', encoding="utf-8")
+    check("--help passes for a script whose argparse parser adds it",
+          problems_for("run `scripts/argparse-script.py --help`", root) == [])
+    (root / "scripts" / "no-help-script.py").write_text(
+        'import argparse\nparser = argparse.ArgumentParser(add_help=False)\n', encoding="utf-8")
+    check("--help is reported for a parser built with add_help=False",
+          any("--help" in p for p in
+              problems_for("run `scripts/no-help-script.py --help`", root)))
+    check("--help is reported for a script that uses no argparse",
+          any("--help" in p for p in
+              problems_for("run `scripts/real-script.py --help`", root)))
 
     # --- Bare basenames, history lines, placeholders ----------------------
     check("a bare basename existing elsewhere in the repo resolves",
