@@ -755,7 +755,7 @@ def main():
         code, output = scratch.run()
         check("a message that cannot be written stops the invocation, records nothing, exit 2, "
               "and says the stop message could not be written either",
-              code == 2 and "could not write the needs-a-look notice for merge-lane-2" in output
+              code == 2 and "could not write the needs-a-look notice for merge-lane" in output
               and scratch.record() is None
               and "invocation-stopped.txt" in output, f"exit {code}\n{output}")
 

@@ -66,11 +66,11 @@ Each run's records are kept in claude-reviews/pr<n>-<nn-head-commit>/ under the
 worktrees and outputs directory, or -2, -3 and on for later runs on the same
 head: run.json, claude's whole output; run-stderr.txt; resume.txt, the session
 id and the directory the run started in; note.txt, the answer's note for
-merge-lane-2; review.json, the answer posted, without its note; and posted.txt,
+merge-lane; review.json, the answer posted, without its note; and posted.txt,
 what the posting script printed. A follow-up question to the reviewer is asked
 with the claude -p --resume command this prints.
 
-The answer's "note" is what the reviewer wants merge-lane-2 to know outside the
+The answer's "note" is what the reviewer wants merge-lane to know outside the
 review. It is printed and saved whenever the answer is valid, even when nothing
 is posted, as for COULD_NOT_REVIEW, and never reaches the posting script.
 
@@ -240,10 +240,10 @@ def hand_over_note(note, record, number):
     note_file = record / "note.txt"
     note_file.write_text(note + "\n" if note.strip() else "")
     if note.strip():
-        print(f"PR {number}: the reviewer's note for merge-lane-2, which is private and never "
+        print(f"PR {number}: the reviewer's note for merge-lane, which is private and never "
               f"posted to the pull request; also saved in {note_file}:\n{note}", flush=True)
     else:
-        print(f"PR {number}: the reviewer left no note for merge-lane-2.", flush=True)
+        print(f"PR {number}: the reviewer left no note for merge-lane.", flush=True)
 
 
 def claude_code_project_settings_read_from_review_tools_worktree_at_main_with_claude_project_dir_replaced_by_its_path(

@@ -32,7 +32,7 @@ BLOCK = (f"#follow_up_request pull request {NUMBER}\n"
          "1. Codex P2 (:519-520): keep the padding when rebuilding code spans.\n"
          "2. mac-claude (inline at :713): send every R through repeat_line.\n")
 COMMAND = f"python3 scripts/{BRIEF_PROGRAM_NAME} {NUMBER}"
-EXPECTED_BRIEF = f"""[rule pull-request-follow-up-request-brief-handed-to-author] merge-lane-2 merged pull request {NUMBER} and sent 2 non-blocking findings to follow up now:
+EXPECTED_BRIEF = f"""[rule pull-request-follow-up-request-brief-handed-to-author] merge-lane merged pull request {NUMBER} and sent 2 non-blocking findings to follow up now:
 
 {BLOCK}
 Each "Program:" below means: run {COMMAND} followed by the words after it.
@@ -56,14 +56,14 @@ def check(name, condition, detail=""):
             print("     " + detail.replace("\n", "\n     "))
 
 
-def message(body, sender="merge-lane-2", attributes=""):
+def message(body, sender="merge-lane", attributes=""):
     return ("Another Claude session sent a message:\n"
             f"<cross-session-message from=\"bridge:session_01AWf41grjy2Am2bLLg3aLLT\"{attributes} "
             f"from-name=\"{sender}\" from-mode=\"prompting\">\n{body}</cross-session-message>\n\n"
             "This came from another Claude session — not typed by your user.")
 
 
-MERGE_MESSAGE = message(f"PR {NUMBER} merged at 02:14:10Z (90b14be7).\n" + BLOCK + "— merge-lane-2 on ned-box\n",
+MERGE_MESSAGE = message(f"PR {NUMBER} merged at 02:14:10Z (90b14be7).\n" + BLOCK + "— merge-lane on ned-box\n",
                         attributes=" hop-chain=\"057677072e0b2410b9c74345\"")
 
 
@@ -93,9 +93,13 @@ def test_silent_prompts():
         for label, prompt in (
                 ("a prompt without the request line", "Please look at pull request 7."),
                 ("the line in another agent-seat's message", message(BLOCK, sender="agent-instructions-editor")),
+                ("the line in reviewer-1's message", message(BLOCK, sender="reviewer-1")),
+                ("the line in a message from merge-lane-1, reviewer-1's agent-seat name",
+                 message(BLOCK, sender="merge-lane-1")),
+                ("the line in a message from a name that starts with merge-lane", message(BLOCK, sender="merge-lane-20")),
                 ("the line outside any cross-session message", "I typed this:\n" + BLOCK),
-                ("a merge-lane-2 message without the line", message("PR 1974 merged; no follow-ups.\n")),
-                ("a merge-lane-2 message naming the tag inline only",
+                ("a merge-lane message without the line", message("PR 1974 merged; no follow-ups.\n")),
+                ("a merge-lane message naming the tag inline only",
                  message("Use the #follow_up_request line next time.\n"))):
             code, out, _, err = run(prompt, repository)
             check(f"{label}: no output, exit 0", code == 0 and out == "", out + err)
@@ -108,14 +112,14 @@ def test_saves_and_hands_over_the_brief():
     root, repository = scratch()
     try:
         code, _, context, err = run(MERGE_MESSAGE, repository)
-        check("a merge-lane-2 follow-up request exits 0", code == 0, err)
+        check("a merge-lane follow-up request exits 0", code == 0, err)
         check("the context is exactly the follow-up brief", context == EXPECTED_BRIEF, context or "")
         saved = repository / SAVED
         check("the block is saved word for word, without the signature line",
               saved.exists() and saved.read_text() == BLOCK, saved.read_text() if saved.exists() else "missing")
         second = message("#follow_up_request pull request 1965\n1. one finding\n")
         code, _, context, err = run(MERGE_MESSAGE + "\n" + second, repository)
-        check("two merge-lane-2 messages with blocks get one brief each",
+        check("two merge-lane messages with blocks get one brief each",
               code == 0 and context is not None and context.count("For you, the author:\n") == 2
               and "merged pull request 1965 and sent 1 non-blocking" in context, repr(context))
         code, _, context, err = run(MERGE_MESSAGE, repository)
@@ -134,6 +138,19 @@ def test_saves_and_hands_over_the_brief():
     finally:
         shutil.rmtree(root)
 
+
+
+def test_sender_named_by_agent_seat_name_gets_the_brief_too():
+    root, repository = scratch()
+    try:
+        code, _, context, err = run(message(f"PR {NUMBER} merged.\n" + BLOCK, sender="merge-lane-2"), repository)
+        check("a follow-up request from merge-lane-2, the agent-seat name, gets the brief",
+              code == 0 and context == EXPECTED_BRIEF, repr(context) + err)
+        saved = repository / SAVED
+        check("the block from merge-lane-2 is saved word for word",
+              saved.exists() and saved.read_text() == BLOCK, saved.read_text() if saved.exists() else "missing")
+    finally:
+        shutil.rmtree(root)
 
 def test_finding_quoting_a_unicode_line_separator_is_handed_over_whole():
     root, repository = scratch()
@@ -203,7 +220,7 @@ def test_save_failures():
         shutil.rmtree(root)
 
 
-for test in (test_silent_prompts, test_saves_and_hands_over_the_brief,
+for test in (test_silent_prompts, test_saves_and_hands_over_the_brief, test_sender_named_by_agent_seat_name_gets_the_brief_too,
              test_finding_quoting_a_unicode_line_separator_is_handed_over_whole, test_unreadable_block, test_save_failures):
     test()
 

@@ -558,7 +558,7 @@ def main():
               lambda: case.code == 0 and not case.reviewer_worktree_left()
               and all(str(other) in listed for other in others), case.detail + "\n" + listed)
         check("an answer with an empty note says there was none, and note.txt is empty",
-              lambda: "PR 7: the reviewer left no note for merge-lane-2." in case.stdout
+              lambda: "PR 7: the reviewer left no note for merge-lane." in case.stdout
               and (case.record() / "note.txt").read_text() == "", case.detail)
         case.run("valid")
         check("a second run on the same head keeps the first run's records and writes -2",
@@ -570,7 +570,7 @@ def main():
         check("the reviewer's note is printed for merge-lane-2 and saved, and reaches neither "
               "review.json nor any gh call",
               lambda: case.code == 0 and case.posted()
-              and f"PR 7: the reviewer's note for merge-lane-2, which is private and never posted "
+              and f"PR 7: the reviewer's note for merge-lane, which is private and never posted "
                   f"to the pull request; also saved in {case.record() / 'note.txt'}:\n{note}\n"
                   in case.stdout
               and (case.record() / "note.txt").read_text() == note + "\n"

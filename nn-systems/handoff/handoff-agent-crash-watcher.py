@@ -305,7 +305,7 @@ DOWN_AGENT_SEAT_RESTART_BY_OWNER_TEMPLATE = (
     "{seat} is down, and no other program restarts it; its own copy of this task waits on its "
     "task list until it runs again. Restart {seat} once you know the cause and judge that a "
     "restart will not stop it again the same way; a fix still waiting to merge is no reason to "
-    "keep it down, and when {seat} is merge-lane-2, nothing merges while it is down. Restart "
+    "keep it down, and when {seat} is merge-lane, nothing merges while it is down. Restart "
     "it on ned-box, from your own checkout, with:\n"
     "  python3 scripts/recover-crashed-seats.py {seat}\n"
     "If recovery prints REFUSED, run the same command with --dry-run added. If the dry run "

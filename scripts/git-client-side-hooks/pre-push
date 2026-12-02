@@ -3,7 +3,7 @@
 # conflicts with main or sets a file back to a version main has replaced; lets
 # every other push through. It runs no test suites: the command that marks a pull
 # request ready for review runs them, the fix-round's check runs them before its
-# push, and merge-lane-2 runs them at the pull request's head. The work is
+# push, and merge-lane runs them at the pull request's head. The work is
 # done by two Python files,
 # scripts/git-client-side-hooks-pre-push-mutation-testing-worktree-push-refusal.py and
 # scripts/git-client-side-hooks-pre-push-conflict-check.py, whose docstrings

@@ -75,7 +75,7 @@ Usage:
                 and the checkout's files, judged by that comparison alone;
                 such a file that differs only since a COMMIT given to
                 --only-suites-whose-recorded-inputs-changed-since is
-                compared as any other input. merge-lane-2's after-merge
+                compared as any other input. merge-lane's after-merge
                 test run gives the merge commit's first parent, so only
                 the merged pull request's own change to such a file runs
                 every suite. Without it, such a file that differs since
@@ -91,7 +91,7 @@ Usage:
                 where this run saves the recordings of the suites it runs;
                 default, --recorded-inputs-directory. Selection, starting
                 order, time limits and the failure history still use
-                --recorded-inputs-directory. merge-lane-2's head test runs
+                --recorded-inputs-directory. merge-lane's head test runs
                 pass a directory of each pull request's own, so a run on a
                 tree that never reaches main adds no recording to those
                 every other head run selects by; see RECORDINGS ADOPTED
@@ -111,7 +111,7 @@ Usage:
                 or, with --record-inputs-with-strace, where it saves the
                 lists of files only strace saw, unless given
                 --leave-recorded-inputs-and-failure-history-unchanged.
-                merge-lane-2's head
+                merge-lane's head
                 test runs give as DIR the default --recorded-inputs-directory,
                 where the after-merge test run saves each suite's recording
                 as the suite passes, before the merge program adopts them
@@ -590,7 +590,7 @@ would, and copies in the passing recording that leaves the suite out there,
 saving it as a run saves a recording, so the copy replaces the directory's
 recordings on the same inputs. It runs no suite.
 scripts/merge-lane-pull-request-merge-through-merge-gate-with-stacked-pull-request-retarget.py,
-merge-lane-2's merge program, calls it in its worktree at each merge commit;
+merge-lane's merge program, calls it in its worktree at each merge commit;
 that program's module docstring says from which directories into which.
 
 SELECTION, with --only-suites-whose-recorded-inputs-changed-since COMMIT,

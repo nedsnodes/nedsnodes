@@ -356,11 +356,11 @@ with tempfile.TemporaryDirectory() as temporary_directory:
             "This project brings a branch up to date by rebasing it onto main, not by "
             "merging main into it.",
             "If the branch was never pushed, rebase it onto origin/main.",
-            "If it was pushed, leave its history and tell the agent-seat merge-lane-2, with "
+            "If it was pushed, leave its history and tell the agent-seat merge-lane, with "
             "SendMessage, which merge commits it carries.",
             "If a listed merge is a fix-round's merge of origin/main into the frozen-head of the "
             "pull request this branch was cut from, it belongs to that pull request: leave it, "
-            "rebase nothing, and do not tell merge-lane-2 of it."):
+            "rebase nothing, and do not tell merge-lane of it."):
         check(f"the merge note says: {instruction_line}",
               instruction_line in merge_note, merge_note)
     check("the merge note is not put on the user's display (systemMessage)",

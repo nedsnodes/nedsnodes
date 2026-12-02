@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watch open pull requests and emit flushed OPENED, NEW-HEAD and READY events, REVIEW-ASSIGNED events giving each a merge-lane agent-seat to review it, and NEEDS A LOOK events for the GHI-MD edit job's notices.
+"""Watch open pull requests and emit flushed OPENED, NEW-HEAD and READY events, REVIEW-ASSIGNED events giving each a reviewer agent-seat to review it, and NEEDS A LOOK events for the GHI-MD edit job's notices.
 
 A draft pull request raises no OPENED, NEW-HEAD or READY event: it is not to
 be reviewed. The one draft that gets a REVIEW-ASSIGNED line is the bottom of
@@ -16,7 +16,7 @@ not running is absorbed into the next baseline and raises no event.
 
 Each poll, failed or not, also lists the needs-a-look/ directory that
 merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge.py
-writes merge-lane-2's notices to, its pr<number>-<head>.txt files and
+writes merge-lane's notices to, its pr<number>-<head>.txt files and
 invocation-stopped.txt, and prints NEEDS A LOOK for each regular file in it
 not yet printed by this process, or changed since; the line names the move
 into needs-a-look/handled/ that marks the notice handled. Unlike openings,
@@ -38,10 +38,13 @@ The watcher never moves or deletes a notice.
 
 Each successful poll, the baseline included, also gives every open pull
 request that is not a draft and has no line in the assignment file yet a
-merge-lane agent-seat to review it, oldest first, and prints PR #<number>
-REVIEW-ASSIGNED <merge-lane agent-seat> for each. The assignment file,
---merge-lane-pr-review-assignments-file, holds one `<number> <merge-lane
-agent-seat>` line per pull request; only this watcher writes it. A pull
+reviewer agent-seat to review it, oldest first, and prints PR #<number>
+REVIEW-ASSIGNED <reviewer agent-seat> for each, naming reviewer-1 or reviewer-2
+by its Remote Control name, which SendMessage finds it by. The assignment file,
+--merge-lane-pr-review-assignments-file, holds one `<number> <agent-seat name>`
+line per pull request, merge-lane-1 for reviewer-1 and merge-lane-3 for
+reviewer-2, since a reviewer never reviews a pull request whose first commit
+names it as author; only this watcher writes it. A pull
 request with a line keeps that agent-seat for every fix-round. A stacked
 pull request, whose base branch is not main, takes the agent-seat of the
 bottom of its stack: the open pull request whose head branch is its base,
@@ -107,7 +110,7 @@ With --poll-once, the form the one-minute cron job runs, the watcher makes
 one poll and exits, under a lock, so that it outlives any agent-session. Its
 state is a file, so an opening or a draft marked ready between two runs raises
 its event. It appends each event to an event file in the log-store. A task on
-merge-lane-2's task list names the new lines, only when there are new lines,
+merge-lane's task list names the new lines, only when there are new lines,
 no events task is open, and the last one opened at least
 WATCH_OPEN_PULL_REQUESTS_MINIMUM_SECONDS_BETWEEN_EVENTS_TASKS ago; a run that finds nothing new writes no task
 and sends no message. A missing or unreadable state file stops the run with a
@@ -244,13 +247,13 @@ WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK = 10
 # docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE = Path(
     "/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-lane-pr-review-assignments.txt")
-# In tie order. merge-lane-2 only merges, so no line of the assignment file may name it.
+# Git author names, in tie order. merge-lane only merges, so no line of the assignment file may name it.
 MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER = ("merge-lane-1", "merge-lane-3")
 ASSIGNMENT_LINE_FORMAT = (f"<pull request number> "
                           f"<one of {', '.join(MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER)}>, "
                           f"with one space between")
 # The seed's lane for a pull request reviewed before assignment by backlog, by its number mod 3.
-# Remainder 2 was merge-lane-2's, which no longer reviews: the watcher deals those afresh.
+# Remainder 2 was merge-lane's, which no longer reviews: the watcher deals those afresh.
 MERGE_LANE_BY_PULL_REQUEST_NUMBER_REMAINDER = {1: "merge-lane-1", 0: "merge-lane-3"}
 MERGE_LANE_BY_PULL_REQUEST_NUMBER_REMAINDER_TEXT = (
     "the remainder of its number divided by 3: "
@@ -574,15 +577,15 @@ def merge_lane_pull_request_review_assignments_file_repair_steps(path, case, opt
             + f" {seed_file_text}\n"
             f"  If the file existed before, or you cannot tell, do not make it from a seed file, "
             f"because that would "
-            f"give each reviewed pull request the merge-lane agent-seat of "
+            f"give each reviewed pull request the reviewer agent-seat of "
             f"{MERGE_LANE_BY_PULL_REQUEST_NUMBER_REMAINDER_TEXT}, in place of the one it was "
             f"assigned. Tell the user the file is gone, and that no other copy exists but the "
-            f"REVIEW-ASSIGNED lines in merge-lane-2's agent-session transcripts, and ask whether to "
+            f"REVIEW-ASSIGNED lines in merge-lane's agent-session transcripts, and ask whether to "
             f"rebuild it from them.\n")
 
 
 def merge_lane_pull_request_review_assignments_file_read(path, file_kind="assignment file"):
-    """Return {pull request number: merge-lane agent-seat} from the assignment file, or a seed file
+    """Return {pull request number: reviewer agent-seat} from the assignment file, or a seed file
     in its format, which file_kind names. Raises MergeLanePullRequestReviewAssignmentsFileUnusable."""
     return merge_lane_pull_request_review_assignments_file_text_and_assignments_read(path, file_kind)[1]
 
@@ -706,7 +709,7 @@ def pull_request_stack_bottom(pull_request, open_pull_requests_by_head_branch):
 
 
 def merge_lane_pull_request_review_assignments_for_unassigned_pull_requests(pull_requests, assignments):
-    """Return [(pull request, merge-lane agent-seat)] for the open pull requests that are not drafts
+    """Return [(pull request, reviewer agent-seat)] for the open pull requests that are not drafts
     and have no assignment, oldest first, with each stacked one's bottom before it when the bottom
     has none. Does not change assignments."""
     unassigned = sorted((pull_request for pull_request in pull_requests
@@ -786,7 +789,7 @@ def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, 
         stop("lock",
              f"WATCH: review assignment stopped: the lock file beside the assignment file {path} "
              f"cannot be opened or locked ({error}), so no open pull request is given a "
-             f"merge-lane agent-seat to review it; the watch goes on otherwise.\n"
+             f"reviewer agent-seat to review it; the watch goes on otherwise.\n"
              f"  Make the directory {path.parent} writable by the user {getpass.getuser()}, who "
              f"runs the watcher. The watcher assigns again at the first poll that takes the lock.")
         return []
@@ -796,7 +799,7 @@ def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, 
         except MergeLanePullRequestReviewAssignmentsFileUnusable as error:
             stop(error.case,
                  f"WATCH: review assignment stopped: {error}, so no open pull request is given "
-                 f"a merge-lane agent-seat to review it; the watch goes on otherwise.\n"
+                 f"a reviewer agent-seat to review it; the watch goes on otherwise.\n"
                  f"{merge_lane_pull_request_review_assignments_file_repair_steps(path, error.case, options_in_use)}"
                  f"  The watcher assigns again at the first poll that reads the whole file.")
             return []
@@ -816,13 +819,14 @@ def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, 
             stop("write",
                  f"WATCH: review assignment stopped: the assignment file {path} cannot be "
                  f"rewritten ({error}); it is left as it was, so the pull requests each poll deals "
-                 f"are given no merge-lane agent-seat to review them; the watch goes on otherwise.\n"
+                 f"are given no reviewer agent-seat to review them; the watch goes on otherwise.\n"
                  f"  Make the file and its directory writable by the user {getpass.getuser()}, who "
                  f"runs the watcher. Each later poll deals those pull requests again, and the first "
                  f"poll that can write them to the file prints their REVIEW-ASSIGNED lines.")
             return []
         state["stopped"] = None
-        assigned_lines = [event_line(pull_request, f"REVIEW-ASSIGNED {lane}")
+        assigned_lines = [event_line(pull_request, "REVIEW-ASSIGNED "
+                                     + fix_round.MERGE_LANE_AGENT_SEAT_REMOTE_CONTROL_NAME_BY_AGENT_SEAT_NAME[lane])
                           for pull_request, lane in dealt]
         if record_assigned_lines is not None:
             try:
@@ -843,7 +847,7 @@ def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, 
                         + ("held" if read_back else "may hold")
                         + " after the failed append: " + "; ".join(line for _, line in kept)
                         + ". Those lines may not survive a crash, because the append failed. For "
-                        "each one the event file does not hold, forward the line to its merge-lane "
+                        "each one the event file does not hold, forward the line to its reviewer "
                         "agent-seat as you forward REVIEW-ASSIGNED lines")
                 if put_back:
                     try:
@@ -856,7 +860,7 @@ def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, 
                             f"({put_back_error}), so it assigns these pull requests although no "
                             f"REVIEW-ASSIGNED line for them was recorded: "
                             + "; ".join(put_back)
-                            + ". Send each to its merge-lane agent-seat yourself") from error
+                            + ". Send each to its reviewer agent-seat yourself") from error
                 if isinstance(error, EventFileCutBackFailed):
                     raise
                 raise OSError(message) from error
@@ -883,7 +887,7 @@ def merge_lane_pull_request_review_assignments_seed(path, seed_path, repo, token
         except MergeLanePullRequestReviewAssignmentsFileUnusable as error:
             warn(f"merge-lane-open-prs-watch-and-reviewer-assign: nothing was seeded, because the assignment file "
                  f"exists: seeding would replace it, giving each reviewed pull request the seed "
-                 f"file does not name the merge-lane agent-seat of "
+                 f"file does not name the reviewer agent-seat of "
                  f"{MERGE_LANE_BY_PULL_REQUEST_NUMBER_REMAINDER_TEXT}, in place of the one it was "
                  f"assigned. The file is damaged: {error}.\n"
                  + merge_lane_pull_request_review_assignments_file_repair_steps(
@@ -892,7 +896,7 @@ def merge_lane_pull_request_review_assignments_seed(path, seed_path, repo, token
             return 1
         emit(f"WATCH: nothing was seeded, because the assignment file {path} exists and every "
              f"line of it reads correctly: seeding would replace it, giving each reviewed pull "
-             f"request the seed file does not name the merge-lane agent-seat of "
+             f"request the seed file does not name the reviewer agent-seat of "
              f"{MERGE_LANE_BY_PULL_REQUEST_NUMBER_REMAINDER_TEXT}, in place of the one it was "
              f"assigned.\n"
              f"  Do nothing more: the watcher reads the file at each poll.")
@@ -916,7 +920,7 @@ def merge_lane_pull_request_review_assignments_seed(path, seed_path, repo, token
                  f"{one_line_snippet(reason, FAILURE_REASON_SNIPPET_CHARS)}\n"
                  f"  Run the same command again once; if it fails again, tell the user that gh on "
                  f"ned-box cannot read the open pull requests, quoting the first line of the "
-                 f"last failure's message, and that merge-lane-2's watcher assigns no review until the assignment "
+                 f"last failure's message, and that merge-lane's watcher assigns no review until the assignment "
                  f"file is made.\n"
                  f"  If you are a subagent, tell the agent that dispatched you instead of the user.")
             return 1
@@ -941,7 +945,7 @@ def merge_lane_pull_request_review_assignments_seed(path, seed_path, repo, token
             return 1
         emit(f"WATCH: wrote {len(assignments)} assignment(s) to {path}: {from_seed} from {seed_path}, "
              f"and {len(assignments) - from_seed} open pull request(s) with a review by "
-             f"the GitHub account {fix_round.MERGE_LANE_2_REVIEWER_LOGIN}, each given the merge-lane agent-seat of "
+             f"the GitHub account {fix_round.MERGE_LANE_2_REVIEWER_LOGIN}, each given the reviewer agent-seat of "
              f"{MERGE_LANE_BY_PULL_REQUEST_NUMBER_REMAINDER_TEXT}")
         if leftover:
             warn(f"merge-lane-open-prs-watch-and-reviewer-assign: the assignment file {path} was made, "
@@ -959,7 +963,7 @@ def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, opt
     except OSError as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: cannot list {lane}'s pull requests, because "
              f"the lock file beside the assignment file {path} cannot be opened or locked ({error}).\n"
-             f"  Tell merge-lane-2, which runs the watcher, quoting this message.\n"
+             f"  Tell merge-lane, which runs the watcher, quoting this message.\n"
              f"  If you are a subagent, report this message to the agent that dispatched you instead of acting on it.")
         return 1
     try:
@@ -967,12 +971,12 @@ def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, opt
             assignments = merge_lane_pull_request_review_assignments_file_read(path)
     except MergeLanePullRequestReviewAssignmentsFileUnusable as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: cannot list {lane}'s pull requests, because "
-             f"{error}. merge-lane-2's open-pull-request watcher meets the same failure, and "
+             f"{error}. merge-lane's open-pull-request watcher meets the same failure, and "
              f"assigns no review until the file is repaired.\n"
-             f"  If you are merge-lane-2, repair the file by the step for your case:\n"
+             f"  If you are merge-lane, repair the file by the step for your case:\n"
              + merge_lane_pull_request_review_assignments_file_repair_steps(path, error.case, options_in_use)
              .replace("\n  ", "\n    ").replace("  ", "    ", 1)
-             + "  Otherwise, review the pull requests merge-lane-2 has forwarded to you as "
+             + "  Otherwise, review the pull requests merge-lane has forwarded to you as "
              "REVIEW-ASSIGNED lines, and run this command again before you start the next one.\n"
              "  If you are a subagent, report this message to the agent that dispatched you instead of acting on it.")
         return 1
@@ -1291,7 +1295,7 @@ def merge_batch_started_when_lines_wait(arguments, task_list_directory, state, s
     """Run the merge queue program's merge-batch-start --quiet when a line waits and no merge
     batch has started for inputs, or a merge batch left its in-progress file, and return the
     exit status. Nothing waiting, nothing changed, a merge batch already running and a stop
-    file all print nothing and write no task, so merge-lane-2 hears only of a failure. Not
+    file all print nothing and write no task, so merge-lane hears only of a failure. Not
     handled: a merge batches directory whose permissions deny the lookup of its in-progress
     file, which Python 3.14 then takes as absent, while Python 3.13 raises PermissionError."""
     in_progress = (Path(arguments.merge_batches_directory or queue.DEFAULT_MERGE_BATCHES_DIRECTORY)
@@ -1479,7 +1483,7 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             f"at its nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}, conflicts with main's commit "
             f"{main_sha[:HEAD_SHA_PREFIX_CHARS]} in "
             f"{', '.join(files[:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED])}. It is marked ready for review "
-            f"and waits for a merge-lane agent-seat's review, so its nn-head-commit is a frozen-head: a new "
+            f"and waits for a reviewer agent-seat's review, so its nn-head-commit is a frozen-head: a new "
             f"commit cannot fix it, and a review of it as it stands would be wasted, since it could not merge.\n"
             f"Run `python3 scripts/branch-conflict-check.py --pull-request {number}` on ned-box in a "
             f"topic-worktree cut from origin/main, not in your agent-home, and do what it prints. When it "
@@ -1538,7 +1542,7 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             else:
                 agree = (f"keep #{other['number']}, whose author has no agent-seat on ned-box and which already "
                          f"has a merge-lane verdict, and do not comment on it, since a comment holds its merge "
-                         f"until merge-lane-2 reviews it again")
+                         f"until merge-lane reviews it again")
             messages.append((
                 f"pair {first} {a['head_sha']} {second} {b['head_sha']} to {recipient['number']}", recipient,
                 f"Pull requests #{recipient['number']} (nn-head-commit "
@@ -1789,7 +1793,7 @@ def parse_arguments(argv):
     parser = argparse.ArgumentParser(
         description="Watch a repository's open pull requests; print one "
                     "line per newly opened pull request, per new head "
-                    "commit on an open one, per draft marked ready, and per merge-lane agent-seat assigned to review one. "
+                    "commit on an open one, per draft marked ready, and per reviewer agent-seat assigned to review one. "
                     "A draft raises no line.")
     parser.add_argument("--repo", default=DEFAULT_REPO,
                         help=f"OWNER/NAME to watch (default: {DEFAULT_REPO})")
@@ -1823,7 +1827,7 @@ def parse_arguments(argv):
                                    "page")
     when_to_exit.add_argument("--poll-once", action="store_true",
                               help="make one poll, append its events to the event file, "
-                                   "open a task on merge-lane-2's task list when one is "
+                                   "open a task on merge-lane's task list when one is "
                                    "due, and exit; the form the cron job runs")
     when_to_exit.add_argument("--poll-once-write-baseline", action="store_true",
                               help="write the first state file for --poll-once from the "
@@ -1841,7 +1845,7 @@ def parse_arguments(argv):
                         help="the GHI-MD edit job's notices directory to list each "
                              "poll (default: %(default)s)")
     parser.add_argument("--merge-lane-pr-review-assignments-file", type=Path,
-                        help="the file of '<pull request number> <merge-lane agent-seat>' "
+                        help="the file of '<pull request number> <reviewer agent-seat>' "
                              "lines this watcher reads and rewrites at each poll (default: "
                              f"{MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE} with the "
                              "default --repo; with another --repo, none, and no review is "
@@ -1870,7 +1874,7 @@ def parse_arguments(argv):
         type=Path, metavar="SEED_FILE",
         help="make the assignment file, once, from SEED_FILE's lines in the same format, "
              "plus each other open pull request with a review by "
-             f"{fix_round.MERGE_LANE_2_REVIEWER_LOGIN}, given the merge-lane agent-seat of "
+             f"{fix_round.MERGE_LANE_2_REVIEWER_LOGIN}, given the reviewer agent-seat of "
              "its number's remainder (1 merge-lane-1, 0 merge-lane-3, 2 none, left for the "
              "watcher to deal); "
              "refuses when the file exists; then exit instead of watching")

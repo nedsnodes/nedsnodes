@@ -9,7 +9,7 @@ Each nn-system has its own directory under `nn-systems/`, or files still to move
 - **cold-read**, `nn-systems/cold-read/`: the programs /cold-read runs, which have reviewer models read a document as a fresh reader would and report what is unclear.
 - **design-to-main**, whose files are still in `docs/design-to-main/`: the workflow that takes an approved design to code, tests and a pull request.
 - **handoff-system**, `nn-systems/handoff/`: replaces an agent-session with a fresh one that continues from the session-handoff the old one wrote, and restarts agent-seats that crash. Overview: [the handoff-system's nn-architecture-overview](nedsnodes-handoff-architecture-overview.md).
-- **main-gatekeeper**, `nn-systems/main-gatekeeper/`: the program that will be the only way a change reaches main; until it runs, changes reach main by pull request through merge-lane-2.
+- **main-gatekeeper**, `nn-systems/main-gatekeeper/`: the program that will be the only way a change reaches main; until it runs, changes reach main by pull request through merge-lane.
 - **nn-shared-database**, `nn-systems/nn-shared-database/`: the project's shared database on ned-box and the one service that reads and writes it.
 - **skills**, `nn-systems/skills/`: the programs of the skills that have code of their own; each skill's `SKILL.md` stays under `.claude/skills/`.
 
@@ -19,7 +19,7 @@ Each nn-system has its own directory under `nn-systems/`, or files still to move
 
 A critical component is a part the project does not own and whose failure stops work that has no other way to go on.
 
-- **ned-box, its disk included.** Most agent-seats run there, merge-lane-2 merges every pull request there, merge-lane-1, merge-lane-2 and merge-lane-3 manage their reviews there, and the log-store is kept there.
+- **ned-box, its disk included.** Most agent-seats run there, merge-lane merges every pull request there, reviewer-1, merge-lane and reviewer-2 manage their reviews there, and the log-store is kept there.
 - **The user's Mac, its disk included.** The user reads and answers from it, and its own agent-seats run there.
 - **The network between the Mac and ned-box.** The Mac reaches ned-box, and the log-store through the `/Volumes/nedhome` mount, only over it.
 - **git.** Every change reaches main as a commit on an nn-topic-branch.

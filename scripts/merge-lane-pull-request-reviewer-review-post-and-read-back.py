@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Post a pull request review, the Claude reviewer's as mac-claude or merge-lane-2's as ned-review-merge, then read it back from GitHub.
+"""Post a pull request review, the Claude reviewer's as mac-claude or merge-lane's as ned-review-merge, then read it back from GitHub.
 
 Did the review get posted on the named nn-head-commit, as the review file
 says? Exits 0 if the review was posted and read back as expected, and with it any
@@ -19,26 +19,26 @@ comments. A COULD_NOT_REVIEW verdict is refused: nothing is posted for a
 review that did not finish.
 
 With --github-account mac-claude, the default, the file is the Claude
-reviewer's answer without its "note", which is for merge-lane-2 and never
+reviewer's answer without its "note", which is for merge-lane and never
 posted: the shape of merge-lane-pull-request-claude-reviewer-review-schema.json
 less "note", each comment with exactly "path", "line" and "body". A file that
 still carries "note" is refused, like any other extra key. It is posted with
 the token in ~/.config/nedsnodes/mac-claude.token, with the file's verdict.
 Its event is the verdict when the pull request's author is ned-review-merge,
 because GitHub refuses an approving review from a pull request's author and
-merge-lane-2 approves as that account; for any other author the event is
-COMMENT, and merge-lane-2 records the verdict itself.
+merge-lane approves as that account; for any other author the event is
+COMMENT, and merge-lane records the verdict itself.
 
-With --github-account ned-review-merge, the file is merge-lane-2's own review,
+With --github-account ned-review-merge, the file is merge-lane's own review,
 which restates every finding the round's reviewers raised, each comment with
 exactly "path", "line", "body" and "finding_category", one of FINDING_CATEGORIES, the
-two grades of merge-lane-2's seat-brief, and may carry "nit": true, which marks a
+two grades of merge-lane's seat-brief, and may carry "nit": true, which marks a
 fix-later finding as a nit; "nit" with any other value, or on a comment of any other grade, is
 refused. A comment may instead carry "dropped": true in place of "finding_category", which marks a
-finding that merge-lane-2's seat-brief drops: it carries no grade and no one is asked to fix it, so
+finding that merge-lane's seat-brief drops: it carries no grade and no one is asked to fix it, so
 neither the fix-round program nor the follow-up program lists it. "dropped" with any other value,
 beside "finding_category", or beside "nit" is refused. A dropped comment
-may also carry "harm": "negligible", saying question 3 of merge-lane-2's seat-brief rates the finding's
+may also carry "harm": "negligible", saying question 3 of merge-lane's seat-brief rates the finding's
 harm negligible; "harm" with any other value, or on a comment that is not dropped, is refused. A dropped
 comment naming a Codex finding whose hashtag lines in Codex's report answer
 `#false_report_of_success_on_failure` yes is refused, since such a failure is never dropped, and so is
@@ -71,17 +71,18 @@ reads non-blocking findings by:
 - when N comments are fix-now, N at least 1, the body carries
   "**Blocking: N**" alone on its line, after the verdict line and a blank
   line, the only place the fix-round program's BLOCKING_COUNT_PATTERN reads
-  it, and only on merge-lane-2's reviews. No count is written when N is 0;
+  it, and only on merge-lane's reviews. No count is written when N is 0;
 - after the count, a blank line and the fix-round program's REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT
-  naming the merge-lane that posts the review, the agent-seat GIT_AUTHOR_NAME names, which
-  the fix-round program sends the round's messages to. Every merge-lane posts as
-  ned-review-merge, so nothing else on GitHub tells them apart. A review that requests
-  changes is refused when GIT_AUTHOR_NAME is not a merge-lane's name, such as merge-lane-1;
+  naming the agent-seat that posts the review by its git author name, which GIT_AUTHOR_NAME
+  gives, and to which the fix-round program sends the round's messages. merge-lane, reviewer-1
+  and reviewer-2 all post as ned-review-merge, so nothing else on GitHub tells them apart. A
+  review that requests changes is refused when GIT_AUTHOR_NAME is not one of their git author
+  names, such as merge-lane-1;
 - the posted verdict is REQUEST_CHANGES when any comment is fix-now and
   APPROVE otherwise. A file whose verdict is REQUEST_CHANGES with no
   fix-now comment is refused rather than posted as an approval.
 
-merge-lane-2's verdict review answers for every Codex finding on the reviewed
+merge-lane's verdict review answers for every Codex finding on the reviewed
 commit. The program reads each codex-review-run-record.json under
 <--merge-lane-worktrees-and-outputs-directory>/cx/pr<n>-*/ whose "head_commit"
 is --head-commit, as merge-lane-code-review-codex-cell-run-on-pull-request-head.py
@@ -95,11 +96,11 @@ heading is refused the same way when it holds text such as '"findings": [{', as
 Codex's review object does whether or not it is valid JSON, or when some JSON
 value in it decodes to an object with a non-empty "findings" list, as one with
 escaped keys does. Not handled: a clean report that quotes such text or such an
-object is refused too; the agent then asks merge-lane-2. Then:
+object is refused too; the agent then asks merge-lane. Then:
 - the file's optional "merge_lane_codex_review_finding_grades" lists one
   {"finding": <the id the refusal prints>, "grade": <grade>} per finding, the grade one
   of CODEX_FINDING_GRADES: a grade of FINDING_CATEGORIES, DROPPED_CODEX_FINDING_GRADE for a finding
-  merge-lane-2 drops, or "does-not-hold", which alone also takes a one-line "reason".
+  merge-lane drops, or "does-not-hold", which alone also takes a one-line "reason".
   The program refuses a finding with no grade, a grade for no finding on this commit, and
   a fix-now or fix-later grade with no comment of that finding_category, or a dropped grade with
   no dropped comment, whose body names the finding as "Codex finding <id>", since the fix-round program and the
@@ -149,10 +150,10 @@ object is refused too; the agent then asks merge-lane-2. Then:
   A plan that fails, or does not give a known tier for this
   commit, also refuses, since the program then cannot tell whether a run belongs.
 
-merge-lane-2's review file may instead be exactly {"body": ...}, a review with
+merge-lane's review file may instead be exactly {"body": ...}, a review with
 no verdict, posted as COMMENT with the body as written, for the review
 scripts/merge-gate.sh asks for when the pull request has activity after
-reviewed-since: one saying what merge-lane-2 read. The program asks the gate's
+reviewed-since: one saying what merge-lane read. The program asks the gate's
 own check, merge-gate.sh --print-new-activity-count-after-reviewed-since-bound,
 how much was posted or edited after reviewed-since, which the gate works out
 itself, and refuses the file when the answer is nothing, since a verdict
@@ -168,18 +169,18 @@ file, takes no inline comments. A fix-now comment moved into the body
 still counts in N but carries no inline mark; the fix-round program refuses a
 round whose review's body holds one, instead of missing the finding.
 
-The verdict as mac-claude: merge-lane-2's verdict review on a pull request
+The verdict as mac-claude: merge-lane's verdict review on a pull request
 ned-review-merge opened is a COMMENT, so the verdict GitHub counts must come
 from mac-claude. Once the Codex checks above pass, the program reads the
 commit's review tier from pull-request-review-plan.py --json, the delta tier
 when a delta-only review applies. At a tier that runs a Claude reviewer, that
-reviewer posts the verdict. At any other, the program posts merge-lane-2's
+reviewer posts the verdict. At any other, the program posts merge-lane's
 review and then, with mac-claude's token, the same verdict as an approval or a
 request for changes whose body is the verdict line and one line, which names
 the merge-lane GIT_AUTHOR_NAME names and the review it posted, and says no
 Claude reviewer ran; it has no inline comments, so the fix-round program reads
 each finding once. The plan, mac-claude's token and GIT_AUTHOR_NAME are checked
-before anything is posted. merge-lane-2's review there ends with the review
+before anything is posted. merge-lane's review there ends with the review
 file's SHA-256 in an HTML comment. When the latest ned-review-merge verdict
 review on the commit carries the review file's SHA-256, the run is a rerun: it
 posts no second copy, and posts as mac-claude only when no approval or request
@@ -201,7 +202,7 @@ that lack, or leave unanswered, one of the hashtag lines docs/agents/pr-reviewer
 each finding on code to end with, FINDING_FACT_LINE_HASHTAGS, and names each such finding and the hashtags it
 lacks; a line that starts with the older label a hashtag replaced, from FINDING_FACT_LINE_OLDER_LABELS, counts
 as that hashtag's line. The findings are the comments of the
-Claude reviewer's file, and for merge-lane-2's review, the Codex findings on the
+Claude reviewer's file, and for merge-lane's review, the Codex findings on the
 commit, each finding's text running from its heading to the next one. The posted review is then read
 back by the id GitHub returned, and its state and commit must be the ones
 asked for.
@@ -318,7 +319,7 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # The state GitHub gives a review posted with each event.
 EVENT_STATES = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED",
                 "COMMENT": "COMMENTED"}
-# Ends merge-lane-2's review when a mac-claude review of its verdict follows, so that a rerun finds it.
+# Ends merge-lane's review when a mac-claude review of its verdict follows, so that a rerun finds it.
 REVIEW_FILE_SHA256_BODY_LINE_FORMAT = "<!-- review file SHA-256: {sha256} -->"
 # The part of the mac-claude review's line that a rerun finds it by; the ";" ends the review id.
 MAC_CLAUDE_VERDICT_REVIEW_NAMES_MERGE_LANE_REVIEW_FORMAT = "gave this verdict in ned-review-merge's review {review_id};"
@@ -351,7 +352,7 @@ NOT_A_MERGE_LANE = (
     "which it takes from GIT_AUTHOR_NAME, but GIT_AUTHOR_NAME is {name!r}, not a merge-lane's name "
     "such as merge-lane-1.\n"
     "Do not post the review any other way.\n"
-    "If you are a merge-lane, run the same command again with your agent-seat's name before it, as in "
+    "If you are merge-lane, reviewer-1 or reviewer-2, run the same command again with your git author name before it, as in "
     "GIT_AUTHOR_NAME=merge-lane-1 python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py ...\n"
     "Otherwise tell the user this message.")
 CHANGES_REQUESTED_REVIEW_NAMES_MERGE_LANE = (
@@ -364,14 +365,14 @@ DROPS_RECORDED_THOUGH_REVIEW_NOT_POSTED = (
     "The findings record already holds these rows as dropped by this review, though the review was not posted: "
     "{rows}.\n"
     "If you post this review file again, nothing more is needed: the rerun decides the same rows again.\n"
-    "If you will not post it, tell merge-lane-2 with SendMessage the rows above, so that it reopens them, because "
+    "If you will not post it, tell merge-lane with SendMessage the rows above, so that it reopens them, because "
     "a later review would otherwise read a drop from a review that never appeared.")
 DROPS_RECORDED_THOUGH_REVIEW_MAY_NOT_BE_POSTED = (
     "The findings record already holds these rows as dropped by this review, which may or may not be posted: "
     "{rows}.\n"
     "If the review is on the pull request, or you post this review file again, nothing more is needed: a rerun "
     "decides the same rows again.\n"
-    "If the review is not on the pull request and you will not post it, tell merge-lane-2 with SendMessage the "
+    "If the review is not on the pull request and you will not post it, tell merge-lane with SendMessage the "
     "rows above, so that it reopens them, because a later review would otherwise read a drop from a review that "
     "never appeared.")
 # A failed post may still have made the review on GitHub.
@@ -558,7 +559,7 @@ def codex_grades_of_earlier_reviews_read(account, number, head):
 
 def read_review_file(path, account):
     """Return (verdict, body, comments, Codex answers, the SHA-256 of the bytes read) from the account's review
-    file, verdict None for merge-lane-2's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
+    file, verdict None for merge-lane's review with no verdict, or raise ReviewFileUnusable. The Codex answers are the file's
     grades of Codex findings and its answers on earlier fix-now ones, as a dict holding
     CODEX_FINDING_GRADES_KEY and MERGE_LANE_CODEX_REVIEW_EARLIER_FIX_NOW_FINDING_ANSWERS_KEY when the file has them."""
     try:
@@ -1190,7 +1191,7 @@ def findings_record_add(program, number, head, findings, matched, answers, earli
         record_id = rows[finding]
         completed = subprocess.run(
             [sys.executable, str(program), "decide", str(record_id), "--state", DROPPED_FINDINGS_RECORD_ROW_STATE,
-             "--decision", f"dropped by merge-lane-2's review of pull request {number} at "
+             "--decision", f"dropped by merge-lane's review of pull request {number} at "
                            f"{head}"],
             stdin=subprocess.DEVNULL, capture_output=True, text=True)
         if completed.returncode != 0:
@@ -1216,7 +1217,7 @@ def review_comment_opening_mark_for_finding_category(category, nit=False, droppe
 
 
 def finding_category_and_text_read_from_review_comment_opening_mark(body):
-    """(finding_category, text, nit, dropped) of a posted merge-lane-2 comment, read by the mark it opens with,
+    """(finding_category, text, nit, dropped) of a posted merge-lane comment, read by the mark it opens with,
     a mark of a retired grade name included, nit True only for a nit mark, and dropped True only for a dropped mark; or
     None when it opens with none. A dropped finding carries no grade, but reads as fix-later, so that a later
     review's drop pairs with the finding an earlier review graded fix-later. A blocking mark is read as the
@@ -1424,7 +1425,7 @@ def posted_review_line(review_id, number, account, event, verdict, head):
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
         description="Post a pull request review, the Claude reviewer's as mac-claude or "
-                    "merge-lane-2's as ned-review-merge, then read it back. Exits 0 if the review was posted and read back as "
+                    "merge-lane's as ned-review-merge, then read it back. Exits 0 if the review was posted and read back as "
                     "expected, 2 otherwise.")
     parser.add_argument("--pull-request", type=int, required=True,
                         help="the pull request's number")
@@ -1477,13 +1478,13 @@ def review_post(argv, decided_rows, review_state):
     try:
         verdict, body, comments, codex_answers, review_file_sha256 = read_review_file(arguments.review_file, account)
     except ReviewFileUnusable as error:
-        # merge-lane-2 writes its own file, so no reviewer's run is to blame and it can fix the file.
+        # merge-lane writes its own file, so no reviewer's run is to blame and it can fix the file.
         print(NOT_POSTED.format(reason=f"the review file {arguments.review_file} {error}")
               if account == MERGE_LANE_ACCOUNT  # pragma: no mutate, --github-account allows only mac-claude and ned-review-merge, and mac-claude sorts before ned-review-merge, so >= gives what == gives
               else REVIEW_FILE_UNUSABLE.format(path=arguments.review_file, reason=error),
               file=sys.stderr)
         return EXIT_NOT_POSTED
-    # The reviewer's findings are its comments, or for merge-lane-2's verdict review, Codex's findings.
+    # The reviewer's findings are its comments, or for merge-lane's verdict review, Codex's findings.
     fact_line_lacks = [(f"{comment['path']}:{comment['line']}", finding_fact_lines_lacking(comment["body"]))
                        for comment in comments]
     matched, added, plan = {}, {}, None

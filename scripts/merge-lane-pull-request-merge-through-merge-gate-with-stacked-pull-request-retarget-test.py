@@ -224,8 +224,8 @@ answer = json.load(open(os.path.join(directory, "go-ahead-answer.json")))
 sys.stdout.write(answer[0])
 sys.exit(answer[1])
 '''
-GO_AHEAD_COUNT_ONLY = ("12 open pull requests that are not drafts wait for merge-lane-2 to review "
-                       "or merge them. ... The count is over 10, the most at which merge-lane-2's "
+GO_AHEAD_COUNT_ONLY = ("12 open pull requests that are not drafts wait for merge-lane to review "
+                       "or merge them. ... The count is over 10, the most at which merge-lane's "
                        "queue is quiet, so no agent-seat holding mutant-test tasks is released; "
                        "fake go-ahead\n", 3)
 RUNNER_PASSED_SUMMARY ="SUMMARY: 1 passed, 0 failed, 1 total; fake runner"
@@ -1366,7 +1366,7 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
     check("a stop file that cannot be written is reported with what to do, and the exit code "
           "stays 3",
           exit_code == 3 and "so the merge queue does not stop for this outcome" in output
-          and "if you are merge-lane-2, append a HOLD- line" in output,
+          and "if you are merge-lane, append a HOLD- line" in output,
           f"exit {exit_code}\n{output}")
 
     def outputs_is_a_file(directory):
@@ -1471,7 +1471,7 @@ def merge_program_lock_and_merge_queue_stop_file_cases(scratch):
         program.common.DEFAULT_MERGE_LANE_WORKTREES_AND_OUTPUTS_DIRECTORY = saved_default
     words = printed_start_command()
     parsed = queue.parse_arguments(words[2:])
-    check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane-2 "
+    check("a stop file no merge queue run wrote, so with no stopped notice, sends merge-lane "
           "to merge-batch-start, whose STOPPED line covers that case, and names no notice",
           words[1] == str(queue_program) and parsed.subcommand == "merge-batch-start"
           and queue_program.is_file() and "stopped notice says" not in output,

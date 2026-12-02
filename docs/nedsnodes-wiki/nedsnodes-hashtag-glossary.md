@@ -34,7 +34,7 @@ This page lists every hashtag in alphabetical order and is the one place a hasht
 - `#emergency_stop_lifted` — the last line of an emergency-stop file once the stop is lifted, with the user's words.
 - `#false_report_of_success_on_failure` — a fact line ending each code finding of a pull request review: whether a step whose result someone relies on can fail while the code reports success, reports nothing, or reports a failure without saying what the step changed, `yes` or `no`.
 - `#follow_up` — on a `#root_cause_not_fixed` line of a pull request's description, marks the link to the GHI or pull request that will fix the root cause.
-- `#follow_up_request` — the line `#follow_up_request pull request <number>` that opens merge-lane-2's list of non-blocking findings for the author to follow up after a merge.
+- `#follow_up_request` — the line `#follow_up_request pull request <number>` that opens merge-lane's list of non-blocking findings for the author to follow up after a merge.
 - `#frozen_copy_changed_during_run` — the line a cold-read program prints when the frozen-copy the reviewers read changed during the run.
 - `#held_on_ruling` — the pull request review line `#held_on_ruling <walk name> item <number>` that holds the pull request until the user rules on that approval-walk item.
 - `#item_page` — the walk-minutes line `#item_page item N of M <link>`, or `#item_page item N of M publish failed: <reason>`, that records the published page of an approval-walk item or that its publish failed.

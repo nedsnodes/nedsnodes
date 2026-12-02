@@ -116,7 +116,7 @@ def merge_gate_notice(suites):
             task = (f"repair task #{fields['repair_task_id']} on "
                     f"{fields['repair_task_agent_seat']}'s task list"
                     if fields["repair_task_id"] is not None
-                    else "no repair task, so merge-lane-2 asks the user who fixes it")
+                    else "no repair task, so merge-lane asks the user who fixes it")
             name = suite if test == suite else f"{suite}: {test}"
             lines.append(f"  {name}: failed at {fields['commit'][:12]}, after pull request "
                          f"{fields['pull_request']}, on {fields['failed_at']}; log "
@@ -139,7 +139,7 @@ def main(argv=None):
         print(f"{NOTICE_HEADING}: {error}. merge-gate.sh cannot show which suites fail on main "
               f"until this is fixed; the gate goes on.\n"
               f"If the file holds bad JSON, read it, then fix it. If you cannot, send this message "
-              f"to merge-lane-2, which owns the record.", file=sys.stderr)
+              f"to merge-lane, which owns the record.", file=sys.stderr)
         return 1
     if notice:
         print(notice)

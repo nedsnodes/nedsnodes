@@ -1065,7 +1065,7 @@ try:
           and "Issue edits go through gh as normal; document-side changes"
           in ghi_ask.COLD_START_PROMPT_TEMPLATE
           and ghi_ask.COLD_START_PROMPT_TEMPLATE.count("text from the mirror") == 1
-          and "whose pull request merge-lane-2 reviews and merges; never push to main yourself."
+          and "whose pull request merge-lane reviews and merges; never push to main yourself."
           in ghi_ask.COLD_START_PROMPT_TEMPLATE
           and "landed on main immediately" not in ghi_ask.COLD_START_PROMPT_TEMPLATE,
           ghi_ask.COLD_START_PROMPT_TEMPLATE[:1500])
