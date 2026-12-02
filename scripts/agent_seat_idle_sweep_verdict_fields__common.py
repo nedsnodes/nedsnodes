@@ -69,6 +69,10 @@ SUBAGENT_DESCRIPTION = "description"
 # those commands, [a background command entry].
 SUBAGENT_STOPPED_AT = "stopped_at"
 SUBAGENT_OWN_RUNNING_BACKGROUND_COMMANDS = "own_running_background_commands"
+# Key a running subagent entry carries when the subagent has not stopped: the descriptions of the
+# background commands it launched that still run, [string or null]. Only the sweep's task holds read
+# it; the judge is not shown it.
+RUNNING_SUBAGENT_OWN_RUNNING_BACKGROUND_COMMAND_DESCRIPTIONS = "own_running_background_command_descriptions"
 HANDOFF_DEFERRED_MARKER = "handoff_deferred_marker"  # path or null
 USAGE_LIMIT = "usage_limit"
 SENTENCES = "sentences"
