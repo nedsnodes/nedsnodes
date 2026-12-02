@@ -1767,10 +1767,10 @@ with tempfile.TemporaryDirectory() as scratch:
         walk_directory = path / "docs" / "walk"
         walk_directory.mkdir(parents=True)
         for suffix, text in (("", "# walk\n\n## Item 1 of 1\n"), ("-minutes", "# minutes\n\nItem 1 ruled.\n"),
-                             ("-draft", "# draft\n"), ("-suggestions", "# an earlier walk's fast read report\n")):
+                             ("__draft", "# draft\n"), ("-suggestions", "# an earlier walk's fast read report\n")):
             (walk_directory / f"{walk_name}{suffix}.md").write_text(text, encoding="utf-8")
-        (walk_directory / "never-presented-2026-10-31-draft.md").write_text("# draft\n", encoding="utf-8")
-        (walk_directory / f"{walk_name}-round-1-draft.md").write_text("# round 1\n", encoding="utf-8")
+        (walk_directory / "never-presented-2026-10-31__draft.md").write_text("# draft\n", encoding="utf-8")
+        (walk_directory / f"{walk_name}-round-1__draft.md").write_text("# round 1\n", encoding="utf-8")
         (walk_directory / "notes.txt").write_text("not a walk file\n", encoding="utf-8")
         return path
 
@@ -1795,9 +1795,9 @@ with tempfile.TemporaryDirectory() as scratch:
           "no walk role, and removes the worktree anyway",
           "walk-wt: 3 file(s) in docs/walk/ no walk ships" in shipped.stdout
           and "docs/walk/notes.txt" in shipped.stdout
-          and "docs/walk/never-presented-2026-10-31-draft.md" in shipped.stdout
-          and f"docs/walk/{walk_name}-round-1-draft.md" in shipped.stdout
-          and not (walk_store / "walk" / "never-presented-2026-10-31-draft.md").exists(),
+          and "docs/walk/never-presented-2026-10-31__draft.md" in shipped.stdout
+          and f"docs/walk/{walk_name}-round-1__draft.md" in shipped.stdout
+          and not (walk_store / "walk" / "never-presented-2026-10-31__draft.md").exists(),
           shipped.stdout)
     check("--remove counts an earlier walk's <name>-suggestions.md as shipped, not as a file no walk ships",
           (walk_store / "walk" / f"{walk_name}-suggestions.md").is_file()
@@ -1831,14 +1831,14 @@ with tempfile.TemporaryDirectory() as scratch:
 
     refused_walk_store = scratch / "refused-walk-store"
     (refused_walk_store / "walk").mkdir(parents=True)
-    (refused_walk_store / "walk" / f"{walk_name}-draft.md").write_text(
+    (refused_walk_store / "walk" / f"{walk_name}__draft.md").write_text(
         "# another checkout's draft\n", encoding="utf-8")
     refused_walk_wt = worktree_holding_a_walk("refused-walk-wt")
     refused = run_clean_shipping_to(str(refused_walk_store / "cold-read-records"), None, "--remove")
     check("--remove keeps a worktree whose walk was REFUSED a draft, exits 1, and says the walk's "
           "owner decides which copy is right",
           refused_walk_wt.exists()
-          and (refused_walk_wt / "docs" / "walk" / f"{walk_name}-draft.md").is_file()
+          and (refused_walk_wt / "docs" / "walk" / f"{walk_name}__draft.md").is_file()
           and "refused-walk-wt: record shipment FAILED, worktree kept — " in refused.stdout
           and f"(REFUSED: {walk_name}" in refused.stdout
           and "refused-walk-wt: for each walk whose line starts REFUSED:, the log-store holds "
@@ -1905,15 +1905,15 @@ with tempfile.TemporaryDirectory() as scratch:
           overlapping.stdout + overlapping.stderr)
     remove_worktree_for_next_case(overlapping_walk_wt)
 
-    # Walk foo-draft has minutes and no walk text, beside a whole walk foo: a shipper given foo-draft.md
-    # would resolve it to foo, ship foo, and the removal would delete foo-draft's minutes.
+    # Walk foo__draft has minutes and no walk text, beside a whole walk foo: a shipper given foo__draft.md
+    # would resolve it to foo, ship foo, and the removal would delete foo__draft's minutes.
     unpresented_walk_wt = managed / "unpresented-walk-wt"
     git(checkout, "worktree", "add", "-b", "unpresented-walk-wt-branch", str(unpresented_walk_wt), "origin/main")
     give_stopped_owner(unpresented_walk_wt)
     unpresented_directory = unpresented_walk_wt / "docs" / "walk"
     unpresented_directory.mkdir(parents=True)
     for file_name, text in ((f"{walk_name}.md", "# walk\n"), (f"{walk_name}-minutes.md", "# minutes\n"),
-                            (f"{walk_name}-draft-minutes.md", "# minutes of a walk with no walk text\n")):
+                            (f"{walk_name}__draft-minutes.md", "# minutes of a walk with no walk text\n")):
         (unpresented_directory / file_name).write_text(text, encoding="utf-8")
     unpresented = run_clean_shipping_to(str(scratch / "unpresented-walk-store" / "cold-read-records"),
                                         None, "--remove")
@@ -1921,7 +1921,7 @@ with tempfile.TemporaryDirectory() as scratch:
           "another walk's name with a role suffix added",
           unpresented_walk_wt.exists()
           and f"unpresented-walk-wt: record shipment FAILED, worktree kept — removing it would delete "
-          f"a record the log-store does not hold: docs/walk/{walk_name}-draft-minutes.md (FAILED:"
+          f"a record the log-store does not hold: docs/walk/{walk_name}__draft-minutes.md (FAILED:"
           in unpresented.stdout and unpresented.returncode == 1,
           unpresented.stdout + unpresented.stderr)
     remove_worktree_for_next_case(unpresented_walk_wt)

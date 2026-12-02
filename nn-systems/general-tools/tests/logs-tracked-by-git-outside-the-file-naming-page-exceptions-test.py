@@ -7,7 +7,7 @@ nn-systems/general-tools/log_suffix_and_extension_file_classify__common.py
 classifies one, is kept in the log-store and never in git, with two
 exceptions, which this test allows:
 
-  * a `-draft` or `-candidate` file in a draft place, as
+  * a `__draft` file in a draft place, as
     .claude/guard-hooks/draft_document_place_directories_definition_and_membership__common.py defines one
     for the instruction-file guard too. Whether the file is still pending
     approval, as the page also asks, is not something a file name shows, so
@@ -56,7 +56,7 @@ def log_is_allowed_in_git(path):
     """Return True when `path`, a log, falls under one of the page's two exceptions."""
     parts = PurePosixPath(path).parts
     stem = PurePosixPath(path).stem
-    if draft_place.directory_is_a_draft_document_place(parts[:-1]) and stem.endswith(("-draft", "-candidate")):
+    if draft_place.directory_is_a_draft_document_place(parts[:-1]) and stem.endswith("__draft"):
         return True
     return parts[:2] == ("docs", "issues") and GHI_MD_NAME.fullmatch(parts[-1]) is not None
 
@@ -80,22 +80,22 @@ def check(name, condition, detail=None):
 
 
 ALLOWED = (
-    "docs/drafts/plan-draft.md",
-    "docs/drafts/sub/plan-candidate.md",
-    "docs/agents/queue/brief-draft.md",
-    "docs/issues/queue/issue-candidate.txt",
+    "docs/drafts/plan__draft.md",
+    "docs/drafts/sub/plan__draft.md",
+    "docs/agents/queue/brief__draft.md",
+    "docs/issues/queue/issue__draft.txt",
     "docs/issues/142-draft-md-prompt-research-report.md",
     "docs/issues/archived/43-step-2-inputs-log.md",
 )
 NOT_ALLOWED = (
     "docs/drafts/plan-report.md",
-    "nn-queue/item-draft.md",
+    "nn-queue/item__draft.md",
     "docs/agents/queue/brief-log.md",
-    "docs/plan-draft.md",
-    "drafts/plan-draft.md",
-    "queue-draft.md",
-    "docs/queue-notes/plan-draft.md",
-    "docs/issues/archived/notes-draft.md",
+    "docs/plan__draft.md",
+    "drafts/plan__draft.md",
+    "queue__draft.md",
+    "docs/queue-notes/plan__draft.md",
+    "docs/issues/archived/notes__draft.md",
     "docs/issues/notes-report.md",
     "docs/issues/142-run-report.json",
     "scripts/docs/issues/142-run-report.md",
@@ -118,9 +118,9 @@ check("a draft place added to the shared definition reaches the guard",
 saved_names = draft_place.DRAFT_DOCUMENT_PLACE_DIRECTORY_NAMES
 draft_place.DRAFT_DOCUMENT_PLACE_DIRECTORY_NAMES = ("queue", "made-up-draft-place")
 check("a draft place added to the shared definition reaches this audit",
-      log_is_allowed_in_git("docs/made-up-draft-place/plan-draft.md"))
+      log_is_allowed_in_git("docs/made-up-draft-place/plan__draft.md"))
 check("a pending-approval log in the guard's scratch place is still not allowed",
-      not log_is_allowed_in_git(".claude/jobs/plan-draft.md"))
+      not log_is_allowed_in_git(".claude/jobs/plan__draft.md"))
 draft_place.DRAFT_DOCUMENT_PLACE_DIRECTORY_NAMES = saved_names
 check("the guard's scratch places are not draft places for this audit",
       not draft_place.directory_is_a_draft_document_place((".claude", "jobs"))
@@ -128,7 +128,7 @@ check("the guard's scratch places are not draft places for this audit",
 
 check("only logs are reported",
       logs_outside_the_exceptions(["scripts/run-log.py", "logs/run-report.csv", "logs/run-log.txt",
-                                   "docs/drafts/plan-draft.md"]) == ["logs/run-log.txt"])
+                                   "docs/drafts/plan__draft.md"]) == ["logs/run-log.txt"])
 
 listing = subprocess.run(
     ["git", "-C", str(REPOSITORY_ROOT), "ls-files", "-z"], capture_output=True, text=True,

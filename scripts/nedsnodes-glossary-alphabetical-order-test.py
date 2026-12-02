@@ -63,10 +63,8 @@ sort that fires.
 
 THE KEY IS NOT APPLIED ACROSS THE BOUNDARY FROM THE SKILLS TO THE TERMS.
 `-` sorts below `/`, so the key alone would put a term that begins with a
-hyphen above every skill. The page has one, the filename suffix `-draft`,
-approved for the page in the approval-walk
-glossary-names-for-ambiguous-project-words-2026-10-01 (items 3.1 and 3.2,
-"y", 2026-10-01). Before this rule no position passed for it: above the
+hyphen above every skill. The page has such terms, such as the filename
+suffix `-hack`. Before this rule no position passed for it: above the
 skills the skills-first rule fired, and below any entry the key fired. So the
 key compares skills with skills and terms with terms, and the pair of the
 last skill and the first term is left to the skills-first rule alone. Word by
