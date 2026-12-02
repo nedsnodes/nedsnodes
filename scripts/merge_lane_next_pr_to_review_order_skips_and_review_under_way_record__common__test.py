@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py.
+"""Tests for merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common.py.
 
-Run: python3 scripts/merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common__test.py
+Run: python3 scripts/merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common__test.py
 Prints one line per case and exits non-zero if any case fails."""
 
 import importlib.util
@@ -11,9 +11,9 @@ import tempfile
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
-    "merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common",
+    "merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common",
     Path(__file__).resolve().with_name(
-        "merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py"))
+        "merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common.py"))
 next_review = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(next_review)
 
@@ -68,10 +68,10 @@ check("with nothing left after the skips, no pull request is named",
 check("the NEXT: line names the pull request, or none",
       next_review.next_line(5221) == "NEXT: PR #5221" and next_review.next_line(None) == "NEXT: none")
 check("the NEXT: line is read back from the list program's output",
-      next_review.next_line_pull_request_number("a\nPR #1 SKIPPED: x\nNEXT: PR #5221\n") == 5221
-      and next_review.next_line_pull_request_number("NEXT: none\n") is None)
+      next_review.next_pull_request_to_review_number_parsed_from_merge_lane_review_assignments_list_output("a\nPR #1 SKIPPED: x\nNEXT: PR #5221\n") == 5221
+      and next_review.next_pull_request_to_review_number_parsed_from_merge_lane_review_assignments_list_output("NEXT: none\n") is None)
 try:
-    next_review.next_line_pull_request_number("merge-lane-1: 0 open pull request(s)\n")
+    next_review.next_pull_request_to_review_number_parsed_from_merge_lane_review_assignments_list_output("merge-lane-1: 0 open pull request(s)\n")
     check("output with no NEXT: line raises ValueError", False)
 except ValueError:
     check("output with no NEXT: line raises ValueError", True)

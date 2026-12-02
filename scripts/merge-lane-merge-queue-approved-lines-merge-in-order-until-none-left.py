@@ -39,7 +39,7 @@ request's age is the place of its last line: the earlier, the older.
 Waiting pull requests merge in this order, chosen again before each merge:
   1. those that count as high-priority, oldest first: labeled high-priority on GitHub, or one
      that such a pull request is stacked on, as
-     scripts/pull_request_high_priority_label_or_stacked_base_of_labelled_one__common.py says;
+     scripts/pr_high_priority_label_or_stacked_base_of_labelled_one__common.py says;
   2. while the count of prose-only merges in a row is under 3, the oldest prose-only one,
      before any code one;
   3. once that count is 3 or more, the oldest code one, before any prose-only one.
@@ -178,8 +178,8 @@ _gh_read_command_spec = importlib.util.spec_from_file_location(
 gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
 _gh_read_command_spec.loader.exec_module(gh_read_command)
 _high_priority_spec = importlib.util.spec_from_file_location(
-    "pull_request_high_priority_label_or_stacked_base_of_labelled_one__common",
-    SCRIPTS / "pull_request_high_priority_label_or_stacked_base_of_labelled_one__common.py")
+    "pr_high_priority_label_or_stacked_base_of_labelled_one__common",
+    SCRIPTS / "pr_high_priority_label_or_stacked_base_of_labelled_one__common.py")
 high_priority = importlib.util.module_from_spec(_high_priority_spec)
 _high_priority_spec.loader.exec_module(high_priority)
 

@@ -6,7 +6,7 @@ review is not stopped by a fix-round or a high-priority pull request arriving mi
 
 Otherwise the lane's pull requests that wait for its verdict go in three levels:
   1. fix-round: a review verdict asked for changes, and a push came after it;
-  2. high-priority: as scripts/pull_request_high_priority_label_or_stacked_base_of_labelled_one__common.py
+  2. high-priority: as scripts/pr_high_priority_label_or_stacked_base_of_labelled_one__common.py
      says, labelled high-priority or one a high-priority pull request is stacked on;
   3. the rest.
 Within each level, the oldest first: the earliest first marked ready for review, then the lowest
@@ -23,7 +23,7 @@ import os
 from pathlib import Path
 
 # In the open pull request watcher's tie order. merge-lane-2 only merges.
-MERGE_LANES_THAT_REVIEW = ("merge-lane-1", "merge-lane-3")
+MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER = ("merge-lane-1", "merge-lane-3")
 MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE = Path(
     "/home/nedlern/nedsnodes-logs/seats/merge-lane-2/merge-lane-pr-review-assignments.txt")
 NEXT_LINE_PREFIX = "NEXT: "
@@ -41,7 +41,7 @@ def next_line(number):
     return NEXT_LINE_NONE if number is None else f"{NEXT_LINE_PREFIX}PR #{number}"
 
 
-def next_line_pull_request_number(output):
+def next_pull_request_to_review_number_parsed_from_merge_lane_review_assignments_list_output(output):
     """The pull request number the last NEXT: line of the list program's output names, or None for
     NEXT: none. Raises ValueError when the output holds no NEXT: line."""
     for line in reversed(output.splitlines()):

@@ -2121,7 +2121,7 @@ def run_next_line_cases():
             arguments = module.build_review_plan_argument_parser().parse_args(
                 ["--pull-request", str(number), "--json"])
             errors = io.StringIO()
-            with unittest.mock.patch.object(module, "NEXT_LINE_LIST_PROGRAM", fake_list), \
+            with unittest.mock.patch.object(module, "MERGE_LANE_OPEN_PRS_WATCH_AND_REVIEWER_ASSIGN_PROGRAM", fake_list), \
                     unittest.mock.patch.object(module, "compute_pull_request_review_plan", compute_stand_in), \
                     unittest.mock.patch.object(module.next_review, "MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE",
                                                assignments), \
@@ -2162,7 +2162,7 @@ def run_next_line_cases():
         record.unlink()
 
         def content_refused(arguments):
-            raise module.ReviewPlanContentRefusal("rule 4 refuses it")
+            raise module.ReviewPlanPullRequestContentRefusal("rule 4 refuses it")
         exit_code, errors, computed = plan_as("merge-lane-1", 5, names_5, compute=content_refused)
         check("a refusal for the pull request's content exits 4 and records no review under way",
               exit_code == module.PULL_REQUEST_CONTENT_REFUSAL_EXIT_STATUS and "rule 4 refuses it" in errors

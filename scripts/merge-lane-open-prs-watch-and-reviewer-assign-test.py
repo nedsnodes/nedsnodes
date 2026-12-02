@@ -765,9 +765,9 @@ def run_next_pull_request_input_unit_cases():
                               text=True).stdout.strip()
         with_head = dict(assignable(72), head_sha=head)
         fake_plan = scratch / "fake-plan.py"
-        saved = (watcher_module.WATCHER_CHECKOUT, watcher_module.PULL_REQUEST_REVIEW_PLAN_PROGRAM,
+        saved = (watcher_module.WATCHER_CHECKOUT, watcher_module.REVIEW_PLAN_PROGRAM,
                  os.environ.get("GIT_AUTHOR_NAME"))
-        watcher_module.WATCHER_CHECKOUT, watcher_module.PULL_REQUEST_REVIEW_PLAN_PROGRAM = checkout, fake_plan
+        watcher_module.WATCHER_CHECKOUT, watcher_module.REVIEW_PLAN_PROGRAM = checkout, fake_plan
         # The plan must run without it, or it would run this program again.
         os.environ["GIT_AUTHOR_NAME"] = "merge-lane-1"
         try:
@@ -776,25 +776,25 @@ def run_next_pull_request_input_unit_cases():
                                      "sys.stderr.write('pull-request-review-plan: rule 4 refuses it\\n')\n"
                                      f"sys.exit(9 if 'GIT_AUTHOR_NAME' in os.environ else {exit_status})\n",
                                      encoding="utf-8")
-                got = watcher_module.pull_request_review_plan_content_refusal_reason(with_head, "nedsnodes/nedsnodes")
+                got = watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none(with_head, "nedsnodes/nedsnodes")
                 check(f"a plan run without GIT_AUTHOR_NAME that exits {exit_status} gives "
                       f"{'its refusal' if expected else 'no refusal'}", got == expected, got)
             fake_plan.write_text("import sys\nsys.stderr.write('gh: not logged in\\n')\nsys.exit(1)\n", encoding="utf-8")
             try:
-                watcher_module.pull_request_review_plan_content_refusal_reason(with_head, "nedsnodes/nedsnodes")
-                check("a plan that exits 1 raises NextPullRequestUnreadable, quoting its error", False)
-            except watcher_module.NextPullRequestUnreadable as error:
-                check("a plan that exits 1 raises NextPullRequestUnreadable, quoting its error",
+                watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none(with_head, "nedsnodes/nedsnodes")
+                check("a plan that exits 1 raises NextPullRequestToReviewChoiceDataUnreadable, quoting its error", False)
+            except watcher_module.NextPullRequestToReviewChoiceDataUnreadable as error:
+                check("a plan that exits 1 raises NextPullRequestToReviewChoiceDataUnreadable, quoting its error",
                       "exited 1" in str(error) and "not logged in" in str(error), error)
             try:
-                watcher_module.pull_request_review_plan_content_refusal_reason(
+                watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none(
                     dict(with_head, head_sha="f" * 40), "nedsnodes/nedsnodes")
-                check("an nn-head-commit the checkout lacks and cannot fetch raises NextPullRequestUnreadable", False)
-            except watcher_module.NextPullRequestUnreadable as error:
-                check("an nn-head-commit the checkout lacks and cannot fetch raises NextPullRequestUnreadable, "
+                check("an nn-head-commit the checkout lacks and cannot fetch raises NextPullRequestToReviewChoiceDataUnreadable", False)
+            except watcher_module.NextPullRequestToReviewChoiceDataUnreadable as error:
+                check("an nn-head-commit the checkout lacks and cannot fetch raises NextPullRequestToReviewChoiceDataUnreadable, "
                       "naming the fetch", "fetch" in str(error), error)
         finally:
-            watcher_module.WATCHER_CHECKOUT, watcher_module.PULL_REQUEST_REVIEW_PLAN_PROGRAM, author = saved
+            watcher_module.WATCHER_CHECKOUT, watcher_module.REVIEW_PLAN_PROGRAM, author = saved
             if author is None:
                 os.environ.pop("GIT_AUTHOR_NAME", None)
             else:
@@ -1253,8 +1253,8 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
             """The lookup, with the plan's content refusals and the cron run's conflict check given."""
             (poll_state_directory / "poll-state.json").write_text(json.dumps(
                 {"waiting_pull_request_conflicts": {"main_checked": conflicts or {}}}), encoding="utf-8")
-            saved_refusal = watcher_module.pull_request_review_plan_content_refusal_reason
-            watcher_module.pull_request_review_plan_content_refusal_reason = (
+            saved_refusal = watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none
+            watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none = (
                 lambda pull_request, repo: (refused or {}).get(pull_request["number"]))
             try:
                 return run_watcher_in_process(
@@ -1262,7 +1262,7 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
                      str(poll_state_directory), "--merge-lane-pr-review-assignments-list-for", lane],
                     polls, token_file)
             finally:
-                watcher_module.pull_request_review_plan_content_refusal_reason = saved_refusal
+                watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none = saved_refusal
 
         exit_code, lines, errors = look_up("merge-lane-1", [open_at_lookup])
         check("the lookup lists the agent-seat's open pull requests that are not drafts, and "
@@ -1394,18 +1394,18 @@ def run_merge_lane_pull_request_review_assignment_watcher_cases():
               exit_code == 1 and "poll-state.json" in errors and "cannot be read" in errors, errors)
 
         def plan_fails(pull_request, repo):
-            raise watcher_module.NextPullRequestUnreadable("injected: the plan exited 1: gh is logged out")
+            raise watcher_module.NextPullRequestToReviewChoiceDataUnreadable("injected: the plan exited 1: gh is logged out")
 
-        saved_refusal = watcher_module.pull_request_review_plan_content_refusal_reason
+        saved_refusal = watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none
         (poll_state_directory / "poll-state.json").write_text("{}", encoding="utf-8")
-        watcher_module.pull_request_review_plan_content_refusal_reason = plan_fails
+        watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none = plan_fails
         try:
             exit_code, lines, errors = run_watcher_in_process(
                 ["--merge-lane-pr-review-assignments-file", str(assignments), "--poll-once-directory",
                  str(poll_state_directory), "--merge-lane-pr-review-assignments-list-for", "merge-lane-1"],
                 [[labelled]], token_file)
         finally:
-            watcher_module.pull_request_review_plan_content_refusal_reason = saved_refusal
+            watcher_module.pull_request_review_plan_run_pull_request_content_refusal_reason_or_none = saved_refusal
         check("a plan that fails for a reason other than the pull request's content makes the lookup exit 1, "
               "quoting the failure, with no NEXT: line",
               exit_code == 1 and "gh is logged out" in errors and "send merge-lane-2" in errors

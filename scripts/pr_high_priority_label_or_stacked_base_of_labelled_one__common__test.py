@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for pull_request_high_priority_label_or_stacked_base_of_labelled_one__common.py.
+"""Tests for pr_high_priority_label_or_stacked_base_of_labelled_one__common.py.
 
-Run: python3 scripts/pull_request_high_priority_label_or_stacked_base_of_labelled_one__common__test.py
+Run: python3 scripts/pr_high_priority_label_or_stacked_base_of_labelled_one__common__test.py
 Prints one line per case and exits non-zero if any case fails."""
 
 import importlib.util
@@ -9,8 +9,8 @@ import sys
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
-    "pull_request_high_priority_label_or_stacked_base_of_labelled_one__common",
-    Path(__file__).resolve().with_name("pull_request_high_priority_label_or_stacked_base_of_labelled_one__common.py"))
+    "pr_high_priority_label_or_stacked_base_of_labelled_one__common",
+    Path(__file__).resolve().with_name("pr_high_priority_label_or_stacked_base_of_labelled_one__common.py"))
 high_priority = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(high_priority)
 

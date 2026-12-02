@@ -88,7 +88,7 @@ makes the file once, and --merge-lane-pr-review-assignments-list-for lists
 one agent-seat's pull requests, then a line PR #<number> SKIPPED: <why> for each
 pull request skipped, and last a NEXT: line naming the pull request the lane
 reviews next, as in NEXT: PR #<number>, or NEXT: none, chosen as
-scripts/merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py
+scripts/merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common.py
 says. It reads which pull requests conflict with main from the state file in
 --poll-once-directory, the default one for the default --repo, and none for
 another --repo without that option; and it runs scripts/pull-request-review-plan.py
@@ -218,14 +218,14 @@ _agent_seat_name_spec = importlib.util.spec_from_file_location(
 agent_seat_name = importlib.util.module_from_spec(_agent_seat_name_spec)
 _agent_seat_name_spec.loader.exec_module(agent_seat_name)
 _high_priority_spec = importlib.util.spec_from_file_location(
-    "pull_request_high_priority_label_or_stacked_base_of_labelled_one__common",
-    Path(__file__).resolve().with_name("pull_request_high_priority_label_or_stacked_base_of_labelled_one__common.py"))
+    "pr_high_priority_label_or_stacked_base_of_labelled_one__common",
+    Path(__file__).resolve().with_name("pr_high_priority_label_or_stacked_base_of_labelled_one__common.py"))
 high_priority = importlib.util.module_from_spec(_high_priority_spec)
 _high_priority_spec.loader.exec_module(high_priority)
 _next_review_spec = importlib.util.spec_from_file_location(
-    "merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common",
+    "merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common",
     Path(__file__).resolve().with_name(
-        "merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py"))
+        "merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common.py"))
 next_review = importlib.util.module_from_spec(_next_review_spec)
 _next_review_spec.loader.exec_module(next_review)
 
@@ -264,7 +264,7 @@ WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK = 10
 # docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE = next_review.MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNMENTS_DEFAULT_FILE
 # In tie order. merge-lane-2 only merges, so no line of the assignment file may name it.
-MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER = next_review.MERGE_LANES_THAT_REVIEW
+MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER = next_review.MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER
 ASSIGNMENT_LINE_FORMAT = (f"<pull request number> "
                           f"<one of {', '.join(MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER)}>, "
                           f"with one space between")
@@ -294,7 +294,7 @@ WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED = 5
 # The cron job runs this program from the reference-checkout, a checkout of DEFAULT_REPO.
 WATCHER_CHECKOUT = Path(__file__).resolve().parents[1]
 WAITING_PULL_REQUEST_CONFLICT_CHECK_FAILURE_KIND = "it could not check or tell waiting pull requests' conflicts"
-PULL_REQUEST_REVIEW_PLAN_PROGRAM = Path(__file__).resolve().with_name("pull-request-review-plan.py")
+REVIEW_PLAN_PROGRAM = Path(__file__).resolve().with_name("pull-request-review-plan.py")
 # As scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py allows the plan.
 PULL_REQUEST_REVIEW_PLAN_TIMEOUT_SECONDS = 300
 # As scripts/pull-request-review-plan.py's docstring gives them.
@@ -999,7 +999,7 @@ def merge_lane_pull_request_review_assignments_seed(path, seed_path, repo, token
         return 0
 
 
-class NextPullRequestUnreadable(Exception):
+class NextPullRequestToReviewChoiceDataUnreadable(Exception):
     """Something the NEXT: line is chosen by cannot be read; the text says what and why."""
 
 
@@ -1016,15 +1016,15 @@ def pull_requests_conflicting_with_main(poll_state_directory, pull_requests):
         return {int(number) for number, entry in checked.items()
                 if heads.get(int(number)) == entry["head"] and entry["files"]}
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        raise NextPullRequestUnreadable(
+        raise NextPullRequestToReviewChoiceDataUnreadable(
             f"the record of which pull requests conflict with main, which this program's one-minute --poll-once "
             f"cron run writes in {path}, cannot be "
             f"read ({type(error).__name__}: {error})") from error
 
 
-def pull_request_review_plan_content_refusal_reason(pull_request, repo):
+def pull_request_review_plan_run_pull_request_content_refusal_reason_or_none(pull_request, repo):
     """The reason scripts/pull-request-review-plan.py refuses the pull request for its content, or None.
-    Raises NextPullRequestUnreadable when the plan fails for any other reason."""
+    Raises NextPullRequestToReviewChoiceDataUnreadable when the plan fails for any other reason."""
     head = pull_request["head_sha"]
     try:
         if waiting_pull_request_conflict_check_git(WATCHER_CHECKOUT, ["cat-file", "-e", f"{head}^{{commit}}"]).returncode:
@@ -1032,21 +1032,21 @@ def pull_request_review_plan_content_refusal_reason(pull_request, repo):
             waiting_pull_request_conflict_check_git_output(
                 WATCHER_CHECKOUT, ["fetch", "--quiet", "--no-write-fetch-head", "origin", head])
     except WaitingPullRequestConflictCheckFailed as error:
-        raise NextPullRequestUnreadable(str(error)) from error
+        raise NextPullRequestToReviewChoiceDataUnreadable(str(error)) from error
     # Without GIT_AUTHOR_NAME the plan makes no NEXT: check of its own, which would run this program again.
     environment = {name: value for name, value in os.environ.items() if name != "GIT_AUTHOR_NAME"}
-    command = [sys.executable, str(PULL_REQUEST_REVIEW_PLAN_PROGRAM), "--pull-request", str(pull_request["number"]),
+    command = [sys.executable, str(REVIEW_PLAN_PROGRAM), "--pull-request", str(pull_request["number"]),
                "--repository", str(WATCHER_CHECKOUT), "--github-repository", repo]
     try:
         result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment,
                                 timeout=PULL_REQUEST_REVIEW_PLAN_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError) as error:
-        raise NextPullRequestUnreadable(f"checking whether the plan refuses pull request {pull_request['number']}, "
+        raise NextPullRequestToReviewChoiceDataUnreadable(f"checking whether the plan refuses pull request {pull_request['number']}, "
                                         f"{shlex.join(command)} did not finish: {type(error).__name__}: {error}") from error
     if result.returncode == PULL_REQUEST_REVIEW_PLAN_CONTENT_REFUSAL_EXIT_STATUS:
         return one_line_snippet(result.stderr, FAILURE_REASON_SNIPPET_CHARS)
     if result.returncode not in PULL_REQUEST_REVIEW_PLAN_EXIT_STATUSES_WITH_A_PLAN:
-        raise NextPullRequestUnreadable(
+        raise NextPullRequestToReviewChoiceDataUnreadable(
             f"checking whether the plan refuses pull request {pull_request['number']}, "
             f"{shlex.join(command)} exited {result.returncode}: "
             f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
@@ -1055,13 +1055,13 @@ def pull_request_review_plan_content_refusal_reason(pull_request, repo):
 
 def merge_lane_next_pull_request_to_review(path, lane, repo, pull_requests, waiting, poll_state_directory):
     """(the number of the pull request the lane reviews next or None, [(number, why skipped)]), as
-    scripts/merge_lane_next_pull_request_to_review_order_skips_and_review_under_way_record__common.py
-    says. Raises NextPullRequestUnreadable."""
+    scripts/merge_lane_next_pr_to_review_order_skips_and_review_under_way_record__common.py
+    says. Raises NextPullRequestToReviewChoiceDataUnreadable."""
     record_path = next_review.review_under_way_record_path(path, lane)
     try:
         record = next_review.review_under_way_record_read(record_path)
     except next_review.ReviewUnderWayRecordUnreadable as error:
-        raise NextPullRequestUnreadable(str(error)) from error
+        raise NextPullRequestToReviewChoiceDataUnreadable(str(error)) from error
     by_number = pull_requests_by_number(pull_requests)
     if record is not None and record["pull_request"] in by_number and not any(
             commit == record["head"] for commit, _ in merge_lane_review_verdicts_oldest_first(by_number[record["pull_request"]])):
@@ -1071,7 +1071,7 @@ def merge_lane_next_pull_request_to_review(path, lane, repo, pull_requests, wait
         fix_round_numbers={pull_request["number"] for pull_request in waiting if pull_request_in_fix_round(pull_request)},
         high_priority_numbers=high_priority.high_priority_pull_request_numbers(pull_requests),
         conflicts_with_main_numbers=pull_requests_conflicting_with_main(poll_state_directory, pull_requests),
-        content_refusal_reason=lambda number: pull_request_review_plan_content_refusal_reason(by_number[number], repo))
+        content_refusal_reason=lambda number: pull_request_review_plan_run_pull_request_content_refusal_reason_or_none(by_number[number], repo))
 
 
 def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, options_in_use=(),
@@ -1123,7 +1123,7 @@ def merge_lane_pull_request_review_assignments_list(path, lane, repo, token, opt
     try:
         number, skipped = merge_lane_next_pull_request_to_review(
             path, lane, repo, pull_requests, waiting, poll_state_directory)
-    except NextPullRequestUnreadable as error:
+    except NextPullRequestToReviewChoiceDataUnreadable as error:
         warn(f"merge-lane-open-prs-watch-and-reviewer-assign: cannot name {lane}'s next pull request, because "
              f"{error}.\n"
              f"  If you are {lane}: run the same command again once; if it fails again, send merge-lane-2, which "
