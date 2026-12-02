@@ -219,30 +219,28 @@ def command_run_reaped_without_popen_wait(argv, timeout):
 
 
 def test_runner_stop_outcome(process, reader):
-    """SIGTERM the test runner, while reader goes on reading and dropping its output; SIGKILL it
+    """SIGTERM the test runner, while a reader goes on reading and dropping its output; SIGKILL it
     after TEST_RUNNER_STOP_GRACE_SECONDS. Return TEST_RUNNER_KILLED only when the grace ran out
     and its exit status says the SIGKILL ended it, since it can end of SIGTERM between the grace
     running out and the SIGKILL, or of a SIGKILL sent from outside within the grace; and
     TEST_RUNNER_NOT_CONFIRMED_ENDED when it is not reaped within a grace after the SIGKILL, as
     for a process stuck in an uninterruptible disk wait. A stop that came before reader started,
     or with no reader yet, gets a new reader, so that the runner is not blocked writing to a full
-    pipe while it stops. SIGTERM goes first, so that a new reader that cannot start, as when no
-    thread can be made, leaves the runner to the SIGKILL that follows, not running."""
-    process.terminate()
-    if reader is None or reader.ident is None:
-        reader = threading.Thread(target=output_lines_put_on_queue_then_end,
-                                  args=(process.stdout, queue.SimpleQueue()), daemon=True)
-        try:
-            reader.start()
-        except Exception:
+    pipe while it stops. The SIGKILL and the reaping are in a finally, so no failure in sending
+    SIGTERM or in making or starting that reader, as when no thread can be made, can skip them."""
+    try:
+        process.terminate()
+        if reader is None or reader.ident is None:
             reader = None
-    outcome = TEST_RUNNER_ENDED
-    if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
-        process.kill()
+            reader = output_reader_started(process.stdout)
+    finally:
+        outcome = TEST_RUNNER_ENDED
         if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
-            outcome = TEST_RUNNER_NOT_CONFIRMED_ENDED
-        elif process.returncode == -signal.SIGKILL:
-            outcome = TEST_RUNNER_KILLED
+            process.kill()
+            if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
+                outcome = TEST_RUNNER_NOT_CONFIRMED_ENDED
+            elif process.returncode == -signal.SIGKILL:
+                outcome = TEST_RUNNER_KILLED
     try:
         if reader is not None:
             reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
@@ -251,6 +249,18 @@ def test_runner_stop_outcome(process, reader):
         # marked started, and join refuses such a thread.
         pass
     return outcome
+
+
+def output_reader_started(stream):
+    """A started daemon thread that reads stream and drops what it reads, or None when it cannot
+    be made or started."""
+    try:
+        reader = threading.Thread(target=output_lines_put_on_queue_then_end,
+                                  args=(stream, queue.SimpleQueue()), daemon=True)
+        reader.start()
+    except Exception:
+        return None
+    return reader
 
 
 def test_runner_stop_report(outcome, pid, cwd):

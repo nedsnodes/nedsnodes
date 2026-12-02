@@ -883,29 +883,43 @@ def main():
           outcome == program.TEST_RUNNER_ENDED and unmarked.returncode is not None,
           (outcome, unmarked.returncode))
 
-    # A new reader that cannot start, as when no thread can be made, must not keep the runner
-    # from being stopped and reaped.
-    def start_refused(self):
-        raise RuntimeError("can't start new thread")
+    # A new reader that cannot be made or started, as when no thread or memory is left, must not
+    # keep a runner that ignores SIGTERM from being killed and reaped.
+    def refused(*arguments, **options):
+        raise MemoryError()
 
-    no_thread = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
-                                 stdout=subprocess.PIPE, text=True)
-    threading.Thread.start = start_refused
-    try:
-        outcome = program.test_runner_stop_outcome(no_thread, None)
-        raised = None
-    except BaseException as error:
-        raised = type(error).__name__
-        outcome = None
-    finally:
-        threading.Thread.start = saved_start
-        if no_thread.returncode is None:
-            no_thread.kill()
-            no_thread.wait()
-        no_thread.stdout.close()
-    check("stopping the test runner when its new output reader cannot start still stops and "
-          "reaps the runner",
-          raised is None and outcome == program.TEST_RUNNER_ENDED, (raised, outcome))
+    saved_thread = threading.Thread
+    for place in ("its queue is made", "its thread is made", "its thread starts"):
+        ignores_stop = subprocess.Popen(
+            [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, "
+                                   "signal.SIG_IGN); print('started', flush=True); time.sleep(60)"],
+            stdout=subprocess.PIPE, text=True)
+        ignores_stop.stdout.readline()
+        if place == "its queue is made":
+            queue.SimpleQueue = refused
+        elif place == "its thread is made":
+            threading.Thread = refused
+        else:
+            threading.Thread.start = refused
+        try:
+            outcome = program.test_runner_stop_outcome(ignores_stop, None)
+            raised = None
+        except BaseException as error:
+            raised = type(error).__name__
+            outcome = None
+        finally:
+            queue.SimpleQueue, threading.Thread = saved_queue, saved_thread
+            threading.Thread.start = saved_start
+        reaped_status = ignores_stop.returncode
+        if reaped_status is None:
+            ignores_stop.kill()
+            ignores_stop.wait()
+        ignores_stop.stdout.close()
+        check(f"stopping a test runner that ignores SIGTERM, when its new output reader fails "
+              f"as {place}, still kills and reaps it",
+              raised is None and outcome == program.TEST_RUNNER_KILLED
+              and reaped_status == -signal.SIGKILL,
+              (raised, outcome, reaped_status))
 
     # The new reader must read the runner's output, so that a runner writing more than a pipe
     # holds as it stops ends of its SIGTERM rather than blocked until the SIGKILL.
