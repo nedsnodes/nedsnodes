@@ -7,13 +7,15 @@ cold-read-improvement, or a user-alert when the task cannot be written, and the 
 the task completed, even when another task file on the list cannot be read; a task the writer links and then fails
 after stands, with no user-alert; a record of the task's id that cannot be read makes a failed count write a new task
 and record it, with no user-alert, and lets a count that is made write its user-alert, as does a record that is a directory; a recorded task whose file
-cannot be read is kept, with no new task; a task list whose .highwatermark is not UTF-8 makes a failed count write a
+cannot be read is kept, with no new task, and one deleted between the check that it is there and its read is
+taken as gone; a task list whose .highwatermark is not UTF-8 makes a failed count write a
 user-alert; and each failure, a count that cannot be made, a state file that cannot be read, an alert that
 cannot be written and a state file that cannot be written after it, exits 1.
 
 Run: python3 nn-systems/cold-read/tests/cold-read-fast-read-finding-outcomes-count-as-user-alert-once-14-days-after-own-first-cron-run-test.py
 Prints one line per case and exits non-zero if any case fails.
 """
+import importlib.util
 import json
 import os
 import subprocess
@@ -223,6 +225,29 @@ with tempfile.TemporaryDirectory() as scratch:
           and sorted(path.name for path in task_list.glob("*.json")) == ["1.json"] and pending_alerts(home) == []
           and json.loads((state(home) / "failed-count-task.json").read_text()) == {"task_id": "1"},
           described(kept))
+
+    home = scratch / "home-recorded-task-deleted-during-read"
+    run(home, FIRST_RUN, records)
+    run(home, FOURTEEN_DAYS_LATER, scratch / "no-such-records")
+    spec = importlib.util.spec_from_file_location("count_job_under_test", PROGRAM)
+    count_job = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(count_job)
+    real_home, real_read_text = os.environ["HOME"], Path.read_text
+
+    def read_text_after_deletion(path, *arguments, **keywords):
+        if path.name == "1.json":
+            path.unlink()
+        return real_read_text(path, *arguments, **keywords)
+
+    os.environ["HOME"], Path.read_text = str(home), read_text_after_deletion
+    try:
+        deleted_during_read = count_job.failed_count_task_open("1")
+    except OSError as error:
+        deleted_during_read = error
+    finally:
+        os.environ["HOME"], Path.read_text = real_home, real_read_text
+    check("a recorded task whose file is deleted after the check that it is there and before its read is taken as "
+          "gone, not as unreadable", deleted_during_read is None, deleted_during_read)
 
     home = scratch / "home-highwatermark-not-utf-8"
     run(home, FIRST_RUN, records)
