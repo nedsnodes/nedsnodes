@@ -4165,9 +4165,9 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
 
 def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbered(walk_finder, top, minutes, value,
                                                                                     answered_numbers, total, parser):
-    """Return (the walk-document, its text with `Item K.(n+1) of M: `, `Item K.(n+2) of M: ` and so on written into
-    each unnumbered, titled `###` heading that follows the one answered sub-step K.n, n the last count of K its
-    heading names, M its heading's, the numbered
+    """Return (the walk-document, its text with `Item K.(L+1) of M: `, `Item K.(L+2) of M: ` and so on written into
+    each unnumbered, titled `###` heading that follows the answered sub-step K.n, L the last count of K that
+    K.n's heading names, such as 3 under `### Items 2.2 and 2.3 of 4` for 2.2, M its heading's, the numbered
     headings), or None when there is no such heading, so that a sub-step added under item K after the read step
     numbered K's sub-steps is not passed over. The scan stops at the next running count
     the walk finder starts a unit on, a bold paragraph's and a superseded heading's included, at a heading above
@@ -4179,7 +4179,8 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
     names only other items, such as `#### Withdrawn version 1 of item 2.2`, and of a deeper one that names no item
     and stands under a `###` heading, such as `#### Withdrawn version 1 of this item` under K.n; each ends at the
     next `###` heading or higher, as the read step bounds them. Refuses when a count it would
-    write is already another heading's or one the walk-minutes record an answer to."""
+    write, or a sub-step under it, such as 2.4.2 for 2.4, is already another heading's, or the count is one the
+    walk-minutes record an answer to."""
     if len(answered_numbers) != 1 or "." not in answered_numbers[0]:
         return None
     document = minutes.with_name(minutes.name[:-len(walk_finder.MINUTES_SUFFIX)] + ".md")
@@ -4236,7 +4237,9 @@ def approval_walk_answered_sub_step_following_unnumbered_sub_step_headings_numbe
                + [int(last)])
     for position, (line, parts) in enumerate(following, start=last + 1):
         number = f"{item}.{position}"
-        held = [each[3] for each in all_units if number in each[0]]
+        # A sub-step under the count, such as an approved 2.4.2, would be read as the new heading's.
+        held = [each[3] for each in all_units
+                if any(other == number or other.startswith(number + ".") for other in each[0])]
         if held:
             raise Failure(CLOSE_SUB_STEP_COUNT_ALREADY_HELD_REFUSED.format(
                 number=number, heading=lines[line].strip(), line=line + 1, other=lines[held[0]].strip(),
@@ -4268,8 +4271,9 @@ CLOSE_SUB_STEP_COUNT_ALREADY_HELD_REFUSED = (
     "REFUSED: nothing written: after the answered sub-step {sub_step}, line {line} of the walk-document is the "
     "`###` sub-step heading \"{heading}\", which has no running count. This close step writes a running count into "
     "such a heading so that the walk shows that sub-step next instead of passing over it, and would make this one "
-    "Item {number}, but the heading at line {other_line}, \"{other}\", already holds Item {number}; with two headings "
-    "for Item {number}, this program could not tell which one the walk-minutes name.\n"
+    "Item {number}, but the heading at line {other_line}, \"{other}\", already holds Item {number} or a sub-step under "
+    "it; with two headings for Item {number}, this program could not tell which one the walk-minutes name, or would "
+    "read the sub-step under it as the new heading's.\n"
     "If the heading at line {other_line} is a later sub-step of the same item: write `Item {number} of {total}: ` right "
     "after the `### ` of the heading at line {line}; then, from the heading at line {other_line} on, add one to the "
     "sub-step number, the N of `Item N of M`, in each sub-step heading of the item that the walk-minutes record no "
@@ -5946,14 +5950,14 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
             items_decided_through_sub_steps(order, minutes_ruling_words(walk_finder, with_answer, parser)[0],
                                             sub_steps_of, held_answers_unresolved(walk_finder, with_answer, parser)))
         # A released held sub-step is decided, so the sub-steps added after it are numbered too; each held heading is
-        # found by its own M, since a reused number can stand under two headings, and a heading of several sub-steps
-        # from the last of them. Its new sub-steps are not yet answered, so they decide no item and release nothing.
+        # found by its own M, since a reused number can stand under two headings; the numbering starts after the
+        # last count the heading names. Its new sub-steps are not yet answered, so they decide no item and release
+        # nothing.
         for line, _ in held:
             held_numbers, held_total = walk_finder.parse_items(line.split(": ")[0])
             sub_steps = [number for number in held_numbers if "." in number]
             if sub_steps:
-                sub_steps_numbered_after(
-                    [max(sub_steps, key=lambda number: [int(part) for part in number.split(".")])], held_total)
+                sub_steps_numbered_after(sub_steps[:1], held_total)
         count, order, summary, units, placing = walk_document_items(walk_finder, minutes, value, waiting_numbers,
                                                                     total, parser, "close", top)
         output += (deferred_item_heading_noted(walk_finder, minutes, answered_numbers, total, parser, noted)
