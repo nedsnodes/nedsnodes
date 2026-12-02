@@ -843,6 +843,21 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     check("a written file that cannot be read is reported on stderr, exit 1",
           reported(result, "FileNotFoundError"), result.stdout + result.stderr)
 
+# The hook may wait on the install lock through another run's install of the Markdown parser's libraries,
+# then run its own; both must finish inside its registered timeout, or Claude Code kills it first.
+REPOSITORY_ROOT = HOOK_PATH.resolve().parents[1]
+registered_timeouts = [
+    hook_entry.get("timeout")
+    for groups in json.loads((REPOSITORY_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))[
+        "hooks"].values()
+    for group in groups for hook_entry in group["hooks"]
+    if f"/scripts/{HOOK_PATH.name}" in hook_entry.get("command", "")]
+check("the hook is registered, with a timeout longer than two installs of the Markdown parser's libraries",
+      len(registered_timeouts) >= 1 and all(
+          isinstance(timeout, (int, float)) and timeout > 2 * parser_common.INSTALL_TIMEOUT_SECONDS
+          for timeout in registered_timeouts),
+      (registered_timeouts, parser_common.INSTALL_TIMEOUT_SECONDS))
+
 if failures:
     print(f"\n{len(failures)} case(s) failed")
     sys.exit(1)
