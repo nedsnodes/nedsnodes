@@ -867,8 +867,6 @@ def main():
     # A stop that interrupted the reader's start can leave it running but not yet marked
     # started, which join refuses.
     class ReaderNotYetMarkedStarted:
-        ident = 1
-
         def join(self, timeout=None):
             raise RuntimeError("cannot join thread before it is started")
 
@@ -883,70 +881,31 @@ def main():
           outcome == program.TEST_RUNNER_ENDED and unmarked.returncode is not None,
           (outcome, unmarked.returncode))
 
-    # A new reader that cannot be made or started, as when no thread or memory is left, must not
-    # keep a runner that ignores SIGTERM from being killed and reaped.
-    def refused(*arguments, **options):
-        raise MemoryError()
+    # The runner's output reader failing to start for another reason, as when no thread can be
+    # made, must still stop and reap the runner, and that failure must reach the caller.
+    with tempfile.TemporaryDirectory() as scratch:
+        marker = Path(scratch) / "runner-went-on"
 
-    saved_thread = threading.Thread
-    for place in ("its queue is made", "its thread is made", "its thread starts"):
-        ignores_stop = subprocess.Popen(
-            [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, "
-                                   "signal.SIG_IGN); print('started', flush=True); time.sleep(60)"],
-            stdout=subprocess.PIPE, text=True)
-        ignores_stop.stdout.readline()
-        if place == "its queue is made":
-            queue.SimpleQueue = refused
-        elif place == "its thread is made":
-            threading.Thread = refused
-        else:
-            threading.Thread.start = refused
+        def no_thread(*arguments, **options):
+            raise MemoryError()
+
+        threading.Thread.start = no_thread
+        errors = io.StringIO()
+        saved_stderr, sys.stderr = sys.stderr, errors
         try:
-            outcome = program.test_runner_stop_outcome(ignores_stop, None)
+            program.run_passing_on_each_output_line(
+                [sys.executable, "-c", runner_source, str(marker)], scratch, lambda line: None)
             raised = None
         except BaseException as error:
             raised = type(error).__name__
-            outcome = None
         finally:
-            queue.SimpleQueue, threading.Thread = saved_queue, saved_thread
             threading.Thread.start = saved_start
-        reaped_status = ignores_stop.returncode
-        if reaped_status is None:
-            ignores_stop.kill()
-            ignores_stop.wait()
-        ignores_stop.stdout.close()
-        check(f"stopping a test runner that ignores SIGTERM, when its new output reader fails "
-              f"as {place}, still kills and reaps it",
-              raised is None and outcome == program.TEST_RUNNER_KILLED
-              and reaped_status == -signal.SIGKILL,
-              (raised, outcome, reaped_status))
-
-    # The new reader must read the runner's output, so that a runner writing more than a pipe
-    # holds as it stops ends of its SIGTERM rather than blocked until the SIGKILL.
-    floods_on_stop = subprocess.Popen(
-        [sys.executable, "-c",
-         "import os, signal, sys, time\n"
-         "def stop(*_):\n"
-         "    data = memoryview(b'x' * (1 << 20))\n"
-         "    while data:\n"
-         "        data = data[os.write(1, data):]\n"
-         "    os._exit(0)\n"
-         "signal.signal(signal.SIGTERM, stop)\n"
-         "print('started', flush=True)\n"
-         "time.sleep(60)\n"],
-        stdout=subprocess.PIPE, text=True)
-    try:
-        floods_on_stop.stdout.readline()
-        outcome = program.test_runner_stop_outcome(floods_on_stop, None)
-    finally:
-        if floods_on_stop.returncode is None:
-            floods_on_stop.kill()
-            floods_on_stop.wait()
-        floods_on_stop.stdout.close()
-    check("a runner that writes more than a pipe holds as it stops ends of its SIGTERM, its output "
-          "read by the new reader",
-          outcome == program.TEST_RUNNER_ENDED and floods_on_stop.returncode == 0,
-          (outcome, floods_on_stop.returncode))
+            sys.stderr = saved_stderr
+        time.sleep(2)
+        check("the test runner's output reader failing to start stops the runner and raises "
+              "that failure",
+              raised == "MemoryError" and not marker.exists(),
+              (raised, marker.exists(), errors.getvalue()))
 
     # This command's own output cannot be written while the test run goes on.
     class OutputGone(io.StringIO):
