@@ -668,7 +668,7 @@ def overview_repository(root: Path):
     (root / "nn-systems" / "demo").mkdir(parents=True)
     (root / ".claude").mkdir()
     overview_settings_restored(root)
-    for name in ("registered-hook.py", "unregistered-hook.py"):
+    for name in ("registered-hook.py", "unregistered-hook.py", "registered-hook.sh"):
         (root / "scripts" / name).write_text("print()\n", encoding="utf-8")
     (root / "scripts" / "lock-holder.py").write_text(
         'LOCK = "demo-update.lock"\nSUFFIX = "-seat-demo.lock"\n'
@@ -711,6 +711,38 @@ with tempfile.TemporaryDirectory() as overview_workspace:
         findings = problems_for(
             "- `scripts/registered-hook.py`, a `Stop` hook: does a thing.\n", root, OVERVIEW_NAME)
         check(f"a hook registered {spelling} is registered", findings == [], str(findings))
+    for spelling, command, claimed, expected in (
+            ("a bash hook", 'bash "$CLAUDE_PROJECT_DIR"/scripts/registered-hook.sh', "scripts/registered-hook.sh", []),
+            ("a Python file passed to a hook as an argument",
+             'python3 "$CLAUDE_PROJECT_DIR"/scripts/registered-hook.py scripts/unregistered-hook.py',
+             "scripts/unregistered-hook.py",
+             ["hook scripts/unregistered-hook.py is not registered under Stop in .claude/settings.json"])):
+        (root / ".claude" / "settings.json").write_text(
+            json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}),
+            encoding="utf-8")
+        findings = problems_for(f"- `{claimed}`, a `Stop` hook: does a thing.\n", root, OVERVIEW_NAME)
+        check(f"{spelling} is read as the settings register it", findings == expected, str(findings))
+    rule_ids = lint.registered_hook_rule_ids()
+    (root / ".claude" / "settings.json").write_text("{", encoding="utf-8")
+    real_dispatcher_path, rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = (
+        rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH, ".claude/guard-hooks/no-such-dispatcher.py")
+    loaded_dispatcher, rule_ids._bash_guard_hooks_dispatcher = rule_ids._bash_guard_hooks_dispatcher, None
+    try:
+        lint.settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(root, {})
+        raised = None
+    except Exception as error:
+        raised = error
+    finally:
+        rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH = real_dispatcher_path
+        rule_ids._bash_guard_hooks_dispatcher = loaded_dispatcher
+    check("malformed settings in a checkout with no dispatcher: the parse error is raised, not a missing dispatcher",
+          isinstance(raised, json.JSONDecodeError), repr(raised))
+    overview_settings_restored(root)
+    rule_ids._bash_guard_hooks_dispatcher = None
+    check("the rule-ID module names the dispatcher by the path the dispatcher gives itself",
+          rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH
+          == rule_ids.bash_guard_hooks_dispatcher().BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH,
+          rule_ids._BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
     overview_settings_restored(root)
     dispatcher = lint.registered_hook_rule_ids().bash_guard_hooks_dispatcher()
     (root / ".claude" / "settings.json").write_text(
@@ -735,6 +767,13 @@ with tempfile.TemporaryDirectory() as overview_workspace:
         findings = problems_for(
             "- `scripts/registered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)
         check(f"a guard the guard list names {spelling} is registered", findings == [], str(findings))
+    guard_list.write_text(json.dumps({"guards": [{"path": "scripts/unregistered-hook.py/../registered-hook.py",
+                                                  "timeout_seconds": 30}]}), encoding="utf-8")
+    findings = problems_for(
+        "- `scripts/registered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)
+    check("a guard path with .. after a file, which the dispatcher cannot open, does not register its normal form",
+          findings == ["hook scripts/registered-hook.py is not registered under PreToolUse in .claude/settings.json"],
+          str(findings))
     guard_list.write_text('{"guards": [{"path": "fixtures/scripts/unregistered-hook.py", "timeout_seconds": 30}]}',
                           encoding="utf-8")
     findings = problems_for("- `scripts/unregistered-hook.py`, a `PreToolUse` hook: does a thing.\n", root, OVERVIEW_NAME)

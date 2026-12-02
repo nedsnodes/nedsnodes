@@ -38,6 +38,11 @@ def bash_guard_hooks_dispatcher():
             Path(__file__).resolve().parents[2] / _BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH)
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
+        if module.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH != _BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH:
+            raise RuntimeError(
+                f"{__file__} names the Bash guard hooks dispatcher {_BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH}, but "
+                f"the dispatcher names itself {module.BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH}: set "
+                "_BASH_GUARD_HOOKS_DISPATCHER_REPOSITORY_PATH in this module to the dispatcher's own path.")
         _bash_guard_hooks_dispatcher = module
     return _bash_guard_hooks_dispatcher
 
@@ -59,29 +64,37 @@ def __getattr__(name):
 
 
 def _hook_command_repository_paths(command):
+    # Only a word under the project directory is a hook file: an argument such as scripts/data.py is not.
     paths = []
     for word in command.split():
-        for prefix in CLAUDE_PROJECT_DIRECTORY_PREFIXES:
-            word = word.replace(prefix, "")
-        word = word.strip("\"'")
-        if word.endswith(".py") and word not in paths:
-            paths.append(word)
+        word = word.strip("'")
+        for prefix in CLAUDE_PROJECT_DIRECTORY_PREFIXES + ('"$CLAUDE_PROJECT_DIR/',):
+            if word.startswith(prefix):
+                path = word[len(prefix):].strip('"')
+                if path not in paths:
+                    paths.append(path)
+                break
     return paths
 
 
 def _guard_path_repository_relative(path, repository_root):
-    # The dispatcher runs a relative path from the repository root and an absolute one as it is.
+    # The dispatcher runs a relative path from the repository root and an absolute one as it is. A spelling with
+    # ./ or .. is equated with its normal form only when it opens that file: scripts/a.py/../b.py does not.
     if os.path.isabs(path):
         try:
-            return Path(path).resolve().relative_to(Path(repository_root).resolve()).as_posix()
+            relative = Path(path).resolve().relative_to(Path(repository_root).resolve()).as_posix()
         except ValueError:
             return path
-    return posixpath.normpath(path)
+        return relative if os.path.isfile(path) else path
+    normal = posixpath.normpath(path)
+    if normal == path or os.path.isfile(os.path.join(repository_root, path)):
+        return normal
+    return path
 
 
 def registered_hook_paths_by_hook_event(settings, repository_root):
     """{hook event: [path, ...]} for the parsed settings file of the checkout at repository_root: each event's
-    Python hook files, each once, in order, with the Bash guard hooks dispatcher's guards added to each event that
+    hook files under the project directory, of any kind, each once, in order, with the Bash guard hooks dispatcher's guards added to each event that
     runs the dispatcher. Every path is repository-relative, except a guard path outside the checkout.
 
     Raises BashGuardHooksDispatcherGuardListUnreadable when the dispatcher is registered and its guard list is one
@@ -121,7 +134,7 @@ def registered_hook_paths(settings_path):
     by_event = registered_hook_paths_by_hook_event(settings, Path(settings_path).resolve().parents[1])
     paths = []
     for path in (path for event_paths in by_event.values() for path in event_paths):
-        if path not in paths:
+        if path.endswith(".py") and path not in paths:
             paths.append(path)
     return paths
 

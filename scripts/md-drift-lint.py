@@ -434,21 +434,24 @@ HOOK_COMPONENT = re.compile(
 
 def settings_hook_event_to_registered_hook_and_bash_guard_repository_paths_read(repo_root: Path, unchecked):
     """Map each hook event in .claude/settings.json to the repository-relative paths its hooks run, as the shared
-    rule-ID module reads them: each command's Python file, and, beside the Bash guard hooks dispatcher's, each
-    guard its guard list names."""
+    rule-ID module reads them: each command's file under the project directory, and, beside the Bash guard hooks
+    dispatcher's, each guard its guard list names."""
     settings = repo_root / ".claude" / "settings.json"
     if not settings.is_file():
         return {}
     text = read_text_or_record_file_as_could_not_be_checked(settings, unchecked)
     if text is None:
         return None
+    settings_parsed = json.loads(text)
     rule_ids = registered_hook_rule_ids()
     try:
-        paths = rule_ids.registered_hook_paths_by_hook_event(json.loads(text), repo_root)
-    except rule_ids.bash_guard_hooks_dispatcher().BashGuardHooksDispatcherGuardListUnreadable as error:
-        if unchecked is None:
+        paths = rule_ids.registered_hook_paths_by_hook_event(settings_parsed, repo_root)
+    except Exception as error:
+        # Only a loaded dispatcher raises a guard-list failure; loading it here could hide the real error.
+        dispatcher = rule_ids._bash_guard_hooks_dispatcher
+        if (unchecked is None or dispatcher is None
+                or not isinstance(error, dispatcher.BashGuardHooksDispatcherGuardListUnreadable)):
             raise
-        dispatcher = rule_ids.bash_guard_hooks_dispatcher()
         unchecked[repo_root / dispatcher.BASH_GUARD_HOOKS_DISPATCHER_GUARD_LIST_REPOSITORY_PATH] = str(error)
         return None
     return {event: set(event_paths) for event, event_paths in paths.items()}
