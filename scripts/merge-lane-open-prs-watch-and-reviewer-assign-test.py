@@ -3090,8 +3090,12 @@ def run_waiting_pull_request_conflict_message_cases():
               "first each get the message about two pull requests on their author's task list, naming the "
               "other pull request and its author; an unrelated one gets none",
               failures == [] and len(tasks_a) == 1 and len(tasks_b) == 1
-              and "#1 and #2 overlap: check whether one replaces the other" in tasks_a[0]["subject"]
-              and "#2 and #1 overlap: check whether one replaces the other" in tasks_b[0]["subject"]
+              and tasks_a[0]["subject"] == (f"Pull requests #1 (nn-head-commit {changes_line_one[:8]}) and #2 "
+                                            f"(nn-head-commit {also_changes_line_one[:8]}) overlap: check "
+                                            f"whether one replaces the other")
+              and tasks_b[0]["subject"] == (f"Pull requests #2 (nn-head-commit {also_changes_line_one[:8]}) and "
+                                            f"#1 (nn-head-commit {changes_line_one[:8]}) overlap: check "
+                                            f"whether one replaces the other")
               and "conflict once either merges first, in shared.txt" in tasks_a[0]["description"]
               and "by seat-b" in tasks_a[0]["description"]
               and "agree with agent-seat seat-b which to keep, sending it a message with Claude Code's SendMessage tool addressed to seat-b" in tasks_a[0]["description"]
@@ -3104,16 +3108,16 @@ def run_waiting_pull_request_conflict_message_cases():
               len(seat_tasks(scratch, "seat-a")) == 1 and len(seat_tasks(scratch, "seat-b")) == 1,
               f"{seat_tasks(scratch, 'seat-a')}")
 
-        for path in (scratch / "home" / ".claude" / "tasks").glob("*/*.json"):
-            task = json.loads(path.read_text(encoding="utf-8"))
-            path.write_text(json.dumps({**task, "status": "completed"}), encoding="utf-8")
         newer = repositories.commit_on("pr-2", also_changes_line_one, "shared.txt", "uno\ntwo\nthree\nfour\nFIVE\n")
         pull_requests[1] = conflict_pull_request(2, newer, "seat-b")
         conflicts_sent(world, pull_requests, state)
         check("a new nn-head-commit on either pull request of a pair that still conflicts sends both "
-              "authors a new message",
-              len(seat_tasks(scratch, "seat-a")) == 2 and len(seat_tasks(scratch, "seat-b")) == 2,
-              f"{seat_tasks(scratch, 'seat-b')}")
+              "authors a new message naming the new nn-head-commit, even while the earlier message's task "
+              "is still open",
+              len(seat_tasks(scratch, "seat-a")) == 2 and len(seat_tasks(scratch, "seat-b")) == 2
+              and newer[:8] in seat_tasks(scratch, "seat-a")[1]["subject"]
+              and newer[:8] in seat_tasks(scratch, "seat-b")[1]["description"],
+              f"{seat_tasks(scratch, 'seat-a')} {seat_tasks(scratch, 'seat-b')}")
 
         repositories.git(repositories.origin, "merge", "-q", "--no-edit", "pr-1")
         merged_main = repositories.main()
@@ -3170,6 +3174,25 @@ def run_waiting_pull_request_conflict_message_cases():
               and len(comments) == 1 and comments[0][:3] == ["pr", "comment", "30"]
               and "by seat-b" in comments[0][comments[0].index("--body") + 1],
               f"{tasks_b} {comments}")
+
+    with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
+        scratch, repositories = Path(directory), world["repositories"]
+        base = repositories.main()
+        approved_head = repositories.commit_on("approved", base, "e.txt", "e\n")
+        waiting_head = repositories.commit_on("waiting", base, "f.txt", "f\n")
+        verdict = {"state": "APPROVED", "body": "", "commit": {"oid": approved_head}}
+        replaces_line = f"#replaces https://github.com/{watcher_module.DEFAULT_REPO}/pull/40\n"
+        failures = conflicts_sent(world, [
+            conflict_pull_request(40, approved_head, None, author="mac-seat-login", reviews=[verdict]),
+            conflict_pull_request(41, waiting_head, "seat-b", body=replaces_line)], {})
+        tasks_b = seat_tasks(scratch, "seat-b")
+        check("a pull request that already has a merge-lane verdict, by an author with no agent-seat here, gets "
+              "no comment, since a comment would hold its merge, and the waiting one's author is told not to "
+              "comment on it",
+              failures == [] and world["comments"] == [] and len(tasks_b) == 1
+              and "do not comment on it" in tasks_b[0]["description"]
+              and "by a comment on pull request #40" not in tasks_b[0]["description"],
+              f"{failures} {world['comments']} {tasks_b}")
 
     with tempfile.TemporaryDirectory() as directory, conflict_check_world(Path(directory)) as world:
         scratch, repositories = Path(directory), world["repositories"]

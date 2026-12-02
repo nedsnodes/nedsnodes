@@ -1353,14 +1353,14 @@ def waiting_pull_request_conflict_check_git(checkout, arguments, environment=Non
                               env=environment)
     except (OSError, subprocess.SubprocessError) as error:
         raise WaitingPullRequestConflictCheckFailed(
-            f"git {' '.join(arguments[:2])} in {checkout} did not finish: {type(error).__name__}: {error}")
+            f"{shlex.join(['git', *arguments])} in {checkout} did not finish: {type(error).__name__}: {error}")
 
 
 def waiting_pull_request_conflict_check_git_output(checkout, arguments, environment=None):
     result = waiting_pull_request_conflict_check_git(checkout, arguments, environment)
     if result.returncode != 0:
         raise WaitingPullRequestConflictCheckFailed(
-            f"git {' '.join(arguments[:2])} in {checkout} exited {result.returncode}: "
+            f"{shlex.join(['git', *arguments])} in {checkout} exited {result.returncode}: "
             f"{one_line_snippet(result.stderr or result.stdout, FAILURE_REASON_SNIPPET_CHARS)}")
     return result.stdout
 
@@ -1407,7 +1407,8 @@ def waiting_pull_request_shares_commits(checkout, main_sha, head_a, head_b):
         checkout, ["merge-base", "--is-ancestor", base.stdout.strip(), main_sha])
     if ancestor.returncode not in (0, 1):
         raise WaitingPullRequestConflictCheckFailed(
-            f"git merge-base --is-ancestor in {checkout} exited {ancestor.returncode}: "
+            f"git merge-base --is-ancestor {base.stdout.strip()[:HEAD_SHA_PREFIX_CHARS]} "
+            f"{main_sha[:HEAD_SHA_PREFIX_CHARS]} in {checkout} exited {ancestor.returncode}: "
             f"{one_line_snippet(ancestor.stderr, FAILURE_REASON_SNIPPET_CHARS)}")
     return ancestor.returncode == 1
 
@@ -1519,6 +1520,11 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
         if not relations:
             continue
         for recipient, other in ((a, b), (b, a)):
+            # merge-gate.sh refuses a merge while an issue comment is newer than the approval, so a pull
+            # request with a verdict gets no comment; only one waiting for review is about to take one.
+            if (waiting_pull_request_author_agent_seat(recipient) is None
+                    and recipient["number"] not in waiting):
+                continue
             other_author = waiting_pull_request_author_name(other)
             other_seat = waiting_pull_request_author_agent_seat(other)
             if other_seat is not None and other_seat == waiting_pull_request_author_agent_seat(recipient):
@@ -1526,13 +1532,18 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             elif other_seat is not None:
                 agree = (f"agree with agent-seat {other_seat} which to keep, sending it a message with Claude "
                          f"Code's SendMessage tool addressed to {other_seat}")
-            else:
+            elif other["number"] in waiting:
                 agree = (f"agree with its author which to keep, by a comment on pull request #{other['number']}, "
                          f"since that author has no agent-seat on ned-box")
+            else:
+                agree = (f"keep #{other['number']}, whose author has no agent-seat on ned-box and which already "
+                         f"has a merge-lane verdict, and do not comment on it, since a comment holds its merge "
+                         f"until merge-lane-2 reviews it again")
             messages.append((
                 f"pair {first} {a['head_sha']} {second} {b['head_sha']} to {recipient['number']}", recipient,
-                f"Pull requests #{recipient['number']} and #{other['number']} overlap: check whether one "
-                f"replaces the other",
+                f"Pull requests #{recipient['number']} (nn-head-commit "
+                f"{recipient['head_sha'][:HEAD_SHA_PREFIX_CHARS]}) and #{other['number']} (nn-head-commit "
+                f"{other['head_sha'][:HEAD_SHA_PREFIX_CHARS]}) overlap: check whether one replaces the other",
                 f"The open-pull-request watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, "
                 f"found that your pull request #{recipient['number']}, "
                 f"\"{one_line_snippet(recipient['title'], TITLE_SNIPPET_CHARS)}\", and pull request "
