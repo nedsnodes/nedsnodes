@@ -5,7 +5,7 @@ description: 'Use when you start reviewing a pull request, and before you write 
 
 # pull-request-review-write
 
-Before you review the pull request, read `docs/agents/pr-reviewer-instructions.md` and follow it.
+Before you review the pull request, read `docs/agents/pr-reviewer.prompt.md` and follow it.
 
 ## Write your review this way
 
