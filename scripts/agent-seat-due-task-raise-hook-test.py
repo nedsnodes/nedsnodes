@@ -1357,8 +1357,8 @@ check("next-action: a walk-minutes file that cannot be read is reported, saying 
       "checked",
       reported(result, "every task was checked and none was due, but the check whether to "
                        "hand the next-action prompt failed, so none was handed at this stop: ")
-      and "start your ready work and build your next approval-walk yourself whenever no "
-          "approval-walk is open" in result.stderr
+      and "start your work-ready-to-start tasks and build your next approval-walk yourself "
+          "whenever no approval-walk is open" in result.stderr
       and "Tell the user this whole message" in result.stderr
       and not seat.state_path.exists(), result)
 
@@ -1630,7 +1630,7 @@ APPROVAL = "walk item 5, approved 2026-10-26"
 
 def approval_text(task_id, subject, approval=APPROVAL):
     return (f'[rule due-task-approved-ready-task-forked-subagent-dispatch-reminder] Task {task_id} "{subject}" is '
-            f"ready and needs no decision from the user ({approval}). Set it in_progress with "
+            f"work-ready-to-start and needs no decision from the user ({approval}). Set it in_progress with "
             f"TaskUpdate, then dispatch a forked subagent for it now, with the Agent tool's "
             f'isolation "worktree", and mark the task completed when the subagent reports it done.')
 
@@ -1683,13 +1683,13 @@ seat.task("105", metadata={"prerequisites": [{"no_such_kind": 1}], "approval": A
 text = context_of(seat.run()) or ""
 check("approval, unreadable prerequisites: the fault named, never the approval text",
       text.startswith("[rule due-task-prerequisites-unusable-correct-them] Task 105 ")
-      and "is ready" not in text, repr(text))
+      and "is work-ready-to-start" not in text, repr(text))
 
 seat = Seat()
 seat.task("115", metadata={"prerequisites": [], "approval": APPROVAL})
 text = context_of(seat.run()) or ""
 check("approval, empty prerequisites list: the fault named, never the approval text",
-      "it is an empty list" in text and "is ready" not in text, repr(text))
+      "it is an empty list" in text and "is work-ready-to-start" not in text, repr(text))
 
 seat = Seat()
 for task_id, approval in (("106", 5), ("107", ""), ("108", "   "), ("109", None)):
@@ -1701,7 +1701,7 @@ seat.task("110", status="in_progress", metadata={"approval": APPROVAL})
 seat.task("111", status="in_progress", metadata={**MET, "approval": APPROVAL})
 text = context_of(seat.run()) or ""
 check("approval on an in_progress task: raised with Act on, never told to dispatch",
-      "task 110 " not in text and "Act on task 111 " in text and "is ready" not in text,
+      "task 110 " not in text and "Act on task 111 " in text and "is work-ready-to-start" not in text,
       repr(text))
 
 seat = Seat()
@@ -1722,7 +1722,7 @@ seat.task("113", metadata={"approval": "approved\nby the user"})
 check("approval spread over lines: cited on one line",
       (context_of(seat.run()) or "").startswith(
           '[rule due-task-approved-ready-task-forked-subagent-dispatch-reminder] Task 113 "Subject of task 113" '
-          "is ready and needs no decision from the user (approved by the user)."))
+          "is work-ready-to-start and needs no decision from the user (approved by the user)."))
 
 seat = WalkSeat()
 seat.task("116", metadata={"approval": APPROVAL, "prerequisites": [{"approval_walk_item_decided": {
@@ -1742,7 +1742,7 @@ seat.document.unlink()
 text = context_of(seat.run()) or ""
 check("approval, approval-walk item's walk-document missing: the fault named, never the approval text",
       text.startswith("[rule due-task-prerequisites-unusable-correct-them] Task 117 ")
-      and "is ready" not in text, repr(text))
+      and "is work-ready-to-start" not in text, repr(text))
 
 seat = IdleSeat()
 seat.task("118", metadata={"approval": APPROVAL})

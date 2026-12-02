@@ -294,8 +294,8 @@ RAISE_LINE_TEMPLATE = ('[rule due-task-raise-when-prerequisites-met] Act on task
                        "now: {reasons}.")
 # The user set this wording; change it only with his approval. The rule ID is the only addition.
 APPROVAL_RAISE_LINE_TEMPLATE = (
-    '[rule due-task-approved-ready-task-forked-subagent-dispatch-reminder] Task {task_id} "{subject}" is ready and '
-    "needs no decision from the user ({approval}). Set it in_progress with TaskUpdate, then dispatch a "
+    '[rule due-task-approved-ready-task-forked-subagent-dispatch-reminder] Task {task_id} "{subject}" is '
+    "work-ready-to-start and needs no decision from the user ({approval}). Set it in_progress with TaskUpdate, then dispatch a "
     'forked subagent for it now, with the Agent tool\'s isolation "worktree", and mark the task '
     "completed when the subagent reports it done.")
 DEFER_INSTRUCTION = (
@@ -1001,7 +1001,8 @@ NEXT_ACTION_INSTRUCTIONS = (
     "[rule due-task-idle-agent-seat-start-ready-tasks-and-next-approval-walk] No approval-walk is open and none of "
     "your work is running, so do not stop here.",
     "Tell the user in one line that you are building a new approval-walk.",
-    "Start subagents now on every ready task that needs no review or approval from the user.",
+    "Start subagents now on every work-ready-to-start task that needs no review or approval from "
+    "the user.",
     "Build an approval-walk of 8 to 16 items, more than 16 only for one large thing with many "
     "parts, from your loose-ends, open questions, concerns, suggestions and tasks that need the "
     "user; put first the items that block work, then what makes the user's interaction easier "
@@ -1015,7 +1016,7 @@ NEXT_ACTION_INSTRUCTIONS = (
 )
 NEXT_ACTION_UNHELD_TASKS_HEADER = (
     "Your open tasks that no recorded prerequisite or blocker holds back; which of them are "
-    "ready, and which need the user, is yours to judge:")
+    "work-ready-to-start, and which need the user, is yours to judge:")
 NEXT_ACTION_HELD_TASKS_LINE = (
     "{count} more open task(s) are not listed: each waits on a blocker task, a pull request or "
     "GHI that is not done, an approval-walk item not yet decided, or a pull request or GHI whose "
@@ -1228,9 +1229,10 @@ def run(stdin_text: str, environment, home: Path, now: datetime) -> "str | None"
             raise HookFault(f"every task was checked and none was due, but the check whether to "
                             f"hand the next-action prompt failed, so none was handed at this "
                             f"stop: {type(error).__name__}: {error}. The next-action prompt "
-                            f"tells an idle agent-seat to start its ready work and build its "
-                            f"next approval-walk. Until this hook hands that prompt again, "
-                            f"start your ready work and build your next approval-walk yourself "
+                            f"tells an idle agent-seat to start its work-ready-to-start tasks "
+                            f"and build its next approval-walk. Until this hook hands that "
+                            f"prompt again, start your work-ready-to-start tasks and build your "
+                            f"next approval-walk yourself "
                             f"whenever no approval-walk is open and none of your work is "
                             f"running. Tell the user this whole message, since the fault is in "
                             f"scripts/agent-seat-due-task-raise-hook.py or in a file it "
