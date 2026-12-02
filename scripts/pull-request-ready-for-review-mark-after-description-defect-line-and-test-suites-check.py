@@ -727,28 +727,50 @@ def main(argv=None, runner=command_run_reaped_without_popen_wait, output=sys.std
     return EXIT_MARKED_READY
 
 
+def standard_output_lost_notice(error, status):
+    """The notice that this command's standard output was lost: what the command's own step
+    ended in, and, when the lost lines held its reason, how to see that reason."""
+    notice = (f"{MESSAGE_PREFIX}this command's standard output could not be delivered ({error}), "
+              "because whatever read it stopped reading, so the lines it printed are lost.\n")
+    if status == EXIT_MARKED_READY:
+        return notice + ("The command ended without a refusal or failure: the pull request is "
+                         "marked ready for review, or was already ready. The lost lines asked "
+                         "nothing more of you.\n")
+    rerun = shlex.join(["python3", *sys.argv])
+    return notice + ("The command refused or failed, and the lost lines held the reason.\n"
+                     "To see the reason: run it again, as below. Running it again is safe: it "
+                     "marks the pull request ready only after its checks pass, and says so when "
+                     "it is already ready.\n"
+                     f'out=$(mktemp) && {rerun} > "$out" 2>&1; cat "$out"\n')
+
+
+def stream_pointed_at_devnull(stream):
+    os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+
+
 def exit_status_with_standard_output_flushed(command):
     """command()'s exit status, once standard output is flushed, whether command returns or
-    raises. When the flush fails, standard output is pointed at /dev/null, because the
-    interpreter flushes it again at exit and, on a second failure, exits 120 in place of the
-    status; and standard error says the output was lost, since the status reports only the
-    command's own step."""
+    raises. A stream that cannot be flushed is pointed at /dev/null, because the interpreter
+    flushes it again at exit and, on a second failure, exits 120 in place of the status; so the
+    notice that the output was lost, on standard error, is best-effort, since standard error may
+    be the same closed pipe."""
+    status = None
     try:
-        return command()
+        status = command()
+        return status
+    except SystemExit as stop:
+        status = stop.code
+        raise
     finally:
         try:
             sys.stdout.flush()
         except OSError as error:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-            sys.stderr.write(
-                f"{MESSAGE_PREFIX}this command's standard output could not be delivered ({error}), "
-                "because whatever read it stopped reading, so the lines it printed are lost. The "
-                f"exit status still says how the command ended: {EXIT_MARKED_READY} means the "
-                f"pull request is marked ready, {EXIT_MARK_READY_REFUSED_OR_FAILED} that it "
-                "refused or failed.\n"
-                f"If the status is {EXIT_MARK_READY_REFUSED_OR_FAILED} and you need the reason, "
-                "run this command again with both its outputs going to a file outside the "
-                "checkout, as in `<this command> > /tmp/<file> 2>&1`, then read the file.\n")
+            stream_pointed_at_devnull(sys.stdout)
+            try:
+                sys.stderr.write(standard_output_lost_notice(error, status))
+                sys.stderr.flush()
+            except OSError:
+                stream_pointed_at_devnull(sys.stderr)
 
 
 if __name__ == "__main__":
