@@ -394,6 +394,21 @@ def run_head_test_run_place_cases():
           not test_logs.exists() and result.returncode == 0 and s.logged() == [["deleting", str(test_logs)]],
           result.stdout + result.stderr)
 
+    for number, state, kept in ((101, "OPEN", True), (100, "MERGED", False)):
+        s = Scene()
+        s.head_test_runs.rmdir()
+        review = s.reviewers / f"rv{number}"
+        s.head_test_runs = review / "head-runs"
+        s.head_test_runs.mkdir(parents=True)
+        notes = s.folder("notes", review)
+        age(review)
+        result = s.run()
+        check(f"an old folder beside the head test run place inside the reviewer folder of pull request "
+              f"{number}, {state}, is {'kept, since its pull request is open' if kept else 'deleted'}, with no failure",
+              notes.exists() == kept and review.is_dir() and s.head_test_runs.is_dir() and result.returncode == 0
+              and s.logged() == ([] if kept else [["deleting", str(notes)]]),
+              result.stdout + result.stderr)
+
 
 def run_sweep_loads_without_the_test_run_writers_cases():
     s = Scene()
