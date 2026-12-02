@@ -197,6 +197,12 @@ _next_step_lines_spec = importlib.util.spec_from_file_location(
 next_step_lines = importlib.util.module_from_spec(_next_step_lines_spec)
 _next_step_lines_spec.loader.exec_module(next_step_lines)
 
+_kept_line_starts_spec = importlib.util.spec_from_file_location(
+    "install_scheduled_jobs_output_kept_message_line_starts__common",
+    Path(__file__).resolve().with_name("install_scheduled_jobs_output_kept_message_line_starts__common.py"))
+kept_line_starts = importlib.util.module_from_spec(_kept_line_starts_spec)
+_kept_line_starts_spec.loader.exec_module(kept_line_starts)
+
 PROGRAM = "install-scheduled-jobs-on-this-machine"
 DIFFERS_HASHTAG = "#scheduled_job_differs_from_table"
 NOT_IN_TABLE_HASHTAG = "#scheduled_job_not_in_table"
@@ -973,14 +979,14 @@ def remove_not_in_table_mode(machine, placed, launch_agents_directory: Path,
             print(f"removed: not in the table — the line removed from the crontab: "
                   f"{lines[index]}")
     for index in left_in_place:
-        print(f"KEPT: not in the table — the crontab line {lines[index]} also runs a job that is "
+        print(f"{kept_line_starts.KEPT_CRONTAB_LINE_MESSAGE_START} {lines[index]} also runs a job that is "
               f"not a program of the clone, so this program left the line in place.")
     if left_in_place:
         print("To take the retired job off a KEPT line, ask the user to edit the line by hand in "
               "this machine's crontab, and keep the job that is not the clone's.")
     plists, plist_errors = plists_not_in_table(machine, placed, launch_agents_directory)
     for path, error in plist_errors:
-        print(f"KEPT: could not read {path}: {error.strerror or error}", file=sys.stderr)
+        print(f"{kept_line_starts.KEPT_UNREADABLE_PATH_MESSAGE_START} {path}: {error.strerror or error}", file=sys.stderr)
     every_step_worked = not plist_errors
     for plist_path, label in plists:
         if not booted_out_or_reported(f"{launchd_domain()}/{label}", plist_path, run):

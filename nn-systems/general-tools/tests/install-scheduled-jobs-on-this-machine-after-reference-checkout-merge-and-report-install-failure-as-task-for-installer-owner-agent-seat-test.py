@@ -57,10 +57,16 @@ with open(os.environ["STAND_IN_INSTALLER_LOG"], "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 if sys.argv[1:] == ["--remove-not-in-table"]:
     code = int(os.environ.get("STAND_IN_REMOVE_NOT_IN_TABLE_EXIT", "0"))
-    if code == 1:
+    kinds = os.environ.get("STAND_IN_REMOVE_NOT_IN_TABLE_KEPT_KINDS", "crontab").split(",")
+    if code == 1 and "crontab" in kinds:
         print("KEPT: not in the table — the crontab line 0 3 * * * /usr/bin/python3 "
               "/clone/scripts/retired.py; /usr/bin/other also runs a job that is not a program "
               "of the clone, so this program left the line in place.")
+    if code == 1 and "plist" in kinds:
+        print("KEPT: could not read /Users/el/Library/LaunchAgents/com.nedsnodes.retired.plist: "
+              "Permission denied", file=sys.stderr)
+    if code == 1 and kinds == ["none"]:
+        print("FAILED: launchctl bootout gui/501/com.nedsnodes.retired exited 5", file=sys.stderr)
     elif code:
         print("install-scheduled-jobs-on-this-machine: not run — the crontab could not be read.",
               file=sys.stderr)
@@ -113,8 +119,10 @@ with tempfile.TemporaryDirectory() as scratch:
                 path.unlink()
 
     def run(ned_box_reference=None, installer_exit=0, task_lists_directory=None,
-            mac_reference=None, failed_line=None, keep_tasks=False, remove_exit=0, argv=()):
+            mac_reference=None, failed_line=None, keep_tasks=False, remove_exit=0, argv=(),
+            kept_kinds="crontab"):
         reset(keep_tasks)
+        os.environ["STAND_IN_REMOVE_NOT_IN_TABLE_KEPT_KINDS"] = kept_kinds
         os.environ["STAND_IN_INSTALLER_EXIT"] = str(installer_exit)
         os.environ["STAND_IN_REMOVE_NOT_IN_TABLE_EXIT"] = str(remove_exit)
         environment = {**os.environ, **seams, NED_BOX_OVERRIDE: str(ned_box_reference or elsewhere)}
@@ -275,6 +283,42 @@ with tempfile.TemporaryDirectory() as scratch:
           and "the --install step failed" not in written[0]["description"],
           (code, errors, written))
 
+    crontab_instruction = "When the installer printed a KEPT line for a crontab line"
+    unreadable_instruction = ("When the installer printed a KEPT line for a path it could not "
+                              "read, every pull fails this way until that plist or LaunchAgents "
+                              "directory can be read: tell the user the path and the error the "
+                              "line gives, and leave the path as it is")
+
+    code, calls, printed, errors = run(ned_box_reference=repository, remove_exit=1,
+                                       kept_kinds="plist")
+    written = tasks()
+    check("a KEPT line for a plist that could not be read gets the instruction to tell the user "
+          "the path and leave it as it is, and no instruction about a crontab line",
+          code == 0 and len(written) == 1
+          and "KEPT: could not read /Users/el/Library/LaunchAgents/com.nedsnodes.retired.plist"
+              in written[0]["description"]
+          and unreadable_instruction in written[0]["description"]
+          and "crontab line" not in written[0]["description"],
+          (code, errors, written))
+
+    code, calls, printed, errors = run(ned_box_reference=repository, remove_exit=1,
+                                       kept_kinds="crontab,plist")
+    written = tasks()
+    check("KEPT lines of both kinds get both instructions",
+          code == 0 and len(written) == 1
+          and crontab_instruction in written[0]["description"]
+          and unreadable_instruction in written[0]["description"],
+          (code, errors, written))
+
+    code, calls, printed, errors = run(ned_box_reference=repository, remove_exit=1,
+                                       kept_kinds="none")
+    written = tasks()
+    check("a --remove-not-in-table failure with no KEPT line gets no KEPT-line instruction",
+          code == 0 and len(written) == 1
+          and "launchctl bootout" in written[0]["description"]
+          and "printed a KEPT line" not in written[0]["description"],
+          (code, errors, written))
+
     code, calls, printed, errors = run(ned_box_reference=repository, installer_exit=1,
                                        keep_tasks=True)
     code, calls, printed, errors = run(ned_box_reference=repository, remove_exit=2,
@@ -352,8 +396,8 @@ with tempfile.TemporaryDirectory() as scratch:
           and "FAILED — after the latest merge into ned-box's reference-checkout" in errors
           and "the --remove-not-in-table step failed: it exited 1" in errors
           and "NotADirectoryError" in errors
-          and "If you are reboot-test and the installer printed a KEPT line, that crontab line "
-              "runs a job the table does not give ned-box" in errors
+          and "If you are reboot-test and the installer printed a KEPT line for a crontab line, "
+              "that line runs a job the table does not give ned-box" in errors
           and errors.index("printed a KEPT line") < errors.index("then run `cd")
           and "KEPT: not in the table — the crontab line" in errors, (code, errors))
 
