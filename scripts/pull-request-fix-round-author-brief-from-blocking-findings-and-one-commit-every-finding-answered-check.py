@@ -1072,7 +1072,8 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
                 pull_request_fix_round_answers_kept_copies_directory_path_named_by_changes_requested_review(
                     worktree, number, round_review_id))
             # Named by the file's modification time, so that a second move in the same round cannot overwrite the
-            # first; .md, so that answers_kept_copies_oldest_first lists it.
+            # first; .md, so that answers_kept_copies_oldest_first lists it. The test ! -e makes the same printed
+            # line, run again after the rerun has written placeholders, fail instead of replacing the moved answers.
             moved = kept_copies_directory / f"{answers.stem}-moved-{answers.stat().st_mtime_ns}.md"
             raise Refused(f"Pull request {number}'s topic-worktree {worktree} is at the frozen-head "
                           f"{frozen_head[:12]} with no fix-round commit, and its answers file {answers} answers "
@@ -1083,6 +1084,7 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
                           "directory with this command, then run the command after it, whose brief names the moved "
                           "copy for the next subagent to read:\n"
                           f"mkdir -p {shlex.quote(str(kept_copies_directory))} && "
+                          f"test ! -e {shlex.quote(str(moved))} && "
                           f"mv {shlex.quote(str(answers))} {shlex.quote(str(moved))}\n"
                           f"{rerun}\n" + finish)
         return worktree
