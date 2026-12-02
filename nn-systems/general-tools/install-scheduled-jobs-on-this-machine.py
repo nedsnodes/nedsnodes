@@ -141,7 +141,8 @@ A plist written before that line existed is not found. A cron line whose
 programs this program cannot tell, because it gives an interpreter or env an
 option, defines a function, or names no program after its interpreter or env,
 is marked #scheduled_job_state_could_not_be_checked instead, with which of these it does, and
---remove-not-in-table leaves it in place.
+--remove-not-in-table leaves it in place. A plist, or the LaunchAgents
+directory, that cannot be read is marked #scheduled_job_state_could_not_be_checked too.
 --remove-not-in-table takes exactly the #scheduled_job_not_in_table jobs off, except a cron line that also
 runs a job that is not a program of the clone: it reports that line as KEPT
 and leaves it for a person to edit, since removing it would stop the other
@@ -1061,7 +1062,7 @@ def check_mode(machine, placed, launch_agents_directory: Path, table_path: Path,
         lines_not_read = _cron_lines_not_read(placed, lines)
         stray_plists, plist_errors = plists_not_in_table(machine, placed, launch_agents_directory)
         for error in plist_errors:
-            print(f"NOT CHECKED: could not read plist: {error}", file=sys.stderr)
+            print(f"{PROGRAM}: {NOT_CHECKED_HASHTAG} could not read a plist: {error}", file=sys.stderr)
         for plist_path, label in stray_plists:
             not_in_table += 1
             print(f"{PROGRAM}: {NOT_IN_TABLE_HASHTAG} {plist_path}, label {label} — no job of the table "
@@ -1129,8 +1130,7 @@ def main(argv=None, platform: str = sys.platform, home: Path = None, table_path:
     mode.add_argument("--remove", action="store_true",
                       help="take the jobs named by --job off this machine")
     mode.add_argument("--remove-not-in-table", action="store_true",
-                      help="take off this machine every job --check marks "
-                           "#scheduled_job_not_in_table")
+                      help=f"take off this machine every job --check marks {NOT_IN_TABLE_HASHTAG}")
     parser.add_argument("--job", action="append", metavar="NAME",
                         help="limit the run to this job; repeat for several")
     parser.add_argument("--start-once", action="store_true",
@@ -1142,7 +1142,7 @@ def main(argv=None, platform: str = sys.platform, home: Path = None, table_path:
         parser.error("--remove needs --job: name each job to take off this machine")
     if arguments.remove_not_in_table and arguments.job:
         parser.error("--remove-not-in-table takes no --job: it removes every job --check "
-                     "marks #scheduled_job_not_in_table")
+                     f"marks {NOT_IN_TABLE_HASHTAG}")
 
     home = Path(home) if home is not None else Path.home()
     table_path = Path(table_path) if table_path is not None \

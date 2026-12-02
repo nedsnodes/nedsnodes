@@ -224,7 +224,9 @@ def test_runner_stop_outcome(process, reader):
     and its exit status says the SIGKILL ended it, since it can end of SIGTERM between the grace
     running out and the SIGKILL, or of a SIGKILL sent from outside within the grace; and
     TEST_RUNNER_NOT_CONFIRMED_ENDED when it is not reaped within a grace after the SIGKILL, as
-    for a process stuck in an uninterruptible disk wait."""
+    for a process stuck in an uninterruptible disk wait. With no reader, or one that a stop kept
+    from starting, nothing reads the output: a runner that fills the pipe as it stops is killed
+    after the grace, and the report says so."""
     process.terminate()
     outcome = TEST_RUNNER_ENDED
     if not process_ended_within(process, TEST_RUNNER_STOP_GRACE_SECONDS):
@@ -233,7 +235,12 @@ def test_runner_stop_outcome(process, reader):
             outcome = TEST_RUNNER_NOT_CONFIRMED_ENDED
         elif process.returncode == -signal.SIGKILL:
             outcome = TEST_RUNNER_KILLED
-    reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
+    if reader is not None:
+        try:
+            reader.join(timeout=TEST_RUNNER_STOP_GRACE_SECONDS)
+        except RuntimeError:
+            # A stop that interrupted reader.start() leaves a thread join refuses.
+            pass
     return outcome
 
 
@@ -283,13 +290,15 @@ def run_passing_on_each_output_line(command, cwd, line_received):
     runner may then have left a suite's process group stopped, or may not have ended at all. A
     stop signal is acted on within STOP_SIGNAL_LONGEST_WAIT_SECONDS, while the runner prints
     nothing."""
-    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               text=True)
-    lines = queue.SimpleQueue()
-    # A daemon: a runner's suite that keeps the pipe open must not keep this program alive.
-    reader = threading.Thread(target=output_lines_put_on_queue_then_end,
-                              args=(process.stdout, lines), daemon=True)
+    process = reader = None
     try:
+        # First in the try, so that a stop signal landing once Popen has returned stops the runner.
+        process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, text=True)
+        lines = queue.SimpleQueue()
+        # A daemon: a runner's suite that keeps the pipe open must not keep this program alive.
+        reader = threading.Thread(target=output_lines_put_on_queue_then_end,
+                                  args=(process.stdout, lines), daemon=True)
         reader.start()
         while True:
             try:
@@ -304,11 +313,13 @@ def run_passing_on_each_output_line(command, cwd, line_received):
         while not process_ended_within(process, STOP_SIGNAL_LONGEST_WAIT_SECONDS):
             pass
     except BaseException:
-        sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process, reader),
-                                                 process.pid, cwd))
+        if process is not None:
+            sys.stderr.write(test_runner_stop_report(test_runner_stop_outcome(process, reader),
+                                                     process.pid, cwd))
         raise
     finally:
-        process.stdout.close()
+        if process is not None:
+            process.stdout.close()
     return process.returncode
 
 
