@@ -1089,7 +1089,9 @@ def starting_cases(scratch):
     real_fdopen = program.os.fdopen
 
     def the_merge_program_writes_once_the_stop_file_is_created(fd, *rest, **options):
-        if Path(os.readlink(f"/proc/self/fd/{fd}")) == stop_file.resolve():
+        opened = os.fstat(fd)
+        if stop_file.exists() and (opened.st_dev, opened.st_ino) == (
+                stop_file.stat().st_dev, stop_file.stat().st_ino):
             program.merge_program.merge_queue_stopped(stop_file, 9, 3)
         return real_fdopen(fd, *rest, **options)
     program.os.fdopen = the_merge_program_writes_once_the_stop_file_is_created
