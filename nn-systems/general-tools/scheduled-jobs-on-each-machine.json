@@ -265,6 +265,16 @@
       "on": {
         "ned-box": {"scheduler": "cron", "schedule": "0 6 * * 1"}
       }
+    },
+    {
+      "name": "merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs",
+      "owner": "test-systems-master",
+      "program": "scripts/merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs.py",
+      "arguments": [],
+      "output": ".claude/merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs.log",
+      "on": {
+        "ned-box": {"scheduler": "cron", "schedule": "5-59/10 * * * *"}
+      }
     }
   ]
 }
