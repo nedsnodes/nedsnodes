@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Refuse `gh api graphql --paginate` when its query has no `$endCursor` variable.
+"""Refuse `gh api graphql --paginate` when its query asks for `hasNextPage` but has no `$endCursor` variable.
 
 gh's --paginate sets only a variable named endCursor to the last page's
 pageInfo.endCursor. A query whose cursor variable has another name, such as
 $c, is sent unchanged each time, so gh fetches the first page again and again
-and never stops.
+and never stops. gh asks for a next page only while the query's
+pageInfo.hasNextPage is true, so a query that does not ask for hasNextPage,
+such as {viewer{login}}, runs once and is let through.
 
 The query is read from -f, --raw-field, -F or --field, as query=<text>, or,
 for -F and --field, as query=@<file>, a relative file read from the Bash
@@ -55,20 +57,28 @@ GH_API_OPTIONS_TAKING_A_VALUE = GH_API_FIELD_OPTIONS | {
 GH_API_SHORT_OPTIONS_TAKING_A_VALUE = {option for option in GH_API_OPTIONS_TAKING_A_VALUE
                                        if not option.startswith("--")}
 END_CURSOR_VARIABLE_PATTERN = re.compile(r"\$endCursor\b")
+HAS_NEXT_PAGE_FIELD_PATTERN = re.compile(r"\bhasNextPage\b")
 SHELL_EXPANSION_NODE_TYPES = {"simple_expansion", "expansion", "command_substitution",
                               "process_substitution", "arithmetic_expansion"}
 
 GH_API_GRAPHQL_PAGINATE_WITHOUT_END_CURSOR_REFUSAL = (
     "[rule bash-guard-gh-api-graphql-paginate-without-endcursor-variable] Refused: `gh api graphql "
-    "--paginate` advances only a variable named `$endCursor`, and this query has none, so gh would fetch "
-    "the first page again and again. Name the query's cursor variable `$endCursor`, adding one, with "
-    "`pageInfo { endCursor hasNextPage }`, if the query has none.")
+    "--paginate` advances only a variable named `$endCursor`, and this query asks for `hasNextPage` but "
+    "has no `$endCursor` variable, so whenever there is a second page gh would fetch the first page "
+    "again and again.\n"
+    "If you need only the first page, drop `--paginate`.\n"
+    "Otherwise name the query's cursor variable `$endCursor`, adding one if the query has none, and "
+    "pass it to the paged field as `after: $endCursor`.")
 
 PARSER_UNAVAILABLE_NEXT_STEP_LINES = (
-    "If the command ran `gh api graphql --paginate` with a query that has no `$endCursor` variable "
-    "and it is still running, stop it, because gh is fetching the first page again and again, and "
-    "run it again with the query's cursor variable named `$endCursor`.\n"
-    "Otherwise use its output as it is.")
+    "If this command ran `gh api graphql --paginate` with a query that asks for `hasNextPage` but has "
+    "no `$endCursor` variable, gh may have fetched the first page again and again:\n"
+    "If the command is still running in the background, stop it.\n"
+    "Do not use its output, even if the command ended, such as when `| head -300` cut it short, "
+    "because the output may be the first page repeated.\n"
+    "Run it again without `--paginate` if you need only the first page, or else with the query's "
+    "cursor variable named `$endCursor` and passed to the paged field as `after: $endCursor`.\n"
+    "If the command ran anything else, use its output as it is.")
 
 
 def gh_api_arguments_read(arguments):
@@ -168,7 +178,8 @@ def refusal_for(command, working_directory):
         if endpoint != "graphql" or not paginates:
             continue
         text = query_text(fields, working_directory)
-        if (text is not None and not END_CURSOR_VARIABLE_PATTERN.search(text)
+        if (text is not None and HAS_NEXT_PAGE_FIELD_PATTERN.search(text)
+                and not END_CURSOR_VARIABLE_PATTERN.search(text)
                 and not query_word_holds_shell_expansion(command)):
             return GH_API_GRAPHQL_PAGINATE_WITHOUT_END_CURSOR_REFUSAL
     return None
