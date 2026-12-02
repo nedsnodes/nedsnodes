@@ -349,11 +349,14 @@ def run_not_typed_cases(root):
         check(f"a transcript record whose message is a string is a failed read, so a prompt that opens as no "
               f"program's message counts as typed, and with {'an alert' if pending else 'no alert'} pending and no "
               f"approval-walk open the hook exits 0, {'claims the alert' if pending else 'claims nothing'}, and "
-              f"its first line tells the agent the read error, which no other hook reports then",
+              f"its first line tells the agent the read error, which no other hook reports then; with an alert "
+              f"claimed that line is a one-line summary and the full message follows the claim's lines",
               result.returncode == 0 and case.names("claimed") == (["alert-a"] if pending else [])
-              and read_error_opening in context and "not an object" in context
-              and context.startswith(read_error_opening) != pending
-              and (not pending or context.index("#user_alert alert-a") < context.index(read_error_opening))
+              and read_error_opening in context and "not an object" in context.splitlines()[0]
+              and context.startswith(read_error_opening)
+              and context.startswith(f"{read_error_opening} {case.transcript}:") != pending
+              and (not pending or context.index("#user_alert alert-a")
+                   < context.index(f"{read_error_opening} {case.transcript}:"))
               and str(case.transcript) in context and "counted it as his" in context
               and ("claimed the alerts the lines above name" if pending
                    else "claimed no alert, since none was pending for this agent-seat") in context
@@ -378,12 +381,29 @@ def run_not_typed_cases(root):
     with case.transcript.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps({"type": "user", "turnOrigin": "human", "message": "hello"}) + "\n")
     result, context = case.run("hello")
-    check("a failed transcript read and a failed claim on one prompt: the claim failure comes first in the context, "
-          "the read error follows it and points back to it, and the user's systemMessage is the claim failure's",
-          result.returncode == 0 and read_error_opening in context
-          and context.index("failed while claiming alerts") < context.index(read_error_opening)
+    check("a failed transcript read and a failed claim on one prompt: a one-line summary of the read error comes "
+          "first, then the claim failure, then the read error's full message, which points back to it, and the "
+          "user's systemMessage is the claim failure's",
+          result.returncode == 0 and context.startswith(read_error_opening)
+          and context.index("failed while claiming alerts")
+          < context.index(f"{read_error_opening} {case.transcript}:")
           and "failed while claiming alerts, as the lines above say" in context
           and "may be waiting unseen" in case.output.get("systemMessage", ""), result.stderr + result.stdout)
+
+    case = Case(root, "string-message-record-many-alerts-pending")
+    for number in range(70):
+        case.alert(f"alert-{number:02d}")
+    with case.transcript.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"type": "user", "turnOrigin": "human", "message": "hello"}) + "\n")
+    result, context = case.run("hello")
+    preview = context[:2000]  # Claude Code's preview of a hook's additionalContext
+    check("with 70 alerts claimed, whose lines run far past Claude Code's 2,000-character preview, the preview "
+          "still shows the read error and where its full message is",
+          result.returncode == 0 and len(case.names("claimed")) == 70 and len(context) > 2000
+          and read_error_opening in preview and "not an object" in preview
+          and "follow the claim's lines below" in preview
+          and f"{read_error_opening} {case.transcript}:" in context[2000:],
+          result.stderr + result.stdout)
 
     case = Case(root, "transcript-not-utf-8")
     case.alert("alert-a")

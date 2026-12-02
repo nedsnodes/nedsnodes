@@ -40,8 +40,8 @@ FAILURES. A payload that is not JSON: one line on stderr, exit 1. A failure clai
 Claude Code shows the user, says that alerts may be waiting unseen, since an alert is how a program reaches
 him, and that an agent on ned-box should fix the cause; additionalContext tells the agent what failed and
 that the user has been told. A transcript the hook cannot look up or read, or a record in it record_text cannot
-read: the prompt's opening decides, as above, and additionalContext, after the claim's lines, says so and what to
-do, on every prompt whose transcript it reads, typed or not and alerts claimed or not, since no other hook reports
+read: the prompt's opening decides, as above, and additionalContext says so and what to do, its first line a
+one-line summary when the claim's lines come before the full message, on every prompt whose transcript it reads, typed or not and alerts claimed or not, since no other hook reports
 the error on every one. prompt_typed_by_user_and_transcript_read_error gives the short-answer hook the same decision and error.
 
 Tool-messages-to-agent follow
@@ -130,6 +130,10 @@ USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES = (
     "error, so the hook repeats this message on every prompt until the cause is fixed.",
     "After you act on the user's prompt, {remedy}",
 )
+# Leads a context whose claim lines would push the full message past Claude Code's 2,000-character preview.
+USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_SUMMARY_LINE = (
+    "The user-alerts hook could not read this agent-session's transcript ({error}); what that means and what to do "
+    "follow the claim's lines below.")
 TRANSCRIPT_READ_FAILED_REMEDIES = (  # first match wins, so OSError, the widest, comes last
     (PermissionError, "run `ls -ld {quoted_directory} {quoted_path}`: if you may not enter the directory and it is "
                       "yours, run `chmod u+x {quoted_directory}`; if you may not read the file and it is yours, run "
@@ -288,10 +292,11 @@ def output_for(payload, environment, user_alerts=None):
                            user_sentence=user_sentence, hook=Path(__file__).resolve())
     lines = [line.format(path=path, error=repr(transcript_error), whose="his" if typed else "not his", claim=claim,
                          remedy=remedy) for line in USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_LINES]
-    output = output or {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": ""}}
+    if output is None:
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(lines)}}
     specific = output["hookSpecificOutput"]
-    # The claim's lines come first, so Claude Code's preview of a long context still shows them.
-    specific["additionalContext"] = "\n".join([specific["additionalContext"]] + lines).strip("\n")
+    summary = USER_ALERTS_HOOK_TRANSCRIPT_READ_FAILED_TOOL_MESSAGE_TO_AGENT_SUMMARY_LINE.format(error=repr(transcript_error))
+    specific["additionalContext"] = "\n".join([summary, specific["additionalContext"]] + lines)
     return output
 
 
