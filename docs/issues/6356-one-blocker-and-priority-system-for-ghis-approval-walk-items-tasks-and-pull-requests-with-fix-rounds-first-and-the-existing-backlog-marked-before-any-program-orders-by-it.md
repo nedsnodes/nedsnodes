@@ -58,7 +58,7 @@ The design is written into this GHI-MD and brought back to the user as an approv
 
 ## Proposed glossary entries
 
-The first goes in the project glossary, the other two in the hashtag glossary, word for word:
+The first goes in the project glossary, the other two in the hashtag glossary, word for word. Both hashtags are written without a closing `#`, as the user ruled in item 21 of 23 of approval-walk dispatcher-merge-test-systems-seat-brief-and-session-renames-approval-walk-2026-11-28 on 2026-12-01: "If all hashtags do not allow spaces, then I don't see how the closing # helps."
 
 "**blocker** — of a GHI, an approval-walk item, a task or a pull request: another of these that must be done before it can be done; the item it holds up is blocked by it. Not a program refusing an agent's action, such as a hard-block."
 
@@ -83,7 +83,6 @@ The first goes in the project glossary, the other two in the hashtag glossary, w
 3. Which approval-walk categories count as high-priority: only `#approval_walk_item_in_category_must_fix_now`, or `#approval_walk_item_in_category_fix_next` too?
 4. Do pull requests keep the `high-priority` label beside a `#high_priority` line in their description, or does the line replace the label?
 5. Does any kind other than a pull request in a fix-round get the fix-round level, the one above high-priority, such as a repair task for a failing main?
-6. The hashtag glossary says every program accepts a hashtag with a closing `#`, as in `#high_priority#`. The user asked on 2026-11-30 why that is needed; this GHI does not decide it.
 
 ## Case against
 
