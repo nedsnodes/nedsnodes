@@ -65,7 +65,8 @@ Usage:
                 every suite runs. Without --only-suites-named,
                 and where suites run in nn-test-sandboxes, it keeps a
                 suite in SUITES_RUN_WITHOUT_ANY_SANDBOX only when the
-                change edits a file that suite reads, and leaves out every
+                change edits a file that suite reads or a file that
+                runs every suite, and leaves out every
                 other such suite it selects; see SUITES LEFT OUT OF A
                 SELECTIVE RUN below
   --every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since COMMIT
@@ -627,7 +628,9 @@ last strace run saw. Such a suite waits for the one machine-wide lock those
 suites share, and its SELECTED line says which file made it run. Every
 other such suite the selection would have picked, such as one with no
 recording or one that runs git on the checkout, is left out, so most
-changes do not wait for that lock. A suite left out gets a line opening
+changes do not wait for that lock. When a file that runs every suite
+differs, as judged for the selection, every such suite runs, since that
+change can break any of them. A suite left out gets a line opening
 NO-SANDBOX SUITE LEFT OUT OF SELECTIVE TEST RUN, in place of its SELECTED
 line, with the command that runs it by hand; it counts as neither failed
 nor not run, and the SUMMARY line counts it.
@@ -5207,8 +5210,8 @@ def suites_selected_since(top, suites, recordings, commit, differ, files_only_st
 def suites_selected_since_every_commit(top, suites, recordings, commits, differs,
                                        files_only_strace_saw_by_suite, read_only_recordings,
                                        read_only_directory, every_suite_runs_judged_since=None):
-    """[(suite, selected, why)] for every suite, in order: suites_selected_since's answer for
-    each of commits, with differs[i] for commits[i], and a suite selected only when the
+    """([(suite, selected, why)] for every suite, in order, the changed path that makes every
+    suite run or None): the selection is suites_selected_since's answer for each of commits, with differs[i] for commits[i], and a suite selected only when the
     comparison with every commit selects it, except that every suite is selected when this
     program differs from the first commit, and a suite in
     SUITES_THAT_RUN_THE_REAL_CLAUDE_CLI or SUITES_RUN_WITHOUT_ANY_SANDBOX is judged by the
@@ -5217,14 +5220,17 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
     Given every_suite_runs_judged_since, (a commit, files_that_differ_since's answer for it),
     only that answer runs every suite, when it holds a path in
     EVERY_SUITE_RUNS_WHEN_THESE_CHANGE, and no comparison is made; otherwise such a path
-    differing since one of commits, this program included, is compared as any other input."""
+    differing since one of commits, this program included, is compared as any other input.
+    Without it, the path is one that differs since the first commit."""
     if every_suite_runs_judged_since is not None:
         judged_since, judged_differ = every_suite_runs_judged_since
         everything = first_differing_path_that_runs_every_suite_or_none(judged_differ)
         if everything is not None:
             return [(suite, True, f"{everything} differs since {judged_since[:12]}, the commit "
                                   f"given to --every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since, and every suite runs under it")
-                    for suite in suites]
+                    for suite in suites], everything
+    else:
+        everything = first_differing_path_that_runs_every_suite_or_none(differs[0])
 
     def selected_since(commit, differ):
         return suites_selected_since(top, suites, recordings, commit, differ,
@@ -5234,7 +5240,7 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
 
     first = selected_since(commits[0], differs[0])
     if len(commits) == 1:
-        return first
+        return first, everything
     if every_suite_runs_judged_since is None and PROGRAM in differs[0]:
         # A pull request head test run runs main's copy of this program, never the pull
         # request's, so no suite has run under a changed copy before the after-merge test run.
@@ -5243,7 +5249,7 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
         return [(suite, True, f"judged by the comparison with the first commit alone, "
                               f"{commits[0][:12]}, since a pull request head test run runs "
                               f"main's test runner, never a changed one: {why}")
-                for suite, _, why in first]
+                for suite, _, why in first], everything
     selections = [first] + [selected_since(commit, differ)
                             for commit, differ in zip(commits[1:], differs[1:])]
     combined = []
@@ -5268,7 +5274,7 @@ def suites_selected_since_every_commit(top, suites, recordings, commits, differs
             combined.append((suite, True, "the comparison with each commit selects it: "
                              + "; ".join(f"{commit[:12]}: {why}"
                                          for commit, (_, _, why) in answers)))
-    return combined
+    return combined, everything
 
 
 def no_sandbox_suite_file_it_read_that_differs_or_none(suite, recordings, files_only_strace_saw,
@@ -5302,7 +5308,9 @@ def selective_test_run_selection_without_no_sandbox_suites(
 
     A selected no-sandbox suite stays when, in differs[0], its own file or a file its
     recording read differs, and then waits for the lock all such suites share; every other
-    selected one is left out. The one place a run for one change leaves those suites out."""
+    selected one is left out. The one place a run for one change leaves those suites out; not
+    applied when a changed path makes every suite run, since such a change can break any of
+    them."""
     if not applies:
         return selection, []
     kept, left_out = [], []
@@ -5741,7 +5749,7 @@ def main(argv=None, platform=None):
             # A saved recording replaces the others that match the checkout as this run found it.
             checkout_this_run_records_in = CheckoutMatchedAgainstRecordings(
                 top, files, [], untracked)
-            differs = None
+            differs, every_suite_runs_because = None, None
             if changed_since is not None:
                 differs = [files_that_differ_since(top, commit) for commit in changed_since]
                 every_suite_runs_judged_since = None
@@ -5751,7 +5759,7 @@ def main(argv=None, platform=None):
                         "--every-suite-runs-only-when-a-file-that-runs-every-suite-differs-since")
                     every_suite_runs_judged_since = (
                         judged_since, files_that_differ_since(top, judged_since))
-                selection = suites_selected_since_every_commit(
+                selection, every_suite_runs_because = suites_selected_since_every_commit(
                     top, suites, recordings, changed_since, differs,
                     files_only_strace_saw_by_suite, read_only_recordings,
                     read_only_recordings_dir, every_suite_runs_judged_since)
@@ -5768,7 +5776,7 @@ def main(argv=None, platform=None):
                 selection_without_suites_that_run_the_real_claude(selection))
         selection, left_out = selective_test_run_selection_without_no_sandbox_suites(
             selection, applies=(changed_since is not None and arguments.only_suites_named is None
-                                and in_test_sandboxes),
+                                and in_test_sandboxes and every_suite_runs_because is None),
             differs=differs, recordings=recordings,
             files_only_strace_saw_by_suite=files_only_strace_saw_by_suite)
         chosen = suites_longest_recorded_first(

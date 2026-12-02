@@ -1301,7 +1301,7 @@ with tempfile.TemporaryDirectory() as scratch:
 
     module.suites_selected_since = suites_selected_since_failing_after_the_first
     try:
-        answer = module.suites_selected_since_every_commit(
+        answer, every_suite_runs_because = module.suites_selected_since_every_commit(
             pathlib.Path("/nowhere"), ["a-test.py"], {}, ["first-commit", "second-commit"],
             [{module.PROGRAM: "M"}, {}], {}, {}, None)
         refused = None
@@ -1312,7 +1312,8 @@ with tempfile.TemporaryDirectory() as scratch:
     check("given two commits, when the test runner differs from the first, the comparison with "
           "the second is not made, so its failure does not stop the run, and every suite runs",
           refused is None and compared == ["first-commit"] and answer is not None
-          and [(suite, selected) for suite, selected, _ in answer] == [("a-test.py", True)],
+          and [(suite, selected) for suite, selected, _ in answer] == [("a-test.py", True)]
+          and every_suite_runs_because == module.PROGRAM,
           (compared, answer, refused))
 
     result = run(root, CHANGED_SINCE, "no-such-commit")
