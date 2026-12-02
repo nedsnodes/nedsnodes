@@ -1203,7 +1203,7 @@ def merge_queue_program_module():
     return module
 
 
-def merge_batch_start_inputs(queue_file, waiting, places, pull_requests):
+def merge_batch_start_inputs(queue_file, waiting_with_places, pull_requests):
     """What the merge queue program decides each waiting line by: the line and its place in
     the queue file, and its pull request's nn-head-commit and base branch while it is open,
     with the count of open pull requests whose branch is that base, which makes the line
@@ -1212,7 +1212,7 @@ def merge_batch_start_inputs(queue_file, waiting, places, pull_requests):
     hold."""
     by_number = pull_requests_by_number(pull_requests)
     inputs = []
-    for line, place in zip(waiting, places):
+    for line, place in waiting_with_places:
         pull_request = by_number.get(int(line["pr"]))
         base = pull_request["base_branch"] if pull_request else None
         inputs.append([line.string, place, pull_request and pull_request["head_sha"], base,
@@ -1239,13 +1239,13 @@ def merge_queue_read_and_last_start_forgotten(arguments, state, pull_requests):
         runner = queue.MergeQueuePullRequestMergeBatchRunner(queue.parse_arguments(
             ["--merge-queue-file", str(arguments.merge_queue_file), "merge-batch-list-waiting"]))
         lines = runner.queue_lines()
-        waiting = runner.waiting(lines)
+        waiting_with_places = runner.waiting_with_places(lines)
     except (queue.Stop, OSError, ValueError) as error:
         return (("the merge queue file cannot be read",
                  f"{arguments.merge_queue_file}: {error}. No merge batch starts "
                  f"until it can be read; repair it, and the next run starts one."), None, None, None, False)
-    places = [runner.last_line(lines, int(line["pr"]))[0] for line in waiting]
-    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting, places, pull_requests)
+    waiting = [line for line, _ in waiting_with_places]
+    inputs = merge_batch_start_inputs(arguments.merge_queue_file, waiting_with_places, pull_requests)
     forgotten = state.get("merge_batch_started_for", inputs) != inputs
     if forgotten:
         del state["merge_batch_started_for"]
