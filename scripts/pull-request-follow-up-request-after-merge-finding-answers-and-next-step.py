@@ -80,12 +80,15 @@ by gh not starting, is tried once more, and a second try that passes is printed 
 because a pull request for the branch is already open, as after a first try that opened it but failed, after a
 run of the ready-for-review program that refused, or after
 the turn-end hook opened it as a draft with a placeholder description, gh pr edit gives that pull request the title
-and description gh pr create was given before the ready-for-review program runs on it. Once the pull request has that
-title and description, they are recorded with the topic branch in TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, and a
-run again on that branch reads no title and description file and edits nothing: the file can hold the next topic
-branch's text by then. Only once the
-ready-for-review program exits 0 is the link recorded and the file removed, so a failure of gh pr edit, or a
-refusal or failure of the ready-for-review program, leaves both for the same command run again, which finds the
+and description gh pr create was given before the ready-for-review program runs on it. The title and description are
+recorded with the topic branch in TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT before the push, and the pull request's
+link with them once gh opens or finds it; a run again on that branch reads no title and description file and gives
+the pull request no other text, and once that link is recorded it edits nothing: the file can hold the next topic
+branch's text by then. When every pull request gh lists for the branch is closed or merged, the recorded text is
+dropped and the file is read again, so a replacement pull request takes the file's text. Only once the
+ready-for-review program exits 0 is the link recorded against the findings and the file removed, so a failure of
+gh pr edit, or a refusal or failure of the ready-for-review program, leaves both for the same command run again,
+which finds the
 pull request open, a draft or, when a failed run marked it ready all the same, ready for review. The
 ready-for-review program can wait up to an hour for the machine's test lock, so open-pull-request
 is run as a background command. When gh pr create exits 0 printing no link, the link gh pr list --head <branch> prints is
@@ -735,12 +738,42 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
                              "branch: remove-topic-branches-and-worktrees shows its commits to the "
                              "author, who decides whether to keep them.")))
     description_file = Path(worktree) / FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME
-    # Once this program has given the pull request a title and description, a run again gives it no other, such as
-    # the next topic branch's that the file holds by then, and reads no file.
-    given = next(entry for entry in entries if entry["branch"] == branch).get("title_and_description_given")
+    entry = next(entry for entry in entries if entry["branch"] == branch)
+    given, given_to = entry.get("title_and_description_given"), entry.get("title_and_description_given_to")
+    # A pull request closed or merged since, whether or not its link was recorded, gets a replacement, which takes the
+    # file's text, not the recorded one.
+    if given is not None:
+        try:
+            states_of_pull_requests = branch_pull_request_states(branch)
+        except GhCouldNotStart:
+            raise
+        except StepFailed as failure:
+            # Keeping the recorded text can at worst open a replacement with an old description, which its review reads.
+            states_of_pull_requests = []
+            print(f"Notice: the pull requests of {branch} could not be listed ({' '.join(str(failure).split())}), so "
+                  "open-pull-request uses the title and description it recorded, as it does while the branch's pull "
+                  "request is open. If it opens a new pull request in place of one closed or merged, check that new "
+                  "pull request's title and description, and if they are the closed or merged one's, correct them "
+                  "with gh pr edit <new pull request> --title <title> --body-file <file>, keeping the description's "
+                  f"last line, \"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\".", file=sys.stderr)
+        if "OPEN" not in states_of_pull_requests and states_of_pull_requests:
+            given = given_to = None
+    # The text is recorded before GitHub is changed, so a run again gives the pull request no other, such as the next
+    # topic branch's that the file holds by then, and reads no file.
     title_and_description_text, title, description = read_title_and_description(description_file, given)
     if not confirm_dispatching_agent_checked_new_shared_names:
         refuse_new_shared_names_the_dispatching_agent_has_not_checked(number, worktree)
+    if given is None:
+        try:
+            record_topic_branch_entry_fields(branches_file, worktree, branch, {
+                "title_and_description_given": title_and_description_text, "title_and_description_given_to": None})
+        except StepFailed as failure:
+            raise StepFailed(f"the title and description in {description_file} could not be recorded, so "
+                             f"open-pull-request pushed nothing and changed nothing on GitHub: {failure}",
+                             "Fix the cause, then run the same open-pull-request command again.\n"
+                             + pass_on_to_the_user(fails_sentence("open-pull-request", number, failure),
+                                                   "If you cannot fix it, pass")
+                             + f"\n{SUBAGENT_LINE}") from None
     try:
         # --quiet leaves on stderr only errors and what the hooks and the remote print.
         _, push_warnings = git_output.run_git(".", ["push", "--quiet", "-u", "origin", branch], return_stderr=True,
@@ -768,16 +801,11 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     if not links:
         links = [link_gh_pr_list_finds(number, branch, output)]
     link = links[-1]
-    if given is None:
-        if opened == GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN:
+    if given_to != link:
+        if given_to is None and opened == GH_PR_CREATE_OUTCOME_FOUND_ALREADY_OPEN:
             set_title_and_description_of_pull_request_found_already_open(number, link, title, body, description_file)
         try:
-            # Read again: start-topic-branch in another worktree can have written the file meanwhile.
-            records = read_json(branches_file, [])
-            for entry in records:
-                if entry["worktree"] == worktree and entry["branch"] == branch:
-                    entry["title_and_description_given"] = title_and_description_text
-            write_json(branches_file, records)
+            record_topic_branch_entry_fields(branches_file, worktree, branch, {"title_and_description_given_to": link})
         except StepFailed as failure:
             raise opened_pull_request_link_not_recorded(number, opened, link, branch, description_file,
                                                         failure) from None
@@ -852,6 +880,21 @@ def open_pull_request(number, findings, confirm_dispatching_agent_checked_new_sh
     return 1 if answered_meanwhile else 0
 
 
+def record_topic_branch_entry_fields(branches_file, worktree, branch, fields):
+    """Set fields on the topic-branches file's entry for branch in worktree; a failed read or write raises StepFailed."""
+    # Read again: start-topic-branch in another worktree can have written the file meanwhile.
+    records = read_json(branches_file, [])
+    for entry in records:
+        if entry["worktree"] == worktree and entry["branch"] == branch:
+            entry.update(fields)
+    write_json(branches_file, records)
+
+
+def branch_pull_request_states(branch):
+    """The states, OPEN, CLOSED or MERGED, of every pull request gh lists for branch."""
+    return gh(["pr", "list", "--head", branch, "--state", "all", "--json", "state", "--jq", ".[].state"]).split()
+
+
 def opened_pull_request_link_not_recorded(number, opened, link, branch, description_file, failure):
     """The StepFailed for a pull request that is open when a record open-pull-request needs cannot be read or written."""
     # A Refused's other lines say what to do when the file was never there.
@@ -863,8 +906,9 @@ def opened_pull_request_link_not_recorded(number, opened, link, branch, descript
         "Whoever that sentence reaches fixes the cause, or asks the user to; do not wait for the fix, but go on with "
         "other work.\n"
         f"Once the cause is fixed, run the same open-pull-request command again with {branch} checked out. It finds "
-        f"{link} open, leaves its title and description as they are, records its link, and removes {description_file} "
-        f"if the file still holds {link}'s title and description."
+        f"{link} open, gives it no title and description other than the ones it recorded before opening it, whatever "
+        f"{description_file} holds by then, records its link, and removes {description_file} if the file still holds "
+        "that text."
         + (f"\nAbout the issue: {failure.instructions}" if isinstance(failure, StepFailed) and failure.instructions else ""))
     return stopped
 
@@ -954,7 +998,11 @@ def mark_ready_for_review_after_its_test_suites_pass(number, branch, worktree, l
             f"{description_file} is kept and no link was recorded. "
             + (f"Its output, which says what it changed:\n{printed}" if printed else "It printed nothing."),
             ("Do what that output says, such as fixing a failing test suite and committing the fix on "
-             f"{branch}, then, with {branch} checked out, run the "
+             f"{branch}. If the fix alters what the pull request does, correct its title and description with "
+             f"gh pr edit {link} --title <title> --body-file <file>, keeping the description's last line, "
+             f"\"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\": the run again does not read {description_file} "
+             f"and leaves the pull request's title and description as they are. Then, with {branch} checked out, run "
+             "the "
              "same open-pull-request command again, which pushes the fix, finds the pull request open and runs that "
              "program again.\n"
              "If the output names a cause you cannot fix, "
@@ -1128,6 +1176,14 @@ def finish_and_print_merge_lane_2_message(number):
     ]))
 
 
+def branch_title_and_description_given(states, number, branch):
+    """Whether open-pull-request recorded a title and description for branch in this worktree."""
+    worktree = git(".", ["rev-parse", "--show-toplevel"]).strip()
+    branches_file = state_file(states, TOPIC_BRANCHES_AND_WORKTREES_FILE_NAME_FORMAT, number)
+    return any(entry.get("title_and_description_given") is not None for entry in read_json(branches_file, [])
+               if (entry["branch"], entry["worktree"]) == (branch, worktree))
+
+
 def next_step(number):
     states = state_directory()
     git(".", ["fetch", "origin"], timeout_seconds=FETCH_TIMEOUT_SECONDS)
@@ -1166,9 +1222,15 @@ def next_step(number):
               f"{'has' if len(findings) == 1 else 'have'} no pull request yet.\n"
               + switch +
               "On that branch, make the change with its tests, and commit, unless you have.\n"
-              f"Write {FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} at your worktree's root: "
-              f"{TITLE_AND_DESCRIPTION_FORM}.\n"
-              f"{DO_NOT_COMMIT_LINE}\n"
+              + (f"open-pull-request already recorded the title and description it gives {branch}'s pull request, "
+                 f"and does not read {FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} again for it. If your "
+                 "change alters what that pull request does, correct its title and description, once open-pull-request "
+                 f"has opened it, with gh pr edit {branch} --title <title> --body-file <file>, keeping the "
+                 f"description's last line, \"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}\".\n"
+                 if branch_title_and_description_given(states, number, branch) else
+                 f"Write {FOLLOW_UP_PULL_REQUEST_TITLE_AND_DESCRIPTION_FILE_NAME} at your worktree's root: "
+                 f"{TITLE_AND_DESCRIPTION_FORM}.\n"
+                 f"{DO_NOT_COMMIT_LINE}\n") +
               f"Then run, as a background command, because it runs the test suites and can wait up to an hour "
               f"for the machine's test lock: {command(number, 'open-pull-request')}\n"
               "Wait until it ends before you run next-step again.")
