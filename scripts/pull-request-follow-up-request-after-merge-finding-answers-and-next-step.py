@@ -153,10 +153,12 @@ review of the pull request that merge-lane-2's GitHub account posted, with its i
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with, a mark of a retired grade name read as the grade it maps to; then print the
 request line and one numbered line for each fix-later finding, "<n>. fix-later: `<path>:<line>`: <text>", its text
-joined onto one line; a nit is a fix-later finding, so it is printed as one. A comment whose id a round record
-names as settled, a record matching the fix-round program's ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN on this
-pull request or one it replaces, among the records that program's round_records_in_force() keeps, is left out once its category mark is read: that program's --check names there
-only the findings a fix-round fixed, moved or showed do not hold. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
+joined onto one line; a nit is a fix-later finding, so it is printed as one. A finding is left out when a round
+record settles one of its comments, a record matching the fix-round program's ROUND_RECORD_SETTLED_FINDING_COMMENT_IDS_PATTERN on this
+pull request or any it replaces, among the records that program's round_records_in_force() keeps, unless a review the
+record does not name posts the finding again after it: that program's --check names there only the findings a
+fix-round fixed, moved or showed do not hold. Settlement is applied after the comments are paired into findings, so
+a settled comment still pairs a restatement or a drop with its finding. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
 read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
 review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
@@ -1309,14 +1311,15 @@ def merge_lane_2_reviews_and_their_comments(number, posting, account):
 
 
 def comment_ids_a_fix_round_settled(number, fix_round):
-    """The review comment ids that the pull request's round records in force, by fix_round's supersede rule,
-    name as settled."""
+    """Each review comment id that the pull request's round records in force, by fix_round's supersede rule, name
+    as settled, mapped to the review ids of the record that names it."""
     try:
         records = fix_round.round_records_read_from_issue_comments(gh_api_pages(f"issues/{number}/comments"))
     except AttributeError as error:
         raise StepFailed(f"GitHub's comments on pull request {number} were not in the expected shape: "
                          f"{type(error).__name__}: {error}") from None
-    return fix_round.finding_comment_ids_settled_by_round_records(records)
+    return {comment_id: frozenset(review_ids)
+            for _head, review_ids, settled in fix_round.round_records_in_force(records) for comment_id in settled}
 
 
 def replaced_pull_request_numbers(number, description):
@@ -1360,15 +1363,14 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                       f"{FOLLOW_UP_REQUEST_LINE_START} block was printed.\n"
                       f"After {account} posts an approving review of pull request {number}, run: "
                       f"{command(number, 'print-follow-up-request-block-from-merge-lane-2-reviews')}")
-    replaced_comments = []
-    for replaced in replaced_pull_request_numbers(number, description):
+    replaced_comments, replaced_numbers = [], replaced_pull_request_numbers(number, description)
+    for replaced in replaced_numbers:
         replaced_comments += merge_lane_2_reviews_and_their_comments(replaced, posting, account)[1]
-    # A replacement's first round records the findings it carried from a replaced pull request on the replacement,
-    # so every record is read for every comment. A later review that still wants a settled finding posts it again,
-    # as a comment of its own id, and that comment stays.
-    settled = set()
-    for pull_request in {number, *(comment["pull_request"] for comment in replaced_comments)}:
-        settled |= comment_ids_a_fix_round_settled(pull_request, posting.fix_round)
+    # A pull request of the chain may settle a finding carried from an older one with no review comment of its own,
+    # so every pull request's records are read for every comment.
+    settled = {}
+    for pull_request in (*replaced_numbers, number):
+        settled.update(comment_ids_a_fix_round_settled(pull_request, posting.fix_round))
     write_block_by_hand = (
         "If merge-lane-2's reviews of the pull request hold a fix-later finding, which a review may name by a retired grade, "
         f"fix-next, fix-in-maintenance or file-for-later, write the block by hand at the end of "
@@ -1391,11 +1393,9 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                         f"with a category mark, such as **fix-later**, so its category cannot be read and no "
                         f"{FOLLOW_UP_REQUEST_LINE_START} block was printed; reviews posted before "
                         f"scripts/{POSTING_PROGRAM_FILE_NAME} wrote category marks have none.\n" + write_block_by_hand)
-                if comment.get("id") in settled:
-                    continue
                 category, text, _nit, dropped = marked
                 parsed.append({
-                    "dropped": dropped,
+                    "dropped": dropped, "settled_by_reviews": settled.get(comment.get("id")),
                     "finding": (category, comment["path"], " ".join(text.split())), "line": comment["line"],
                     "compared": (category, comment["path"],
                                  " ".join(posting.CODEX_FINDING_ID_MARK_IN_REVIEW_COMMENT_PATTERN.sub("", text).split())),
@@ -1486,6 +1486,7 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
             # Within one review, a comment repeating another's text or naming one of its Codex finding ids is the
             # same finding; two comments alike but for their Codex finding ids are two findings.
             in_this_review = [found for found in restates if found is not None]
+            copies = []
             for index, comment in enumerate(parsed):
                 found = restates[index] or next((found for found in in_this_review if same_finding(comment, found)), None)
                 if found is not None:
@@ -1495,12 +1496,24 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                     # The latest review's word holds: a finding it drops is asked of no one, though an earlier review
                     # listed it.
                     found["dropped"] = comment["dropped"]
+                    copies.append((found, comment))
                 elif comment["finding"][0] != posting.BLOCKING_CATEGORY:
                     found = {**comment, "review": review, "wordings": set(comment["wordings"]),
                              "texts": set(comment["texts"])}
                     findings.append(found)
                     in_this_review.append(found)
-        findings = [found for found in findings if not found["dropped"]]
+                    copies.append((found, comment))
+            # Settlement is applied after the comments are paired, so a settled comment still pairs a restatement or
+            # a drop with its finding. A copy the round settled settles the finding; a copy in a review the settling
+            # round named is that round's repost; a copy in a later review reopens it, since that review still wants it.
+            for found in {id(found): found for found, _comment in copies}.values():
+                settling = [comment["settled_by_reviews"] for paired, comment in copies
+                            if paired is found and comment["settled_by_reviews"] is not None]
+                if settling:
+                    found["settled_by_reviews"] = frozenset().union(*settling)
+                elif not (found["settled_by_reviews"] and review[1] in found["settled_by_reviews"]):
+                    found["settled_by_reviews"] = None
+        findings = [found for found in findings if not found["dropped"] and found["settled_by_reviews"] is None]
         if not findings:
             return []
         return [f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}"] + [

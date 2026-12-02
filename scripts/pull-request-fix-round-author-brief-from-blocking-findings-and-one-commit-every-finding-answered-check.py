@@ -472,11 +472,6 @@ def round_records_in_force(records):
     return in_force
 
 
-def finding_comment_ids_settled_by_round_records(records):
-    """The review comment ids the round records in force name as settled."""
-    return set().union(*(settled for _head, _review_ids, settled in round_records_in_force(records)))
-
-
 def round_records(number):
     """round_records_read_from_issue_comments for the pull request, as GitHub holds them now."""
     return round_records_read_from_issue_comments(gh_json_lines(
