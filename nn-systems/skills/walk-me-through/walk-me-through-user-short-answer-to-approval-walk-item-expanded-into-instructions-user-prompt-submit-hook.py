@@ -37,7 +37,7 @@ and N, like next, is a navigation word the agent reads.
 
 ONLY A PROMPT THE USER TYPED IS AN ANSWER. Before it expands a short answer or
 a bump, the hook asks who wrote the prompt, as the pending-user-alerts hook's
-typed_by_user_and_transcript_read_error and agent_session_unattended_by_user_check__common.py decide. In
+prompt_typed_by_user_and_transcript_read_error and agent_session_unattended_by_user_check__common.py decide. In
 an agent-session he does not attend, or for a prompt that is not his, such as
 another agent-session's message, a background-task notice or a program's
 prompt to a headless agent-session, it prints nothing. When the transcript
@@ -62,7 +62,7 @@ the hook does not expand, counts as a reply in his own words. A reply in his own
 words gets WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE and that line, and nothing else
 but the lines EVERY MESSAGE HE TYPES IS COPIED, below, adds when copying it fails.
 Both get the line only when he typed the prompt in an agent-session he attends,
-as the pending-user-alerts hook's typed_by_user_and_transcript_read_error and
+as the pending-user-alerts hook's prompt_typed_by_user_and_transcript_read_error and
 agent_session_unattended_by_user_check__common.py decide. With no item waiting,
 an empty prompt, or a prompt he did not type, a reply in his own words prints
 nothing. When reading the approval-walk state fails, the reply gets
@@ -688,11 +688,16 @@ NO_TRANSCRIPT_PATH = "which the hook's payload does not name, having no transcri
 NEW_SESSION_REMEDY = "only a new agent-session, which a session-handoff starts, has a transcript the hook can read."
 TRANSCRIPT_REMEDIES = (  # first match wins, so OSError, the widest, comes last
     (FileNotFoundError, "no file is at that path; check with `ls -l {path}`, and if it is gone, " + NEW_SESSION_REMEDY),
-    (PermissionError, "make the file readable with `chmod u+r {path}`, then ask the user to type his answer again."),
+    (PermissionError, "run `ls -ld {directory} {path}`, then give the one that lacks the permission it, with "
+                      "`chmod u+x {directory}` to enter the directory or `chmod u+r {path}` to read the file, then "
+                      "ask the user to type his answer again."),
     (ValueError, "a record in the file is not valid UTF-8 or JSON, which this agent-session cannot repair; "
                  + NEW_SESSION_REMEDY),
-    (AttributeError, "a record in the file is not shaped as Claude Code writes it, such as a message that is not an "
-                     "object, which this agent-session cannot repair; " + NEW_SESSION_REMEDY),
+    (AttributeError, "record_text in " + str(PENDING_USER_ALERTS_HOOK_FILE) + " cannot read a record in the file, "
+                     "such as a message that is not an object. Read the newest record that carries `turnOrigin`: "
+                     "if other records in the file have the same shape, Claude Code writes it, so change record_text "
+                     "to read it, on an nn-topic-branch with a test; otherwise the record is damaged, which this "
+                     "agent-session cannot repair, so " + NEW_SESSION_REMEDY),
     (OSError, "check the file and its disk with `ls -l {path}`; if the file cannot be read, " + NEW_SESSION_REMEDY),
 )
 NO_TRANSCRIPT_PATH_REMEDY = "Claude Code named no transcript, which this agent-session cannot change; " + NEW_SESSION_REMEDY
@@ -1270,7 +1275,9 @@ def unseen_item_lines(answer, walk, transcript_path):
         except (OSError, ValueError) as error:
             remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(error, kind))
             return [line.format(path=transcript_path, item=item, error=repr(error),
-                                remedy=remedy.format(path=transcript_path)) for line in TRANSCRIPT_UNREADABLE_LINES]
+                                remedy=remedy.format(path=shlex.quote(str(transcript_path)),
+                                                     directory=shlex.quote(str(Path(transcript_path).parent))))
+                    for line in TRANSCRIPT_UNREADABLE_LINES]
         if not shown:
             lines += [line.format(item=item, reason=NEVER_SHOWN_REASON.format(item=item), text=text)
                       for line in ITEM_NOT_SHOWN_LINES]
@@ -1450,7 +1457,7 @@ def agent_session_unattended():
 
 def prompt_typed_by_user_and_transcript_read_error(payload):
     alerts_hook = load_module_by_path("walk_me_through_pending_user_alerts_hook", PENDING_USER_ALERTS_HOOK_FILE)
-    return alerts_hook.typed_by_user_and_transcript_read_error(payload)
+    return alerts_hook.prompt_typed_by_user_and_transcript_read_error(payload)
 
 
 def prompt_author_unknown_output(payload, transcript_error):
@@ -1458,7 +1465,8 @@ def prompt_author_unknown_output(payload, transcript_error):
     path = payload.get("transcript_path")
     remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(transcript_error, kind))
     prompt = " ".join(payload["prompt"].split())
-    context = "\n".join(line.format(prompt=prompt, path=path, error=repr(transcript_error), remedy=remedy.format(path=path))
+    remedy = remedy.format(path=shlex.quote(str(path)), directory=shlex.quote(str(Path(path).parent)))
+    context = "\n".join(line.format(prompt=prompt, path=path, error=repr(transcript_error), remedy=remedy)
                         for line in WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 

@@ -2061,20 +2061,24 @@ def test_a_numbered_answer_is_checked_only_for_the_waiting_items_it_approves_or_
 
 def test_an_unreadable_transcript_leaves_the_answer_uncounted_and_names_the_path_and_error():
     case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
-    missing = case.checkout.parent / "no-such-transcript.jsonl"
+    # Paths with a space, so each remedy's command must shell-quote them to name one file.
+    missing = case.checkout.parent / "no such transcript.jsonl"
     not_utf8 = case.checkout.parent / "not-utf8.jsonl"
     not_utf8.write_bytes(b'{"type": "assistant", "text": "\xff"}\n{"type": "user"}\n')
-    unreadable = case.checkout.parent / "unreadable.jsonl"
+    unreadable = case.checkout.parent / "unreadable transcript.jsonl"
     unreadable.write_text("{}\n")
     unreadable.chmod(0)
     new_session = "only a new agent-session, which a session-handoff starts, has a transcript the hook can read."
     remedies = (
         (missing, "FileNotFoundError",
-         f"no file is at that path; check with `ls -l {missing}`, and if it is gone, {new_session}"),
+         f"no file is at that path; check with `ls -l {shlex.quote(str(missing))}`, and if it is gone, {new_session}"),
         (not_utf8, "UnicodeDecodeError",
          f"a record in the file is not valid UTF-8 or JSON, which this agent-session cannot repair; {new_session}"),
         (unreadable, "PermissionError",
-         f"make the file readable with `chmod u+r {unreadable}`, then ask the user to type his answer again."))
+         f"run `ls -ld {shlex.quote(str(unreadable.parent))} {shlex.quote(str(unreadable))}`, then give the one "
+         f"that lacks the permission it, with `chmod u+x {shlex.quote(str(unreadable.parent))}` to enter the "
+         f"directory or `chmod u+r {shlex.quote(str(unreadable))}` to read the file, then ask the user to type his "
+         "answer again."))
     for path, error, remedy in remedies:
         if error == "PermissionError" and os.access(path, os.R_OK):
             continue  # root reads a file whatever its mode, so this case cannot be caused here
@@ -2820,7 +2824,7 @@ def test_settled_line_a_transcript_record_whose_message_is_a_string_counts_as_a_
           result.returncode == 0 and len(lines) == 4
           and lines[0].startswith(UNKNOWN_AUTHOR_RULE_ID_OPENING + "The hook discarded the prompt `a`")
           and "AttributeError" in lines[0]
-          and lines[1].startswith("The remedy: a record in the file is not shaped as Claude Code writes it")
+          and lines[1].startswith("The remedy: record_text in ") and "cannot read a record in the file" in lines[1]
           and "means approve" not in result.stdout,
           f"exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
     result = case.run("take the other option", transcript_path=transcript)
