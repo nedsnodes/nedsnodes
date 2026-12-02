@@ -139,6 +139,14 @@ check("a hook rule ID the table lacks raises ValueError naming the IDs on it",
       raised is not None and RULE_ID in str(raised), raised)
 
 case = Case().context(1)
+case.decide("work.reply")
+case.decide("work")
+reply = case.reply("knew", "--rule-id", RULE_ID, "--agent-session", "work")
+check("a reply for the key work leaves the key work.reply's showing state alone: work.reply is held back, not shown",
+      reply.returncode == 0 and case.decide("work.reply").outcome == "held_back_by_reminder_cooldown",
+      (reply.returncode, reply.stderr))
+
+case = Case().context(1)
 state_file = case.root / "state" / RULE_ID / "session-one.json"
 state_file.parent.mkdir(parents=True)
 state_file.write_text("[1]\n")
@@ -198,7 +206,7 @@ original_state_write = reminder_cooldown._state_write
 
 def state_write_after_a_reply_lands(path, state):
     # The reply lands after the decision has read the state and before it writes the new showing.
-    if not path.name.endswith(".reply.json"):
+    if not path.name.endswith("+reply.json"):
         reminder_cooldown._state_write = original_state_write
         reminder_cooldown.reminder_cooldown_knew_or_useless_reply_save_for_agent_session_and_log(
             RULE_ID, "session-one", "knew", environment=case.environment, home=case.home)
