@@ -510,7 +510,7 @@ WORKTREE_CLEANER_STEP_FAILED_HASHTAG = "#worktree_cleaner_step_failed"
 WORKTREE_REMOVALS_LOG_RECORD_BY_HAND_HASHTAG = "#worktree_removals_log_record_by_hand"
 WORKTREE_CLEANER_FINISHED_WITH_FAILURES_HASHTAG = "#worktree_cleaner_finished_with_failures"
 WORKTREE_CLEANER_STOPPED_HASHTAG = "#worktree_cleaner_stopped"
-OUTCOME_LINE_START = re.compile(r"[a-z0-9-]+: ((?:#[a-z0-9_]+#? )+)")
+OUTCOME_LINE_START = re.compile(r"[a-z0-9-]+: ((?:#[a-z0-9]+(?:_[a-z0-9]+)+#? )+)")
 
 
 def worktree_cleaner_outcome_line_from_words_and_hashtags(words, *hashtags, program_line_start=PROGRAM_LINE_START):

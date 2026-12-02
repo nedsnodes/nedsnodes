@@ -351,6 +351,9 @@ closing_hash_tags, closing_hash_words = CLEANER.worktree_cleaner_outcome_line_ha
 check("an outcome line written with each hashtag's closing # gives the hashtags without it",
       closing_hash_tags == (CLEANER.WORKTREE_REMOVED_HASHTAG, CLEANER.WORKTREE_BRANCH_DELETED_HASHTAG)
       and closing_hash_words == "x: removed", repr((closing_hash_tags, closing_hash_words)))
+check("a line whose words open with a pull request number such as `#31` carries no hashtags",
+      CLEANER.worktree_cleaner_outcome_line_hashtags_and_words("open-wt: #31 kept")[0] == (),
+      repr(CLEANER.worktree_cleaner_outcome_line_hashtags_and_words("open-wt: #31 kept")))
 
 
 with tempfile.TemporaryDirectory() as scratch:
