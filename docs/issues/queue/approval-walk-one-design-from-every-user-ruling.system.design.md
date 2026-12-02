@@ -368,7 +368,7 @@ Each dependent below changes in the same build, because it reads a format or a l
 | overall-cleanup's seat-brief, area 2 | Unchanged while `#next_to_present none, closed` stays |
 | GHI-MDs 1809, 2390, 2464, 3896, 4802, 6356, 1518 and 5472, and the others the inventory lists | Edited by edit-GHI to record what this design decides, or closed as built |
 | `.claude/settings.json` | Only if the build merges the walk Stop hooks |
-| Mac seat-briefs and the Mac clone | Not inventoried. Before the build merges, the Mac's agent-instructions editor runs a script that lists every old letter, hashtag and `SKILL.md` citation the build removes |
+| Mac seat-briefs and the Mac clone | Not inventoried. The build pull request's description lists every answer letter, hashtag and `SKILL.md` citation it removes; before it merges, the Mac's agent-instructions editor searches the Mac's seat-briefs and clone for each one and fixes what it finds |
 
 ## 12. Open pull requests
 
