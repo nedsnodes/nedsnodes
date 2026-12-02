@@ -3467,6 +3467,11 @@ def run_title_from_heading_cases(scratch: Path):
           not recorder.ran("Local unmerged heading")
           and recorder.ran(f"git show {MAIN_COMMIT}:{EDIT_RELATIVE}"),
           recorder.calls)
+    check("--title-from-heading fetches main before resolving the commit it "
+          "lists the issue's files at",
+          comes_before(recorder.commands(), "git fetch origin",
+                       "git rev-parse --verify")
+          and recorder.ran(GHI_MD_LISTING_CALL), recorder.commands())
 
     recorder, lines, outcome = titled(title=EDIT_TITLE)
     check("--title-from-heading on a title that already matches says so and "
@@ -3475,6 +3480,16 @@ def run_title_from_heading_cases(scratch: Path):
           and lines == [f"title already matches main's heading of "
                         f"{EDIT_RELATIVE}: {EDIT_TITLE}"],
           (recorder.calls, lines))
+
+    dated = f"{EDIT_TITLE} 2026-11-30"
+    recorder, lines, outcome = titled(
+        title=dated, main_copy=FILE_TEXT.replace(f"# {EDIT_TITLE}",
+                                                 f"# {dated}"))
+    check("--title-from-heading on a dated title that already matches says "
+          "so rather than refusing",
+          outcome is None and title_edits(recorder) == []
+          and lines == [f"title already matches main's heading of "
+                        f"{EDIT_RELATIVE}: {dated}"], (outcome, lines))
 
     def refused_with(case_name, outcome, recorder, code, *fragments):
         check(case_name,
