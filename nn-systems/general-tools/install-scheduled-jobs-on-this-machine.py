@@ -157,12 +157,14 @@ only in its output file.
 
 Exit codes: 0 done, or for --check every job matches; 1 a step failed after
 this program began changing the machine, or for --check a job differs or is
-not in the table, or for --remove-not-in-table a crontab line was KEPT or a plist could not be read; 2 not run — a bad invocation, a table this program cannot
-use, a machine the table does not name, a job's program missing, a crontab
-that could not be read, or a missing tree-sitter-bash (the shell parser that
-reads the crontab's commands) that could not be installed; or for
---check, a job not checked because `launchctl print` could not report it, or
-a crontab line or plist it could not read.
+not in the table, or for --remove-not-in-table a crontab line was KEPT, the
+LaunchAgents directory could not be listed or a plist could not be read; 2 not
+run — a bad invocation, a table this program cannot use, a machine the table
+does not name, a job's program missing, a crontab that could not be read, or a
+missing tree-sitter-bash (the shell parser that reads the crontab's commands)
+that could not be installed; or for --check, a job not checked because
+`launchctl print` could not report it, the LaunchAgents directory it could not
+list, or a crontab line or plist it could not read.
 
 Every option of main() beyond argv is a seam for
 nn-systems/general-tools/tests/install-scheduled-jobs-on-this-machine-test.py,
