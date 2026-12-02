@@ -27,7 +27,7 @@ AGENT_SEAT_TASK_LIST_MERGE_LANE_2_READ_PULL_REQUEST_EVENTS_TASK_SUBJECT_LINE = (
 
 def agent_seat_task_list_new_pending_task_write(list_directory, subject, description, metadata=None):
     """Write a new pending task into the list, with metadata when given; return its id. Raises
-    OSError, and AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed, an OSError, when the
+    OSError, and AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError, an OSError, when the
     writer fails after linking the task and the task file still stands at its path on the list.
 
     The id is one more than the highest of the list's task ids and its .highwatermark, as
@@ -83,12 +83,12 @@ def agent_seat_task_list_new_pending_task_write(list_directory, subject, descrip
         except OSError:
             linked = False
         if linked:
-            raise AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(task_id, error) from error
+            raise AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError(task_id, error) from error
         raise
     return task_id
 
 
-class AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed(OSError):
+class AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError(OSError):
     """The writer linked task task_id into the list, then failed; the task stands on the list."""
 
     def __init__(self, task_id, error):

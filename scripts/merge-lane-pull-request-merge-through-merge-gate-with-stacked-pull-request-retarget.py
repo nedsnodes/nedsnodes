@@ -668,7 +668,7 @@ def repair_task_opened(arguments, merge_commit, seat, failed_tests):
     try:
         task_id = task_write.agent_seat_task_list_new_pending_task_write(
             task_list, subject, description)
-    except task_write.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as error:
+    except task_write.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError as error:
         # The task stands on the list, so the record names it.
         return seat, error.task_id, None, (task_list, error)
     except OSError as error:

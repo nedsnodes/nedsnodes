@@ -157,7 +157,7 @@ def failed_count_task_or_user_alert_write(text):
         try:
             task_id = agent_seat_task_list.agent_seat_task_list_new_pending_task_write(
                 list_directory, FAILED_TASK_SUBJECT, f"{text}\n\n{FAILED_ACTION} That run marks this task completed.")
-        except agent_seat_task_list.AgentSeatTaskListNewPendingTaskLinkedThenWriteFailed as linked_error:
+        except agent_seat_task_list.AgentSeatTaskListNewPendingTaskWriteFailedAfterTaskLinkedError as linked_error:
             task_id = linked_error.task_id
             print(f"Wrote task #{task_id} in {list_directory} for agent-seat {OWNING_AGENT_SEAT}. The task-list "
                   f"writer then failed to update the list's .highwatermark ({linked_error!r}), but the task stands, so "
