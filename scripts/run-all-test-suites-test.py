@@ -2262,8 +2262,12 @@ with tempfile.TemporaryDirectory() as scratch:
     base = commit_files(repo, {'"data.txt"': "quoted\n", "data.txt": "plain\n"}, "inputs")
     run(root)
     left_out = select_since(root, base)
-    check('before the edit, the same comparison leaves out the suite that read "data.txt"',
-          ran(root) == [], left_out.stdout)
+    check('before the edit, the same comparison exits 0 and leaves out the suite that read '
+          '"data.txt"',
+          left_out.returncode == 0 and ran(root) == []
+          and any(line.startswith("NOT SELECTED reads-quoted-test.py: a passing recording of ")
+                  for line in lines(left_out.stdout)),
+          (left_out.returncode, left_out.stdout, left_out.stderr))
     (repo / '"data.txt"').write_text("quoted, edited\n")
     selected = select_since(root, base)
     check('a suite that read "data.txt" is selected when that file is edited and data.txt is not',
