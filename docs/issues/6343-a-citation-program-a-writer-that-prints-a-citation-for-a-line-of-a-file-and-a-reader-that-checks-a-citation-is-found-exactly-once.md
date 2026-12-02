@@ -4,7 +4,7 @@ issue: "[A citation program: a writer that prints a citation for a line of a fil
 
 # A citation program: a writer that prints a citation for a line of a file, and a reader that checks a citation is found exactly once
 
-**Priority: important.** The user marked this issue important when he approved it on 2026-12-01, so it is built before work that has no such mark. The program has two commands, the writer and the reader, and they are one piece of work: the reader reads what the writer prints, so neither is built or merged without the other.
+**Priority: important.** The user marked this issue important when he approved it on 2026-12-01. The program has two commands, the writer and the reader, and they are one piece of work: the reader reads what the writer prints, so neither is built or merged without the other.
 
 ## Why
 
@@ -26,7 +26,8 @@ Both rulings were made in the approval-walk cold-read-improvement-open-items-app
 - Item 55, approved at 2026-12-01 20:45 UTC, approves this program. The item was written to wait on item 54, and the user answered it first.
 - Item 54, approved afterwards, at 2026-12-02 05:02 UTC, approves the rule above.
 - In approving item 55 the user wrote: "I would mark this a important GitHub issue. I think the reader and writer are atomic, so I would say the reader depends on the writer [...] Mostly this is used to, I think, just to prove citations are accurate or inaccurate." On what the reader reports, he wrote that "it's probably just more important for most things that it's either there or not there. And where it is sort of like a optional field, additional context kind of thing".
-- In answering item 57 of the same approval-walk, on 2026-12-01, he ruled that a search of the user's rulings needs to find similar rulings, to catch ones that may conflict, but that a citation needs an exact match. He left open a hint for a misquoted citation, of the form "I can't find citation A, but this is close".
+- Item 55's approved text sets the exact-match rule and the hint below: "You said citations need exact matching while rulings need a search for similar rulings, and that holds: the close line is only a hint after an exact match fails."
+- The words it refers to are the user's reply to item 57 of the same approval-walk, on 2026-12-01, which the walk-minutes record as moved on, no decision: "I think rulings want to find similar rulings to make sure they don't conflict. Citations probably don't want that feature. [...] Though I could see a use for similar citations if the citation is misquoted. So you could say, I can't find citation A, but this is close."
 
 ## What to build
 
@@ -36,7 +37,7 @@ One Python program with two commands, the writer and the reader. It takes argume
 
 - In code, the locator is the name of the function, class or constant that encloses the line. For example, line 139 of `nn-systems/skills/explain/explain-reply-cold-read-fast-read.py` lies inside the function `run_fast_read`, which starts at line 121, so the writer prints the link to that file followed by `run_fast_read`.
 - In Markdown, the locator is the anchor of the heading above the line, at the end of the link.
-- Where the line is in no function and under no heading, the locator is a quote of the line's own words. When the quote occurs more than once in the file, the writer lengthens it with the words around it until it occurs once. When even the whole line occurs more than once, the writer cites the function or heading that holds it.
+- Where the line is in no function and under no heading, the locator is a quote of the line's own words. When the quote occurs more than once in the file, the writer lengthens it with the words around it until it occurs once.
 - In a transcript, the citation keeps the line number. A transcript only grows, so a line number in it never moves. The standing user-rulings store of GHI [ruling-agent keeps user-rulings, checks approval-walk items against them](https://github.com/nedsnodes/nedsnodes/issues/2118) already links each of the user's messages to its transcript line this way.
 
 **The reader.** Given a citation, it opens the one file the link names and searches only that file. Quoted copies of the same words in other files therefore never confuse it.
@@ -63,7 +64,7 @@ One Python program with two commands, the writer and the reader. It takes argume
 - **No check of the citations already in the project's Markdown.** The user ruled twice not to build one:
   - On 2026-09-17 he dropped the quoted-span check of `scripts/md-drift-lint.py`, because it had to guess which quoted words were quotations and which file each came from. The section "Ruled 2026-09-17: drop the check" of GHI [md-drift-lint's quoted-span check blames correct prose: eleven of thirteen standing quote findings are not drift](https://github.com/nedsnodes/nedsnodes/issues/464) records it.
   - On 2026-11-08 he chose to build nothing for GHI [Nothing reports Markdown that still cites a constant or function by a name a pull request renamed or removed](https://github.com/nedsnodes/nedsnodes/issues/2841) until a second case shows harm. Its GHI-MD's section [What the user ruled, 2026-11-08](https://github.com/nedsnodes/nedsnodes/blob/main/docs/issues/2841-nothing-reports-markdown-that-still-cites-a-constant-or-function-by-a-name-a-pull-request-renamed-or-removed.md#what-the-user-ruled-2026-11-08) records it.
-- **No index of which files cite what.** That index is a separate, low-priority GHI, built only when a program needs it.
+- **No index of which files cite what.** That index is the separate, low-priority GHI [An index of which Markdown files cite which files, functions and sections, in the repository and the log-store](https://github.com/nedsnodes/nedsnodes/issues/6345), built only when a program needs it.
 
 ## Build details the builder settles
 
@@ -74,7 +75,7 @@ The builder settles each of these in this GHI-MD before writing code, and asks t
 - How the writer tells a transcript from other files, by a fixed rule in code such as its path and extension, and how the reader checks a transcript citation, whose locator is a line number.
 - How the writer and the reader treat a file of about 200 lines or fewer, which item 54's rule lets a citation link without a locator; whether the program counts the lines against an exact limit.
 - How the reader finds a definition in each kind of file the project cites, Python and Markdown first, and what the writer and the reader do with any other kind of file.
-- The writer's choice in the harder cases: nested functions and methods, a constant assigned over several lines, a line above the first heading, two headings with the same text, a heading inside a fenced code block, and a blank or very short line.
+- The writer's choice in the harder cases: nested functions and methods, a constant assigned over several lines, a line above the first heading, two headings with the same text, a heading inside a fenced code block, a blank or very short line, and a line in no function and under no heading whose whole text occurs more than once in the file.
 - How the closest line is chosen, and the exit statuses and output form of the reader, its optional location field included.
 - Whether the rule "One canonical location for each fact" should tell a writer to run the writer and paste what it prints; that changes the Markdown file standard, so it goes to the user.
 
