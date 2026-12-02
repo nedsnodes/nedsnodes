@@ -1389,14 +1389,16 @@ def after_merge_test_run_command_build(compared_with, merge_commit_first_parent)
            else [f"{EVERY_SUITE_RUNS_ONLY_WHEN_OPTION} {merge_commit_first_parent}"]))
 
 
-def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_text):
+def after_merge_test_run_by_hand_command(head_commit, merge_commit_text):
     """Return the command that tests main by hand as the after-merge test run would, before the
     program could check whether the recorded suite selection main commit is an ancestor of the merge
     commit: the command makes that check,
-    because a recovery printed before the merge commit is fetched cannot."""
+    because a recovery printed before the merge commit is fetched cannot. It never adds the
+    commit a head test run passed on, since only the merge-commit worktree shows whether git
+    can still read that commit and whether its test runner compares with several commits."""
     first_parent = f"{merge_commit_text}^1"
     without_it = after_merge_test_run_command_build(
-        after_merge_test_run_suite_selection_commits_choose(None, head_tested, head_commit),
+        after_merge_test_run_suite_selection_commits_choose(None, None, head_commit),
         first_parent)
     path = after_merge_test_run_suite_selection_main_commit_file()
     try:
@@ -1406,23 +1408,21 @@ def after_merge_test_run_by_hand_command(head_tested, head_commit, merge_commit_
     if len(commit) != 40 or any(character not in "0123456789abcdef" for character in commit):
         return without_it
     with_it = after_merge_test_run_command_build(
-        after_merge_test_run_suite_selection_commits_choose(commit, head_tested, head_commit),
+        after_merge_test_run_suite_selection_commits_choose(commit, None, head_commit),
         first_parent)
     return (f"if git merge-base --is-ancestor {commit} {merge_commit_text}; then "
             f"{with_it}; else {without_it}; fi")
 
 
-def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_path):
+def merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_text):
     """The runner's flag that gives an after-merge test run CPU priority, or nothing when the
     runner predates it.
 
     A merge into a base branch other than main can carry a runner older than the flag, which
-    would refuse it. A runner that cannot be read gets nothing, and its run reports why."""
+    would refuse it. runner_text is None for a runner that was not a regular file or could not
+    be read; it gets nothing, and its run reports why."""
     flag = "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
-    try:
-        return (flag,) if flag in runner_path.read_text(encoding="utf-8", errors="replace") else ()
-    except OSError:
-        return ()
+    return (flag,) if runner_text is not None and flag in runner_text else ()
 
 
 def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_test_run_done):
@@ -1433,7 +1433,7 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
     after_merge_test_run_suite_selection_main_commit_former_file_renamed()
     checkout = arguments.review_tools_worktree_at_main
     head_tested, why_no_head_test_run = head_test_run_passed_merged_commit(arguments)
-    by_hand = after_merge_test_run_by_hand_command(head_tested, arguments.head_commit,
+    by_hand = after_merge_test_run_by_hand_command(arguments.head_commit,
                                                    merge_commit or "<the merge commit>")
     if not merge_commit:
         print(f"STOP: merged, but the merge commit could not be read, so main was not "
@@ -1511,11 +1511,20 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
               f"{head_tested[:12]}, the commit the head test "
               f"run passed on, so a suite runs only when both comparisons select it")
     worktree_runner = worktree / "scripts" / "run-all-test-suites.py"
-    # A runner that is missing or cannot be read is left to the run below, which reports it.
-    try:
-        worktree_runner_text = worktree_runner.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        worktree_runner_text = None
+    # Only a regular file is read: reading a pipe or a device can block the merge program before
+    # the run. A runner that is missing, or not a regular file, is left to the run below, which
+    # reports it.
+    worktree_runner_text = None
+    if worktree_runner.is_file():
+        try:
+            worktree_runner_text = worktree_runner.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            if len(compared_with) > 1:
+                print(f"comparing with {compared_with[0][:12]} alone after all: the test runner "
+                      f"at the merge commit, {worktree_runner}, could not be read to see whether "
+                      f"it compares with several commits ({error}), and an older one would keep "
+                      f"only the last one given, {compared_with[-1][:12]}")
+                compared_with = compared_with[:1]
     if (len(compared_with) > 1 and worktree_runner_text is not None
             and TEST_RUNNER_SOURCE_LINE_WHOSE_PRESENCE_SHOWS_THE_RUNNER_SELECTS_SUITES_SINCE_EVERY_COMMIT_GIVEN
             not in worktree_runner_text):
@@ -1586,12 +1595,11 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
           f"{merge_commit[:12]}: the suites whose recorded "
           f"inputs changed since {' and since '.join(commit[:12] for commit in compared_with)}",
           flush=True)
-    runner_at_the_merge_commit = worktree / "scripts" / "run-all-test-suites.py"
     run_all = subprocess.run(
-        [sys.executable, str(runner_at_the_merge_commit),
+        [sys.executable, str(worktree_runner),
          *[argument for commit in compared_with
            for argument in ("--only-suites-whose-recorded-inputs-changed-since", commit)],
-         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(runner_at_the_merge_commit),
+         *merge_lane_after_merge_test_run_flag_arguments_or_empty_if_merge_commit_run_all_test_suites_lacks_the_flag(worktree_runner_text),
          *(() if first_parent is None else (EVERY_SUITE_RUNS_ONLY_WHEN_OPTION, first_parent)),
          "--log-dir", str(log_dir)],
         cwd=worktree, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
