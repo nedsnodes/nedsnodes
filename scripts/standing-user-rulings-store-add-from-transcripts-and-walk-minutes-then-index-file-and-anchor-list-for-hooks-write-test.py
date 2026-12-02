@@ -813,15 +813,23 @@ with tempfile.TemporaryDirectory() as directory:
     (case.store_directory / (program.INDEX_FILE_NAME + ".partial")).mkdir(parents=True)
     result = case.run()
     failed_line = f"FAILED: the index file {case.store_directory / program.INDEX_FILE_NAME}:"
-    # The full header, because the temporary directory's path can hold the word Traceback.
-    traceback_header = "Traceback (most recent call last):"
+    follow_up_text = f"`python3 {PROGRAM.resolve()}` once more"
+    stderr_lines = result.stderr.splitlines()
+
+    def first_line_number_holding(text):
+        return next((number for number, line in enumerate(stderr_lines) if text in line), None)
+
+    # Matched as a whole line, because the temporary directory's path, on the FAILED line, can hold the header's text.
+    traceback_header_line_number = next((number for number, line in enumerate(stderr_lines)
+                                         if line == "Traceback (most recent call last):"), None)
+    failed_line_number = first_line_number_holding(failed_line)
+    follow_up_line_number = first_line_number_holding(follow_up_text)
     check("when the run-history write fails after an output write did, the output's FAILED line and its follow-up "
           "text are printed before the run-history error, and the run exits 1",
-          earlier_run.returncode == 0 and result.returncode == 1 and failed_line in result.stderr
-          and f"`python3 {PROGRAM.resolve()}` once more" in result.stderr
-          and "database or disk is full" in result.stderr and traceback_header in result.stderr
-          and result.stderr.index(failed_line) < result.stderr.index(traceback_header)
-          and result.stderr.index(f"`python3 {PROGRAM.resolve()}` once more") < result.stderr.index(traceback_header),
+          earlier_run.returncode == 0 and result.returncode == 1 and "database or disk is full" in result.stderr
+          and None not in (traceback_header_line_number, failed_line_number, follow_up_line_number)
+          and failed_line_number < traceback_header_line_number
+          and follow_up_line_number < traceback_header_line_number,
           described(result))
 
 # The anchor list cannot be written after the index file was replaced, in a --failures-only run as cron makes.
