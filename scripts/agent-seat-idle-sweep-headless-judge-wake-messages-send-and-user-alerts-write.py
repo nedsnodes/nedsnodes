@@ -455,7 +455,7 @@ something, by a text message in the same turn or a later one that tells it; and 
 agent-seat put the action off, by an open task whose prerequisites or blockedBy name what the \
 action waits on.
 - A promise to act after an event, such as "I'll report when PR 927 merges", is backed by a task \
-whose prerequisites or blockedBy name the event, so the idle check raises it.
+whose prerequisites or blockedBy name the event, so the due-task Stop hook raises it.
 - A standing rule, such as "from now on" or "Noted", is backed by the hook or test that enforces \
 it, or by a task to build one together with a proposal to the user; a memory never backs it.
 - A hold, such as "I'll hold", is backed by a task whose prerequisites name what releases the hold.

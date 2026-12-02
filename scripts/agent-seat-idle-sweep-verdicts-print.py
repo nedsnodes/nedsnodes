@@ -744,7 +744,7 @@ def tasks_of_task_list(task_directory, unknown_without_them):
 
 
 def open_tasks_nothing_holds(task_directory, checker, due_task_raise_state_directory):
-    """Open tasks nothing recorded holds back, as the due-task hook counts them for its idle check,
+    """Open tasks nothing recorded holds back, as the due-task Stop hook counts them,
     from that hook's state file for the task list."""
     tasks = tasks_of_task_list(task_directory, "whether it holds the agent-seat's work")
     # The checker is shared by every agent-seat, so only the failures appended here are this one's.
