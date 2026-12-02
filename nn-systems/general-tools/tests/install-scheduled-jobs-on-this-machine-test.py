@@ -215,7 +215,7 @@ MAC_NN_SHARED_DATABASE_BACKUP_COPY_PLIST = {
 # The deletion of agent-seat terminal captures older than seven days, last in the table.
 NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE = (
     "* * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
-    "merge-lane-open-prs-watch-and-reviewer-assign.py --poll-once >> "
+    "merge-lane-open-prs-watch-and-reviewer-assign.py --poll-once --waiting-pull-request-conflict-messages >> "
     "/home/nedlern/.claude/merge-lane-open-prs-watch-and-reviewer-assign-poll-once.log 2>&1")
 NED_BOX_TERMINAL_CAPTURES_DELETE_LINE = (
     "45 5 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/handoff/"
