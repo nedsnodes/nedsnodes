@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest.mock
 import xml.etree.ElementTree
 
@@ -4525,17 +4526,42 @@ with tempfile.TemporaryDirectory() as scratch:
 
 # --- Per-suite timeout ---------------------------------------------------------
 # The limits are shortened to seconds, so a suite that sleeps past its limit is killed
-# within the case: the floor 1 s, the multiple 2, and 3 s with no passing recording.
+# within the case: the floor 1 s, the multiple 2, and 3 s with no passing recording, or
+# the seconds SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE gives. Only the suites
+# SUITES_HELD_TO_THE_SHORTENED_LIMITS names are held to them: a suite meant to pass keeps
+# the runner's own limits, since on a loaded machine its start alone can take 3 s.
+SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE = (
+    "RUN_ALL_TEST_SUITES_TEST_SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING")
+SUITES_HELD_TO_THE_SHORTENED_LIMITS = ("hangs-test.py", "grandchild-test.py")
 TIME_LIMITS_SHORTENED_DRIVER = r'''
-import importlib.util, sys
+import importlib.util, os, sys
 program_path, *arguments = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("run_all_test_suites", program_path)
 program = importlib.util.module_from_spec(spec)
 sys.argv = [program_path, *arguments]
 spec.loader.exec_module(program)
+floor = program.TEST_SUITE_TIMEOUT_FLOOR_SECONDS
+multiple = program.TEST_SUITE_TIMEOUT_MULTIPLE_OF_RECORDED_SECONDS
+without_passing_recording = program.TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS
 program.TEST_SUITE_TIMEOUT_FLOOR_SECONDS = 1
 program.TEST_SUITE_TIMEOUT_MULTIPLE_OF_RECORDED_SECONDS = 2
-program.TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS = 3
+program.TEST_SUITE_TIMEOUT_WITHOUT_PASSING_RECORDING_SECONDS = int(
+    os.environ.get("''' + SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE + r'''", "3"))
+run_one_suite = program.run_one_suite
+
+
+def run_one_suite_held_to_the_shortened_limits_only_if_named(
+        top, interpreter, suite, *positional, time_limit=None, **options):
+    if time_limit is not None and suite not in ''' + repr(
+        SUITES_HELD_TO_THE_SHORTENED_LIMITS) + r''':
+        recorded = time_limit[1]
+        time_limit = ((without_passing_recording, None) if recorded is None
+                      else (max(floor, multiple * recorded), recorded))
+    return run_one_suite(top, interpreter, suite, *positional, time_limit=time_limit,
+                         **options)
+
+
+program.run_one_suite = run_one_suite_held_to_the_shortened_limits_only_if_named
 sys.exit(program.main(arguments))
 '''
 # Starts a child that would outlive it, writes the child's process id down, then sleeps
@@ -4566,23 +4592,83 @@ def process_gone_within(pid, seconds):
     return False
 
 
+# A loaded machine can take the whole shortened limit to start a suite meant to hang, which
+# is then killed before it writes the file its case checks, and so tests nothing: such a run
+# goes again with a longer limit. Any other outcome is the run its case judges.
+HANGING_SUITE_CASE_LIMITS_SECONDS = (3, 12, 48)
+
+
+def run_until_the_hanging_suite_started(root, suite, started_files, run_with_limit,
+                                        limits=HANGING_SUITE_CASE_LIMITS_SECONDS):
+    """(the last run's result, the limits tried): runs again with the next limit only while
+    the runner reports suite TIMEOUT and the suite has written none of started_files."""
+    tried = []
+    for limit in limits:
+        for left_by_an_earlier_run in (*started_files, "ran.txt"):
+            (root / left_by_an_earlier_run).unlink(missing_ok=True)
+        tried.append(limit)
+        result = run_with_limit(limit)
+        if (f"FAIL {suite} TIMEOUT" not in result.stdout
+                or any((root / name).exists() for name in started_files)):
+            break
+    return result, tried
+
+
+def shortened_limits_run(root, limit, environment_extra=None):
+    return run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER, environment_extra={
+        **(environment_extra or {}), SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE: str(limit)})
+
+
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    starts_on_the_second_run = iter([False, True])
+
+    def suite_started_late(limit):
+        if next(starts_on_the_second_run):
+            (root / "child.pid").write_text("1")
+        return types.SimpleNamespace(stdout=f"FAIL hangs-test.py TIMEOUT after {limit}s\n")
+
+    result, tried = run_until_the_hanging_suite_started(
+        root, "hangs-test.py", ("child.pid",), suite_started_late)
+    check("a suite meant to hang that is killed before it starts is run again with a longer "
+          "limit, and the first run that started it is the one judged",
+          tried == [3, 12] and "after 12s" in result.stdout, (result, tried))
+
+    def runner_fails_to_launch(limit):
+        return types.SimpleNamespace(stdout="", returncode=2)
+
+    result, tried = run_until_the_hanging_suite_started(
+        root, "hangs-test.py", ("child.pid",), runner_fails_to_launch)
+    check("a first run that ends any other way than the suite's TIMEOUT is not run again, so "
+          "its case judges it and reports it",
+          tried == [3] and result.returncode == 2, (result, tried))
+
+
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
     make_repo(root, {"hangs-test.py": HANGS_WITH_A_CHILD, "quick-test.py": PASSES})
-    first_started = time.monotonic()
-    first = run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER)
+    last_started = []
+
+    def hangs_run(limit):
+        last_started[:] = [time.monotonic()]
+        return shortened_limits_run(root, limit)
+
+    first, tried = run_until_the_hanging_suite_started(
+        root, "hangs-test.py", ("child.pid",), hangs_run)
     check("a suite past its limit, with no passing recording, is reported FAIL with TIMEOUT "
           "and the limit for no passing recording, and the run exits 1",
           first.returncode == 1 and any(
-              re.match(r"FAIL hangs-test\.py TIMEOUT after \d+s \(limit 3s from no "
-                       r"passing recording\)", line) for line in lines(first.stdout)),
-          (first.returncode, first.stdout, first.stderr))
-    child_pid = int((root / "child.pid").read_text())
-    gone = process_gone_within(child_pid, 10)
+              re.match(r"FAIL hangs-test\.py TIMEOUT after \d+s \(limit " + str(tried[-1])
+                       + r"s from no passing recording\)", line)
+              for line in lines(first.stdout)),
+          (tried, first.returncode, first.stdout, first.stderr))
+    child_pid_file = root / "child.pid"
+    child_pid = int(child_pid_file.read_text()) if child_pid_file.exists() else None
+    gone = child_pid is not None and process_gone_within(child_pid, 10)
     check("the child process a timed-out suite started is killed with it, before its own "
           "60 s sleep ends",
-          gone and time.monotonic() - first_started < 45,
-          (child_pid, gone, time.monotonic() - first_started))
+          gone and time.monotonic() - last_started[0] < 45,
+          (tried, child_pid, gone, time.monotonic() - last_started[0]))
     check("the suite after a timed-out one still runs, under its own limit, and passes",
           ran_in_starting_order(root) == ["hangs-test.py", "quick-test.py"]
           and any(line.startswith("PASS quick-test.py") for line in lines(first.stdout)),
@@ -4601,6 +4687,17 @@ with tempfile.TemporaryDirectory() as scratch:
           second.returncode == 1 and len(timeout_lines) == 2
           and any(" — log " in line for line in timeout_lines),
           (second.returncode, second.stdout))
+
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    # Slower than the shortened limit, as a passing suite is on a loaded machine.
+    make_repo(root, {"slow-test.py": "time.sleep(3.5)\n" + PASSES})
+    slow = run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER)
+    check("under the shortened limits, a suite they do not name keeps the runner's own "
+          "limits, so it passes though it runs past them",
+          slow.returncode == 0
+          and any(line.startswith("PASS slow-test.py") for line in lines(slow.stdout)),
+          (slow.returncode, slow.stdout, slow.stderr))
 
 # --- Only the suites named, records left unchanged, stop at the first failure ----------
 with tempfile.TemporaryDirectory() as scratch:
@@ -4827,8 +4924,9 @@ if linux_only_cases_run_here("a kill that reaches a suite's grandchild in a sess
     with tempfile.TemporaryDirectory() as scratch:
         root = pathlib.Path(scratch)
         make_repo(root, {"grandchild-test.py": STARTS_A_GRANDCHILD_IN_A_SESSION_OF_ITS_OWN})
-        timed_out = run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER,
-                        environment_extra=test_identity)
+        timed_out, _ = run_until_the_hanging_suite_started(
+            root, "grandchild-test.py", ("grandchild.pid", "outlived-its-tmpdir"),
+            lambda limit: shortened_limits_run(root, limit, test_identity))
         killed_first, seen = grandchild_killed_before_its_tmpdir_was_removed(root)
         check("a suite past its limit has its grandchild in a session of its own killed, and "
               "ended, before the suite's TMPDIR is removed",
