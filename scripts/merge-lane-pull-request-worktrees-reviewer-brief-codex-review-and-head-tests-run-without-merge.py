@@ -44,7 +44,9 @@ reviewer; step 4, the head test run, still runs. The plan's
 merged_tree.merge_into_main_conflict_check_result must be CLEAN: on CONFLICT
 no step runs, because GitHub refuses to merge the head, so its author merges
 main in first and the new head is reviewed; on UNKNOWN or UNREADABLE no step
-runs, and the output says to run this again in a minute.
+runs, and the output says what to do for the plan's
+merged_tree.merge_into_main_unreadable_cause: run this again in a minute, run
+it again at once, or tell the user git merge-tree's error.
 
 Runs at the same time need separate --review-tools-worktree-at-main
 worktrees: each run checks its worktree out at main, and moving a worktree
@@ -372,11 +374,16 @@ def review_tier_of_this_round(checkout, number, head_commit, delta_base):
     merged_tree = plan.get("merged_tree")
     conflict_check_result = (merged_tree.get(MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD)
                              if isinstance(merged_tree, dict) else None)
-    refuse_unless_head_merges_into_main_cleanly(number, head_commit, conflict_check_result)
+    unreadable_cause = (merged_tree.get("merge_into_main_unreadable_cause")
+                        if isinstance(merged_tree, dict) else None)
+    git_error = merged_tree.get("error") if isinstance(merged_tree, dict) else None
+    refuse_unless_head_merges_into_main_cleanly(number, head_commit, conflict_check_result,
+                                                unreadable_cause, git_error)
     return tier
 
 
-def refuse_unless_head_merges_into_main_cleanly(number, head_commit, conflict_check_result):
+def refuse_unless_head_merges_into_main_cleanly(number, head_commit, conflict_check_result,
+                                                unreadable_cause=None, git_error=None):
     """Raise RefusedBeforeAnyStep unless the plan's merged_tree.merge_into_main_conflict_check_result is CLEAN."""
     field = f"merged_tree.{MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD}"
     if conflict_check_result == "CLEAN":
@@ -396,6 +403,29 @@ def refuse_unless_head_merges_into_main_cleanly(number, head_commit, conflict_ch
                         f"If you are a subagent, pass that text to the agent that dispatched you "
                         f"instead.\n"
                         f"Then leave the pull request until its author pushes a new nn-head-commit.")
+    if conflict_check_result == "UNREADABLE" and unreadable_cause == "git_merge_tree_failed":
+        # A failed git merge-tree does not pass with time, unlike a GitHub that has not settled.
+        user_text = (f"On {socket.gethostname()}, the review of pull request {number} cannot "
+                     f"start: git merge-tree could not merge its head {head_commit} into main "
+                     f"({git_error}).")
+        raise RefusedBeforeAnyStep(
+            f"the review plan's {field} is UNREADABLE: git merge-tree could not merge pull "
+            f"request {number}'s head {head_commit} into origin/main ({git_error}), so it is not "
+            f"known whether the head merges into main.",
+            instruction=f"If git's error names a commit or object missing from this checkout, "
+                        f"run git fetch origin in it, then run this program again with the same "
+                        f"arguments.\n"
+                        f"Otherwise, or if the next run is refused the same way, stop running it "
+                        f"and tell the user this text: \"{user_text}\"\n"
+                        f"If you are a subagent, pass that text to the agent that dispatched you "
+                        f"instead of telling the user.")
+    if conflict_check_result == "UNREADABLE" and unreadable_cause == "pull_request_changed_between_reads":
+        raise RefusedBeforeAnyStep(
+            f"the review plan's {field} is UNREADABLE: pull request {number} was pushed or "
+            f"retargeted while the plan read GitHub's answer, so the answer is about another "
+            f"merge than head {head_commit} into main.",
+            instruction="Run this program again now with the same arguments; it reads the pull "
+                        "request's new head and base branch.")
     if conflict_check_result in ("UNKNOWN", "UNREADABLE"):
         why = ("GitHub had not yet worked out whether the head merges into main, after the "
                "plan read its answer several times"

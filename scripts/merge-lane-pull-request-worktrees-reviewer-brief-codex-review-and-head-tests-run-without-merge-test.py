@@ -545,6 +545,29 @@ def main():
                  "when the plan read GitHub's answer a second or later time, or the pull "
                  "request's head moved between those reads, "
                  + run_again_lines("UNREADABLE")),
+                ("UNREADABLE because git merge-tree failed, which no retry in a minute clears",
+                 {**clean_git_merged_tree, "error": "fatal: injected merge-tree failure",
+                  "merge_into_main_conflict_check_result": "UNREADABLE",
+                  "merge_into_main_unreadable_cause": "git_merge_tree_failed"},
+                 "PR 7: no step run: the review plan's "
+                 "merged_tree.merge_into_main_conflict_check_result is UNREADABLE: git merge-tree "
+                 "could not merge pull request 7's head " + head_commit + " into origin/main "
+                 "(fatal: injected merge-tree failure), so it is not known whether the head merges "
+                 "into main.\nIf git's error names a commit or object missing from this checkout, "
+                 "run git fetch origin in it, then run this program again with the same arguments.\n"
+                 "Otherwise, or if the next run is refused the same way, stop running it and tell "
+                 "the user this text: \"On " + socket.gethostname() + ", the review of pull request "
+                 "7 cannot start: git merge-tree could not merge its head " + head_commit + " into "
+                 "main (fatal: injected merge-tree failure).\"\n"),
+                ("UNREADABLE because the pull request moved between the plan's reads",
+                 {**clean_git_merged_tree, "merge_into_main_conflict_check_result": "UNREADABLE",
+                  "merge_into_main_unreadable_cause": "pull_request_changed_between_reads"},
+                 "PR 7: no step run: the review plan's "
+                 "merged_tree.merge_into_main_conflict_check_result is UNREADABLE: pull request 7 "
+                 "was pushed or retargeted while the plan read GitHub's answer, so the answer is "
+                 "about another merge than head " + head_commit + " into main.\nRun this program "
+                 "again now with the same arguments; it reads the pull request's new head and base "
+                 "branch.\n"),
                 ("absent", clean_git_merged_tree,
                  "the review plan's merged_tree.merge_into_main_conflict_check_result holds "
                  "None, not one of CLEAN, CONFLICT, UNKNOWN or UNREADABLE"),

@@ -943,6 +943,14 @@ for github_name, gh_results, by_git, reads_taken, sleeps_taken in MATCHED_HEAD_C
         case(label + ": %d sleep(s) between reads" % sleeps_taken,
              len(sleeps) == sleeps_taken)
 
+MOVED_BETWEEN_READS_ANSWER_LINES = [
+    "ANSWER: none -- pull request #353 was pushed or retargeted while this run "
+    "read GitHub, so this conflict is about a merge the pull request no longer "
+    "makes, and this run cannot say how it is cleared.",
+    "Run scripts/branch-conflict-check.py --pull-request 353 again; it checks "
+    "the pull request's new head and base branch.",
+]
+
 # The pull request is retargeted, or pushed to, after the base read and
 # while GitHub still answers UNKNOWN: the later answer is about another merge,
 # so it never overrules git, and the read says so.
@@ -962,17 +970,32 @@ for what, changed in (("retargeted to release", {"baseRefName": "release"}),
             pull_request=353, reads=3)
         label = "a pull request %s between mergeability reads, git %s" % (what, git_name)
         case(label + ": the exit is git's", status == git_exit)
+        # A conflict about a merge the pull request no longer makes gives no
+        # replacement advice, which would stop a fix-round over nothing.
+        block = (verdict_block(git_exit) if git_exit == CHECK.EXIT_NO_CONFLICT else
+                 conflict_block()[:1] + MOVED_BETWEEN_READS_ANSWER_LINES)
         case(label + ": the whole output",
-             lines == verdict_block(git_exit, pull_request=353) + [
+             lines == block + [
                  "GITHUB: not consulted -- pull request 353's head or base "
                  "branch changed while GitHub was read, so its mergeability "
                  "is about another merge -- git's answer stands"])
+        case(label + ": no line advises replacing the pull request",
+             not any(line.startswith("ANSWER: replace") for line in lines))
 for what, answer in (("not JSON", (0, "MERGEABLE")),
-                     ("JSON without the head", (0, '{"mergeable": "MERGEABLE", "baseRefName": "main"}'))):
+                     ("JSON without the head", (0, '{"mergeable": "MERGEABLE", "baseRefName": "main"}')),
+                     ("a mergeable GitHub does not send", (0, json.dumps(
+                         {"mergeable": "SOMETHING_NEW", "headRefOid": RESOLVED_HEAD,
+                          "baseRefName": "main"})))):
     verdict = CHECK.github_mergeable(353, RESOLVED_HEAD, "main", lambda _command: answer,
                                      sleep=lambda _s: None, reads=3, sleep_seconds=0)
     case("a mergeability read gh answers with %s is a failed read" % what,
          verdict == (None, 1))
+
+answers = [(0, json.dumps({"mergeable": value, "headRefOid": RESOLVED_HEAD, "baseRefName": "main"}))
+           for value in ("UNKNOWN", "SOMETHING_NEW")]
+case("a mergeable GitHub does not send, after UNKNOWN, is a failed read, not a verdict to retry or return",
+     CHECK.github_mergeable(353, RESOLVED_HEAD, "main", lambda _command: answers.pop(0),
+                            sleep=lambda _s: None, reads=3, sleep_seconds=0) == (None, 2))
 
 # Axis A different -- the case the user ruled on 2026-09-23 (walk item 3): the
 # commit checked is not the pull request's pushed head, as after a hand merge

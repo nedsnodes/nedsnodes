@@ -429,7 +429,8 @@ def github_base_branch(pull_request, runner=run):
 def github_mergeable(pull_request, head, base_branch, runner=run, sleep=time.sleep,
                      reads=GITHUB_UNKNOWN_READS,
                      sleep_seconds=GITHUB_UNKNOWN_SLEEP_SECONDS):
-    """Return (verdict, reads), polling past UNKNOWN; None means gh failed, and
+    """Return (verdict, reads), polling past UNKNOWN; None means gh failed or
+    answered a mergeable other than MERGEABLE, CONFLICTING or UNKNOWN, and
     GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS that a read found the pull
     request's head other than `head` or its base branch other than `base_branch`."""
     verdict = None
@@ -452,9 +453,11 @@ def github_mergeable(pull_request, head, base_branch, runner=run, sleep=time.sle
             return GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS, attempt
         if verdict in ("CONFLICTING", "MERGEABLE"):
             return verdict, attempt
+        if verdict != "UNKNOWN":
+            return None, attempt
         if attempt < reads:
             sleep(sleep_seconds)
-    return verdict or "UNKNOWN", reads
+    return "UNKNOWN", reads
 
 
 def github_verdict_for_base(pull_request, head, base, base_branch, lines,
@@ -909,6 +912,7 @@ def check(head, base, pull_request=None, runner=run, sleep=time.sleep,
             "it is, then rerun.",
         ]
     conflict = merge_status == MERGE_TREE_CONFLICT
+    moved_between_reads = False
 
     if pull_request is not None:
         if github_head is None:
@@ -938,6 +942,7 @@ def check(head, base, pull_request=None, runner=run, sleep=time.sleep,
                     "GITHUB: could not be asked (gh failed) -- git's answer "
                     "stands")
             elif verdict == GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS:
+                moved_between_reads = True
                 lines.append(
                     "GITHUB: not consulted -- pull request %d's head or base "
                     "branch changed while GitHub was read, so its mergeability "
@@ -977,8 +982,20 @@ def check(head, base, pull_request=None, runner=run, sleep=time.sleep,
                               else RENAMES_FOR_ANY_OTHER_CONFLICT)
                      for path in stages]
         report += main_side_change_lines(own_paths, head_hash, base, base_hash, runner)
-        report += clearing_lines(pull_request, branch, head_given, base, remote,
-                                 head_hash, base_hash, runner)
+        if moved_between_reads:
+            # The checked head or base is no longer the pull request's, so
+            # replacement advice could stop a fix-round over a merge nobody makes.
+            report += [
+                "ANSWER: none -- pull request #%d was pushed or retargeted while "
+                "this run read GitHub, so this conflict is about a merge the pull "
+                "request no longer makes, and this run cannot say how it is "
+                "cleared." % pull_request,
+                "Run scripts/branch-conflict-check.py --pull-request %d again; it "
+                "checks the pull request's new head and base branch." % pull_request,
+            ]
+        else:
+            report += clearing_lines(pull_request, branch, head_given, base, remote,
+                                     head_hash, base_hash, runner)
         lines[0:0] = report
         return EXIT_CONFLICT, lines
 
