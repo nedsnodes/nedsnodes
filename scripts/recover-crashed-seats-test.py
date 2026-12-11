@@ -3006,17 +3006,29 @@ with tempfile.TemporaryDirectory() as temporary:
           == ["--handoff-dir", str(apostrophe_handoffs)],
           captured_run["env"]["LAUNCH_CLAUDE_SUPERVISOR_EXTRA_ARGUMENTS"])
     tmux_commands.clear()
+    apostrophe_seat_directory = root / "r19" / "agent's seat"
+    apostrophe_seat_directory.mkdir()
+    apostrophe_first_prompt_file = apostrophe_handoffs / "agent's first prompt.md"
     try:
         recovery.launcher_path = lambda: None
         recovery.run_tmux = capture_tmux
-        real_launch_seat(workspace.name, workspace.seat_directory,
-                         apostrophe_handoffs, "")
+        real_launch_seat(workspace.name, apostrophe_seat_directory,
+                         apostrophe_handoffs, "", apostrophe_first_prompt_file)
     finally:
         recovery.launcher_path = real_launcher_path
         recovery.run_tmux = real_run_tmux
+    try:
+        box_words = shell_words(tmux_commands[0][0][-1])
+    except ValueError:
+        box_words = []
     check("F1: an apostrophe handoff dir survives the box command's shell parse",
-          str(apostrophe_handoffs) in shell_words(tmux_commands[0][0][-1]),
-          tmux_commands[0][0][-1])
+          str(apostrophe_handoffs) in box_words, tmux_commands[0][0][-1])
+    for flag, value in (("--cd", apostrophe_seat_directory),
+                        ("--first-prompt-file", apostrophe_first_prompt_file)):
+        check(f"F1: an apostrophe {flag} survives the box command's shell parse",
+              flag in box_words
+              and box_words[box_words.index(flag) + 1] == str(value),
+              tmux_commands[0][0][-1])
 
     # PR #134 review finding 2: a --handoff-dir that does not exist yet must
     # not traceback after assessment already chose to resume — the resume
@@ -3078,14 +3090,16 @@ with tempfile.TemporaryDirectory() as temporary:
     saved_home_env = os.environ.get("HOME")
     saved_agents_root_env = os.environ.get("NEDSNODES_AGENTS_ROOT")
     real_launcher_path = recovery.launcher_path
+    # The sandbox HOME holds no ~/Projects/nedsnodes, so both probes name the
+    # checkout's launcher as recovery's own launches do.
+    checkout_launcher = (recovery.durable_checkout
+                         / recovery.LAUNCH_CLAUDE_MAC_WITHIN_A_CHECKOUT)
     try:
         os.environ["PATH"] = f"{stub_directory}:/usr/bin:/bin:/usr/sbin:/sbin"
         os.environ["HOME"] = str(sandbox_home)
         # Off macOS launcher_path() is None and launch_seat bypasses the
         # launcher, so without this no ned-box run checks its detached path.
-        recovery.launcher_path = lambda: (
-            recovery.durable_checkout
-            / recovery.LAUNCH_CLAUDE_MAC_WITHIN_A_CHECKOUT)
+        recovery.launcher_path = lambda: checkout_launcher
         report = recovery.recover_seat(workspace.name, workspace.agents_root,
                                        workspace.handoffs, workspace.projects,
                                        False, False)
@@ -3096,15 +3110,8 @@ with tempfile.TemporaryDirectory() as temporary:
         detached_capture = (capture_path.read_text(encoding="utf-8")
                             if capture_path.is_file() else "")
         capture_path.write_text("", encoding="utf-8")
-        # Every tool the launcher calls is stubbed, so the probe runs the
-        # durable checkout's launch-claude-mac on any platform rather than
-        # through launcher_path(), which is None off macOS. The sandbox HOME
-        # holds no ~/Projects/nedsnodes, so the probe names the checkout as
-        # recovery's own launches do.
-        attached_launcher = (recovery.durable_checkout
-                             / recovery.LAUNCH_CLAUDE_MAC_WITHIN_A_CHECKOUT)
         attached_run = recovery.subprocess.run(
-            [str(attached_launcher), workspace.name,
+            [str(checkout_launcher), workspace.name,
              *recovery.mac_launcher_supervisor_checkout_arguments()],
             capture_output=True, text=True, check=False)
         attached_capture = (capture_path.read_text(encoding="utf-8")
