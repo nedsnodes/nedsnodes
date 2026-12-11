@@ -755,8 +755,8 @@ def refuse_malformed_decisions_lines(label: str, text: str, not_done: str,
                                      text_on_main=None):
     """Refuses a design carrying a line under `Deferred-decisions` or
     `Rejected-decisions` that the line-form check reports, leaving out each
-    line text_on_main holds word for word under the same heading, so an edit
-    is refused only for lines it brings. A file is a design when its name
+    line text_on_main holds word for word under any heading, so an edit is
+    refused only for lines it brings. A file is a design when its name
     ends LANDED_DESIGN_NAME_ENDING or it has a DESIGN_KIND_LINE.
 
     Called by `create` and `create --dry-run` for a new filing, after the
@@ -3260,6 +3260,22 @@ def relink_body_from_main(repo: str, number: int, relative: str, on_main,
     return True
 
 
+def issue_text_on_main(document_before_this_edit, paths, main_commit: str,
+                       repository_root: Path, runner):
+    """The text `refuse_malformed_decisions_lines` leaves out lines of: main's
+    copy of this document where `moved_from_path_on_main` found one, and
+    otherwise every file main files under this issue, joined. A design moved
+    into its system's `docs/` drops its number from its name, so the name
+    match misses the numbered file it moved from, and that file is still the
+    issue's file on main. None when main holds no file for the issue."""
+    if document_before_this_edit is not None:
+        return document_before_this_edit
+    texts = [blob_at(main_commit, path, repository_root, runner)
+             for path in paths]
+    texts = [text for text in texts if text is not None]
+    return "\n".join(texts) if texts else None
+
+
 def issue_file_set_for_this_edit(number: int, relative: str, on_main, paths,
                                  report):
     """The issue's filed GHI-MDs as steps 4 and 5 of this edit count them:
@@ -3405,8 +3421,10 @@ def _edit_after_the_document_is_identified(text, title, number,
         # one of them: see `edit_landing_state`. A question
         # ghi-guide already raised about this same text is the
         # third: an earlier run asked.
-        refuse_malformed_decisions_lines(relative, text, "landed",
-                                         document_before_this_edit)
+        refuse_malformed_decisions_lines(
+            relative, text, "landed",
+            issue_text_on_main(document_before_this_edit, paths, main_commit,
+                               repository_root, runner))
         prefix = Path(relative).name[:-len(".md")]
         conflict = None
         if earlier_ruling_question(prefix, text, runner, report) is None:
