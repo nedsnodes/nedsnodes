@@ -40,6 +40,11 @@ EXIT_BAD_INVOCATION = 2
 # quote paths the rename removed, as they were; rewriting them would falsify
 # the record or break the programs that must still read the old names.
 CITING_FILES_THAT_KEEP_REMOVED_PATHS_ON_PURPOSE = (
+    # Written by scripts/wiki-home-and-owner-index-pages-write.hack.py, which drops a removed
+    # path from them when it next runs; a branch that removes a Markdown file need not edit them.
+    "docs/nedsnodes-wiki/nedsnodes-home.md",
+    "docs/nedsnodes-wiki/index/*",
+    "docs/nedsnodes-wiki/nedsnodes-markdown-file-owners.json",
     "nn-queue/archived/*",
     "nn-systems/skills/explain/tests/explain-reply-cold-read-fast-read-fixtures/*",
     "scripts/handoff-context-threshold-hook-recorded-handoff-deferrals-replay-test-fixtures/*",
