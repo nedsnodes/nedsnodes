@@ -30,14 +30,15 @@ step, a headless `claude -p` with no tools, must answer exactly `SAME <record id
 candidate, or `NEW`. On SAME it records the finding as a sighting of the row. It prints
 one JSON object, by finding id: {"answer": "SAME", "record": <the row>,
 "possible_regression": <whether the row is fixed>} or {"answer": "NEW", "record_id":
-<the row already added from it, or null>}.
+<the row already added from it, or null>, "state": <that row's state, or null>}.
 
 add, run once merge-lane-2's grades are accepted, adds each finding no row holds as a row
 in state new holding the finding, its four labelled lines and its grade, a does-not-hold
 reason as its decision; when a row already cites the same path and line text, it appends
 one JSON line to the possible-miss log, by default
 findings-record/findings-record-possible-misses.jsonl in the log-store. It prints one
-JSON object, by finding id: {"record_id": <the row>, "possible_miss_of": [<record ids>]}.
+JSON object, by finding id: {"record_id": <the row>, "possible_miss_of": [<record ids>],
+"state": <the row's state>}.
 
 decide records a decision on a row: its state, one of the service's
 FINDINGS_RECORD_ROW_STATES, and its decision, a link or a reason.
@@ -243,14 +244,14 @@ def match_one(finding, arguments, call):
     _, _, _, found = search_one(finding, arguments, call)
     held, candidates = found["held"], found["candidates"]
     if added_from_this_finding(held, finding, head):
-        return {"answer": "NEW", "record_id": held["record_id"]}
+        return {"answer": "NEW", "record_id": held["record_id"], "state": held["state"]}
     if held is not None:
         same = held
     else:
         same_id = match_judgment(finding, candidates, arguments.claude_program) if candidates else None
         same = next((row for row in candidates if row["record_id"] == same_id), None)
     if same is None:
-        return {"answer": "NEW", "record_id": None}
+        return {"answer": "NEW", "record_id": None, "state": None}
     call("/events", service_call.nn_shared_database_event_body(
         "findings-record-row-sighted", None,
         {"record_id": same["record_id"], "finding_id": finding["finding_id"], "pull_request": number,
@@ -263,7 +264,7 @@ def add_one(finding, arguments, call):
     number, head = arguments.pull_request, arguments.head_commit
     path, line, line_text, found = search_one(finding, arguments, call)
     if found["held"] is not None:
-        return {"record_id": found["held"]["record_id"], "possible_miss_of": []}
+        return {"record_id": found["held"]["record_id"], "possible_miss_of": [], "state": found["held"]["state"]}
     # Logged before the row is added, since a rerun finds the row held and would log nothing.
     misses = found["same_line_record_ids"]
     if misses:
@@ -279,7 +280,7 @@ def add_one(finding, arguments, call):
          "decision": finding.get("reason") if finding["grade"] == DOES_NOT_HOLD_GRADE else None,
          "filed_where": None, "owning_agent_seat": None},
         event_id=f"findings-record-row-added-{finding['finding_id']}"))
-    return {"record_id": added["sequence"], "possible_miss_of": misses}
+    return {"record_id": added["sequence"], "possible_miss_of": misses, "state": "new"}
 
 
 def findings_read(text, graded):
