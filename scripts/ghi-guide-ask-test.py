@@ -1175,6 +1175,23 @@ try:
               "--allowedTools" in launched_command
               and launched_command[launched_command.index("--allowedTools") + 1:][:1]
               == ["Read,Grep,Glob"], launched_command)
+        check("run_claude: with no model given, claude runs on GHI_GUIDE_MODEL with no --effort",
+              launched_command[launched_command.index("--model") + 1:][:1] == [ghi_ask.GHI_GUIDE_MODEL]
+              and "--effort" not in launched_command, launched_command)
+
+        recorded_commands.clear()
+        recorded_keyword_arguments.clear()
+        run_claude_real("q", None, seat, 5, {}, model="claude-other-model", effort="medium",
+                        reincarnation_owner="scripts/ruling-guide-ask.py")
+        launched_command = recorded_commands[0] if recorded_commands else []
+        launched_environment = (recorded_keyword_arguments[0].get("env") or {}
+                                if recorded_keyword_arguments else {})
+        check("run_claude: a caller's model, effort and reincarnation owner reach claude's command line "
+              "and environment",
+              launched_command[launched_command.index("--model") + 1:][:1] == ["claude-other-model"]
+              and launched_command[launched_command.index("--effort") + 1:][:1] == ["medium"]
+              and launched_environment.get("NEDSNODES_SESSION_REINCARNATION_OWNED_BY_CALLER")
+              == "scripts/ruling-guide-ask.py", (launched_command, launched_environment))
 finally:
     ghi_ask.subprocess.run = subprocess_run_orig
 

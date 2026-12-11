@@ -702,11 +702,17 @@ def should_recycle(state: dict, seat_dir: Path, projects_root: Path):
 
 
 def run_claude(prompt: str, resume_session_id, seat_dir: Path, timeout_seconds: int,
-               json_schema: dict):
+               json_schema: dict, *, model: str = None, effort: str = None,
+               reincarnation_owner: str = "scripts/ghi-guide-ask.py"):
     """One `claude -p` turn. Returns (result_dict, error). No terminal exists
     to approve tool use here, so the run is in dontAsk mode: ghi-guide
     reads and searches the mirror, its agent-home and the log-store, and any
-    other tool call is refused rather than waiting for an answer."""
+    other tool call is refused rather than waiting for an answer.
+
+    scripts/ruling-guide-ask.py runs its turns through this function too,
+    passing its own model, effort and reincarnation_owner, the program that
+    restarts the session itself; model None is GHI_GUIDE_MODEL, and effort
+    None leaves the model's default effort."""
     # --setting-sources user keeps THIS PROJECT'S hooks out of the run
     # (measured 2026-09-17). ghi-guide answered a reading-list question
     # correctly at 20:16:59Z and then, 13 seconds later, answered the
@@ -723,14 +729,16 @@ def run_claude(prompt: str, resume_session_id, seat_dir: Path, timeout_seconds: 
     command = [*command_line_prefix.claude_code_headless_run_command_line_prefix_build("dontAsk"),
                "--output-format", "json", "--setting-sources", "user",
                "--json-schema", json.dumps(json_schema),
-               "--allowedTools", GHI_GUIDE_ALLOWED_TOOLS, "--model", GHI_GUIDE_MODEL]
+               "--allowedTools", GHI_GUIDE_ALLOWED_TOOLS, "--model", model or GHI_GUIDE_MODEL]
+    if effort:
+        command += ["--effort", effort]
     if resume_session_id:
         command += ["--resume", resume_session_id]
     # Without this the handoff hook tells the session to hand off at its
     # threshold, and the handoff notice comes back as the answer (2026-09-16).
     # This script reincarnates the session itself: should_recycle.
     environment = {**os.environ,
-                   threshold_hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE: "scripts/ghi-guide-ask.py"}
+                   threshold_hook.REINCARNATION_OWNED_BY_CALLER_VARIABLE: reincarnation_owner}
     try:
         completed = subprocess.run(command, cwd=str(seat_dir), capture_output=True,
                                    text=True, timeout=timeout_seconds, check=False,
