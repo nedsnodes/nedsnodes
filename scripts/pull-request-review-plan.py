@@ -139,7 +139,9 @@ otherwise CLEAN when GitHub reports MERGEABLE, UNKNOWN when GitHub still
 answers UNKNOWN after scripts/branch-conflict-check.py's github_mergeable has
 read it again, and UNREADABLE when gh fails on one of those later reads or the
 head or base branch changed between reads; a failure of the first read refuses
-the whole plan.
+the whole plan. Its merge_into_main_unreadable_cause says which cause gave
+UNREADABLE: git_merge_tree_failed, github_read_failed or
+pull_request_changed_between_reads; it is null for any other result.
 GitHub decides the merge, and git merge-tree follows a rename that GitHub does
 not, so a head git merges cleanly can still conflict on GitHub. GitHub's
 mergeable is read in the call that reads the head, and read again only for an
@@ -284,6 +286,7 @@ GITHUB_PULL_REQUEST_FIELDS = "number,title,url,state,author,headRefOid,baseRefNa
 GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT = {"MERGEABLE": "CLEAN", "CONFLICTING": "CONFLICT", "UNKNOWN": "UNKNOWN"}
 MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD = "merge_into_main_conflict_check_result"
 GIT_MERGE_TREE_FOUND_CONFLICT_FIELD = "git_merge_tree_found_conflict"
+MERGE_INTO_MAIN_UNREADABLE_CAUSE_FIELD = "merge_into_main_unreadable_cause"
 GIT_FULL_HASH_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 REGISTERED_HOOK_PATH_PATTERN = re.compile(r'\$CLAUDE_PROJECT_DIR"?/([^"\s]+)')
@@ -1249,6 +1252,12 @@ def merged_tree_against_origin_main(repository, pull_request, read_mergeable_aga
         "CONFLICT" if merged_tree[GIT_MERGE_TREE_FOUND_CONFLICT_FIELD]
         else "UNREADABLE" if mergeable in (None, branch_conflict_check.GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS)
         else GITHUB_MERGEABLE_TO_MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT[mergeable])
+    merged_tree[MERGE_INTO_MAIN_UNREADABLE_CAUSE_FIELD] = (
+        None if merged_tree[MERGE_INTO_MAIN_CONFLICT_CHECK_RESULT_FIELD] != "UNREADABLE"
+        else "pull_request_changed_between_reads"
+        if mergeable == branch_conflict_check.GITHUB_PULL_REQUEST_CHANGED_BETWEEN_READS
+        else "git_merge_tree_failed" if pull_request["baseRefName"] != "main"
+        else "github_read_failed")
     return merged_tree
 
 
