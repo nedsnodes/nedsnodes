@@ -1853,6 +1853,13 @@ with tempfile.TemporaryDirectory() as tmp:
                                              for l in report.lines)
               and not any("not looked up" in l for l in report.lines),
               "%s %s" % (report.status, report.lines))
+    # gzip's trailer is its last 8 bytes, a CRC and a length, so every entry decodes before the error.
+    Path(written).write_bytes(whole[:-8])
+    report = timeshift("dispositions.md")
+    check("timeshift, real shell: a list missing only its gzip trailer still finds a path listed before the end, "
+          "and says the list was not read to its end",
+          report.status == FOUND and any("could not be read to its end" in l for l in report.lines),
+          "%s %s" % (report.status, report.lines))
 
 # A full path, or a listed one, is resolved inside each snapshot: every FOUND names a file whose real path is under
 # that snapshot, and the bytes recovered are the snapshot's, however the snapshot's own symlinks point.
@@ -2236,7 +2243,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("timeshift, through main: ... and where the snapshot holds a file under each, both are recovered, the one "
           "typed first, and the report names which copy is which",
           report.status == FOUND and texts(report) == ["SNAP-TYPED", "SNAP-TARGET"]
-          and "copied below in this order: %s" % "; ".join(
+          and "copied above in this order: %s" % "; ".join(
               "%s from %s/localhost%s" % (checkout + name, snapshot, checkout + name)
               for name in ("/mirror/x.md", "/other/x.md")) in report.lines,
           "%s %s" % (report.status, report.lines))
@@ -4415,6 +4422,16 @@ with tempfile.TemporaryDirectory() as tmp:
           and any(l.startswith("could NOT copy %s — could not write into %s" % (source, blocked.path))
                   for l in unwritable.lines),
           str(unwritable.lines))
+
+    spellings = finder.SurfaceReport("timeshift", FOUND, [], versions=[
+        finder.FoundVersion("timeshift-s-a.md", "file", str(Path(tmp, "unreadable-a.md")), spelling="/a/notes.md"),
+        finder.FoundVersion("timeshift-s-b.md", "file", str(source), spelling="/b/notes.md")])
+    finder.copy_found_versions(spellings, folder=folder)
+    check("found copies: when the first of two spellings' versions cannot be read, the order line names only the "
+          "copy written, under its own spelling",
+          len(spellings.copied) == 1 and "copied above in this order: /b/notes.md from %s" % source in spellings.lines
+          and not any("/a/notes.md" in line for line in spellings.lines if line.startswith("copied above")),
+          str(spellings.lines))
 
     two = finder.SurfaceReport("git", FOUND, [], versions=[
         finder.FoundVersion("git-aaaaaaaa-x.md", "git", "aaaa:x.md", repo=tmp),
