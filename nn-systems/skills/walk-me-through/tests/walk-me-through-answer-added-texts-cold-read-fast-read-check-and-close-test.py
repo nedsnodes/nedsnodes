@@ -996,6 +996,13 @@ def test_a_pair_mark_word_in_a_code_span_over_two_lines_is_not_refused_and_a_mas
     result = case.run("check", expected_exit=1)
     check("a code span in an image's alternative text masks only itself, so a mark word after it is refused",
           "- line 5: `#new_start_3` has no number or is not alone on its line" in result.stderr, described(result))
+    for name, body in (("a code span in an image's alternative text", "![`#new_start_3`](d.png)\n"),
+                       ("a table cell whose mark an earlier cell's HTML comment repeats",
+                        "| a | b |\n|---|---|\n| <!-- `#new_start_3` --> x | `#new_start_3` |\n")):
+        case = Case(document=marks_document(body))
+        result = case.run("check")
+        check(f"{name}: the mark in a code span is neither read nor refused",
+              result.returncode == 0 and case.calls.read_text() == "", described(result))
 
 
 def test_a_fenced_example_line_with_punctuation_before_a_pair_mark_word_is_not_refused():
@@ -1003,7 +1010,7 @@ def test_a_fenced_example_line_with_punctuation_before_a_pair_mark_word_is_not_r
     result = case.run("check")
     check("a fenced line with other punctuation before a pair mark word is an example",
           result.returncode == 0 and case.calls.read_text() == "", described(result))
-    for opening in ("", "  ", "- ", "1. ", "> - ", "Part 2. ", "> Part 2. "):
+    for opening in ("", "  ", "- ", "1. ", "> - ", "Part 2. ", "> Part 2. ", "Part 1. - ", "Part 1. > - "):
         case = Case(document=marks_document(f"```\n{opening}#new_start_3\n```\n"))
         result = case.run("check", expected_exit=1)
         check(f"a fenced line whose opening is {opening!r} before a pair mark is refused",
