@@ -7,7 +7,8 @@
         [--deleted-folders-log-file FILE] [--proc-filesystem-directory DIR]
 
 Killed tests, finished reviews and head test runs leave folders that nothing else removes, and
-they have filled ned-box's /tmp. This program looks at each entry directly inside three places: the tmp place,
+they have filled ned-box's /tmp. This program looks at each entry directly inside three places, a place being a directory whose
+entries it sweeps: the tmp place,
 --tmp-directory-whose-folders-are-swept, default /tmp; the reviewer scratch place,
 --merge-lane-pull-request-reviewer-scratch-directories-parent-directory,
 default ~/.cache/merge-lane-pull-request-reviewer-scratch-directories; and the head test run place,
@@ -17,11 +18,11 @@ scripts/pull-request-head-test-run.py run by hand, with neither --temporary-dire
 keeps one directory per run; a run given either writes under that directory instead, which is
 not made a place of its own, though a place that holds it, such as /tmp, still sweeps it. The
 head test run place may be absent, as it is until such a run makes it. A directory that two
-options name is swept once, and must exist unless only the head test run place's option names it.
+options name is swept once, with the keep-checks of each place it is, and must exist unless only the head test run place's option names it.
 An entry that is another place is left to that place's own sweep; an entry that holds another place
 that exists is not deleted, and each entry inside it is swept as if it were directly in the place,
 down to the other place. It deletes each entry,
-whatever its name, unless a keep-check below keeps it. It runs once a day on ned-box as the second step of
+whatever its name, unless a keep-check below keeps it. It runs once a day at 07:30 on ned-box as the second step of
 claude-code-temp-folders-of-exited-agent-sessions-delete.py, which runs it when given
 --then-tmp-and-reviewer-scratch-folders-unchanged-a-day-and-unused-delete; that job's entry in
 scheduled-jobs-on-each-machine.json, beside this file, passes it.
@@ -30,27 +31,32 @@ WHAT IS KEPT. An entry is kept when any of these holds:
 - it is a symbolic link or not a directory, or an account other than the one the program runs
   as, nedlern from the cron job, owns it;
 - something in it changed in the last 24 hours: the newest modification time of the folder and
-  of every entry under it, at any depth, is under 24 hours old, or in the future;
+  of every entry under it, at any depth, read without following symbolic links, is under 24 hours
+  old, or in the future;
 - a process uses it: a process of the running account has its working directory, root
   directory, executable, an open file or a file mapped into its memory inside it, or a unix
   socket of any account is bound to a path inside it, as tmux's server socket is in /tmp/tmux-<uid>. The
   process table, --proc-filesystem-directory, default /proc, and its net/unix are read just
   before the deletions; a process that cannot be read, such as another account's or one that
   exited during the reading, is not seen;
-- in the reviewer scratch place, its name is rv followed by a pull request's number, with or
-  without a suffix such as the -r3 of rv1643-r3, and that
+- in the reviewer scratch place, its name is rv followed by a pull request's number, then any
+  other text or none, such as the -r3 of rv1643-r3, or it is inside such a folder, swept there
+  because the folder holds another place, and that
   pull request is neither MERGED nor CLOSED as `gh pr list --state all` lists the repository this
   file is in. When the listing fails, or does not hold the number, the folder is kept and the
   failure reported. A folder there whose name gives no number has no pull request to wait for;
-- in the tmp place, it is claude-<uid>, which the first step of the 07:30 job looks after, since
+- in the tmp place, it is claude-<uid>, <uid> being the running account's numeric user id,
+  which the first step of the same 07:30 job looks after, since
   that step keeps the folders of agent-sessions that can still be resumed.
 
 OUTPUT. Before each deletion, `deleting <folder>` on stdout, flushed, and the line
-`<UTC time><tab>deleting<tab><folder>` appended to the deleted-folders log in the log-store,
+`<UTC time><tab>deleting<tab><folder>`, the time written as ISO 8601 to the second with a Z, appended to the deleted-folders log in the log-store,
 --deleted-folders-log-file, default
 /home/nedlern/nedsnodes-logs/tmp-and-reviewer-scratch-folders-deleted-log/ned-box.txt, so the
-log names every folder a run stopped part way may have deleted; then a summary line on stdout.
---dry-run prints `would delete`, and deletes nothing and writes nothing to the log. No user-alert
+log names every folder a run stopped part way may have deleted; then a summary line on stdout
+with the counts of folders deleted, kept for an open pull request, kept in use, and failures.
+--dry-run prints `would delete`, still prints the summary, and deletes nothing and writes nothing
+to the log. No user-alert
 is written.
 
 Exit status: 0 when done; 1 when anything could not be checked or done: a place, the process
@@ -191,9 +197,11 @@ def pull_request_states(repository: Path) -> dict:
 
 
 def pull_request_number_of(folder: Path, reviewer_scratch_place: Path):
-    if folder.parent != reviewer_scratch_place:
+    # A folder swept inside an entry that holds another place belongs to that entry's pull request.
+    if reviewer_scratch_place not in folder.parents:
         return None
-    named = REVIEWER_SCRATCH_DIRECTORY_PULL_REQUEST_NUMBER.match(folder.name)
+    named = REVIEWER_SCRATCH_DIRECTORY_PULL_REQUEST_NUMBER.match(
+        folder.relative_to(reviewer_scratch_place).parts[0])
     return int(named.group(1)) if named else None
 
 
@@ -213,6 +221,7 @@ def tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
     for place, must_exist in ((tmp_place, True), (reviewer_scratch_place, True), (head_test_run_place, False)):
         place_must_exist[place] = place_must_exist.get(place, False) or must_exist
     for place, must_exist in place_must_exist.items():
+        others = [other for other in place_must_exist if other != place]
         directories = [place]
         while directories:
             directory = directories.pop(0)
@@ -227,7 +236,6 @@ def tmp_and_reviewer_scratch_folders_unchanged_a_day_and_unused_delete(
                 if directory == tmp_place and entry.name == CLAUDE_CODE_TEMP_FOLDER_THE_FIRST_STEP_LOOKS_AFTER:
                     continue
                 path = Path(entry.path)
-                others = [other for other in place_must_exist if other != place]
                 # Another place is left to its own scan, which keeps what is in use there.
                 if path in others:
                     continue
