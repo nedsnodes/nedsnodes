@@ -361,6 +361,10 @@ RESUMED_SUBAGENT_KEY = "resumedAgentId"
 
 # Check a toolUseResult key, not raw text: foreground grep output can contain the launch marker.
 BACKGROUND_TASK_LAUNCH_KEY = "backgroundTaskId"
+# The key as a JSON key: inside a JSON string, such as assistant text or tool output, its quotes
+# are escaped, so a half-written line holding the name only as text is not taken for a launch.
+BACKGROUND_TASK_LAUNCH_KEY_AS_JSON_KEY_PATTERN = re.compile(
+    r'(?<!\\)"' + BACKGROUND_TASK_LAUNCH_KEY + r'"\s*:')
 
 # Claude Code writes no task-notification for a task TaskStop stops; only the TaskStop result,
 # whose toolUseResult carries this key beside task_id, records that the task ended.
@@ -773,7 +777,7 @@ def work_in_flight(transcript_path: str, background_task_wait_seconds=None,
                     # An interim notice queued before a TaskStop can arrive after it.
                     elif not (event.is_interim and event.task_id in stopped_ids):
                         last_notification_is_interim[event.task_id] = event.is_interim
-                if BACKGROUND_TASK_LAUNCH_KEY in line:
+                if BACKGROUND_TASK_LAUNCH_KEY_AS_JSON_KEY_PATTERN.search(line):
                     try:
                         record = json.loads(line)
                     except json.JSONDecodeError as problem:
