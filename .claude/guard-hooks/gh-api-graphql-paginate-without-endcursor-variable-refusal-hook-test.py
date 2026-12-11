@@ -22,6 +22,25 @@ _spec = importlib.util.spec_from_file_location("gh_api_graphql_paginate_refusal"
 hook = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hook)
 
+# The user approved both messages word for word; each line break below is a <br> of the approved text.
+APPROVED_REFUSAL = (
+    "[rule bash-guard-gh-api-graphql-paginate-without-endcursor-variable] Refused: `gh api graphql "
+    "--paginate` advances only a variable named `$endCursor`, and this query asks for `hasNextPage` but "
+    "has no `$endCursor` variable, so whenever there is a second page gh would fetch the first page "
+    "again and again.\n"
+    "If you need only the first page, drop `--paginate`.\n"
+    "Otherwise name the query's cursor variable `$endCursor`, adding one if the query has none, and "
+    "pass it to the paged field as `after: $endCursor`.")
+APPROVED_PARSER_UNAVAILABLE_NEXT_STEP_LINES = (
+    "If this command ran `gh api graphql --paginate` with a query that asks for `hasNextPage` but has "
+    "no `$endCursor` variable, gh may have fetched the first page again and again:\n"
+    "If the command is still running in the background, stop it.\n"
+    "Do not use its output, even if the command ended, such as when `| head -300` cut it short, "
+    "because the output may be the first page repeated.\n"
+    "Run it again without `--paginate` if you need only the first page, or else with the query's "
+    "cursor variable named `$endCursor` and passed to the paged field as `after: $endCursor`.\n"
+    "If the command ran anything else, use its output as it is.")
+
 failures = []
 
 
@@ -40,20 +59,28 @@ def hook_output(payload_text):
     return code, stdout.getvalue().strip()
 
 
-def refused(command, cwd, tool_name="Bash"):
+def refusal_reason(command, cwd, tool_name="Bash"):
+    """Return the deny reason, None when the command is let through, or "<exit N>" on a nonzero exit."""
     code, text = hook_output(json.dumps({"tool_name": tool_name, "cwd": cwd, "tool_input": {"command": command}}))
     if code != 0:
         return f"<exit {code}>"
     if not text:
-        return False
+        return None
     output = json.loads(text)["hookSpecificOutput"]
-    return (output.get("permissionDecision") == "deny"
-            and output.get("permissionDecisionReason") == hook.GH_API_GRAPHQL_PAGINATE_WITHOUT_END_CURSOR_REFUSAL)
+    return output.get("permissionDecisionReason") if output.get("permissionDecision") == "deny" else None
+
+
+def refused(command, cwd, tool_name="Bash"):
+    reason = refusal_reason(command, cwd, tool_name)
+    if reason is not None and reason.startswith("<exit"):
+        return reason
+    return reason == hook.GH_API_GRAPHQL_PAGINATE_WITHOUT_END_CURSOR_REFUSAL
 
 
 QUERY_WITH_C = ("query($c:String){repository(owner:\"nedsnodes\",name:\"nedsnodes\"){pullRequests(states:OPEN,"
                 "first:100,after:$c){pageInfo{hasNextPage endCursor} nodes{number}}}}")
 QUERY_WITH_END_CURSOR = QUERY_WITH_C.replace("$c", "$endCursor")
+QUERY_WITH_C_WITHOUT_HAS_NEXT_PAGE = QUERY_WITH_C.replace("pageInfo{hasNextPage endCursor} ", "")
 
 with tempfile.TemporaryDirectory() as directory:
     Path(directory, "c.graphql").write_text(QUERY_WITH_C, encoding="utf-8")
@@ -79,9 +106,16 @@ with tempfile.TemporaryDirectory() as directory:
     for name, command in REFUSED:
         check(f"refused: {name}", refused(command, directory) is True, command)
 
+    reason = refusal_reason(f"gh api graphql --paginate -f query='{QUERY_WITH_C}'", directory)
+    check("a query that asks for hasNextPage without $endCursor is refused with the approved text",
+          reason == APPROVED_REFUSAL, repr(reason))
+
     ALLOWED = [
         ("a query with $endCursor", f"gh api graphql --paginate -f query='{QUERY_WITH_END_CURSOR}'"),
         ("-F query=@file whose query has $endCursor", "gh api graphql --paginate -F query=@end-cursor.graphql"),
+        ("a one-page query, {viewer{login}}", "gh api graphql --paginate -f query='{viewer{login}}'"),
+        ("a $c query that does not ask for hasNextPage",
+         f"gh api graphql --paginate -f query='{QUERY_WITH_C_WITHOUT_HAS_NEXT_PAGE}'"),
         ("no --paginate", f"gh api graphql -f query='{QUERY_WITH_C}'"),
         ("a REST endpoint with --paginate", "gh api repos/nedsnodes/nedsnodes/pulls --paginate -f state=open"),
         ("graphql only as a field value", f"gh api repos/x/y --paginate -f note=graphql -f query='{QUERY_WITH_C}'"),
@@ -95,7 +129,7 @@ with tempfile.TemporaryDirectory() as directory:
         ("a query from a command substitution", "gh api graphql --paginate -f query=\"$(cat c.graphql)\""),
         ("a query with a shell variable inside it",
          "gh api graphql --paginate -f query=\"query(\\$c:String){repository(owner:\\\"$OWNER\\\")"
-         "{pullRequests(after:\\$c){nodes{number}}}}\""),
+         "{pullRequests(after:\\$c){pageInfo{hasNextPage} nodes{number}}}}\""),
         ("gh api graphql --paginate as text in a grep pattern", "grep -n 'gh api graphql --paginate -f query=x' notes.md"),
         ("an echo of the command", f"echo gh api graphql --paginate -f query='{QUERY_WITH_C}'"),
     ]
@@ -128,6 +162,8 @@ with tempfile.TemporaryDirectory() as directory:
           code == 0 and "permissionDecision" not in output
           and "gh api graphql --paginate guard" in output.get("additionalContext", "")
           and "pip: no network" in output.get("additionalContext", ""), repr(output))
+    check("without the shell parser the hook gives the approved next steps",
+          APPROVED_PARSER_UNAVAILABLE_NEXT_STEP_LINES in output.get("additionalContext", ""), repr(output))
 
     process = subprocess.run(
         [sys.executable, str(HOOK_SCRIPT)],
