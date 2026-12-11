@@ -16,7 +16,11 @@ pinned file per user, as the hooks do. When that install fails, the suite
 prints what the install printed and the command that installs it by hand,
 and fails.
 
-Ruff also checks that the files parse on the project's minimum Python version.
+With `--target-version` set to the project's minimum Python, Ruff also fails
+a file that uses syntax newer than that version, such as an f-string that
+reuses its own quote character. It does not apply every parser rule of that
+version: an f-string whose format specs nest three deep passes here though
+Python 3.11 cannot parse it.
 
 Run: python3 scripts/python-files-pass-selected-ruff-rules-test.py
 """
