@@ -519,7 +519,10 @@ if sys.platform.startswith("linux"):
               and "Run this again with a --log-dir" in result.stderr,
               (result.returncode, result.stderr))
 else:
-    print("SKIP  2 cases: a run with no --log-dir and no TMPDIR uses ~/.cache only on Linux")
+    print("SKIP  [this machine cannot run it] with no --log-dir and TMPDIR unset, the log "
+          "directory is made under ~/.cache: that holds on Linux only")
+    print("SKIP  [this machine cannot run it] when the ~/.cache log directory cannot be made, "
+          "the program exits 2: that directory is used on Linux only")
 
 # --- Off Linux, a run with no --log-dir and no TMPDIR uses the system temp directory ---
 module = load_program_module()
