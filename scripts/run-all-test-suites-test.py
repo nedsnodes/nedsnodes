@@ -4565,15 +4565,26 @@ def run_one_suite_held_to_the_shortened_limits_only_if_named(
 program.run_one_suite = run_one_suite_held_to_the_shortened_limits_only_if_named
 sys.exit(program.main(arguments))
 '''
+# A loaded machine can take the whole shortened limit to start a suite meant to hang, which
+# is then killed before it writes the file its case checks, and so tests nothing: such a run
+# goes again with a longer limit. Any other outcome is the run its case judges.
+HANGING_SUITE_TIMEOUTS_SECONDS_TRIED_IN_TURN_UNTIL_IT_STARTS = (3, 12, 48)
+# Longer than every limit tried, so the suite meant to hang cannot finish before its kill.
+HANGING_SUITE_FIXTURE_SLEEP_SECONDS = 2 * max(
+    HANGING_SUITE_TIMEOUTS_SECONDS_TRIED_IN_TURN_UNTIL_IT_STARTS)
 # Starts a child that would outlive it, writes the child's process id down, then sleeps
 # past its limit. strace -f, when the recorder uses it, waits for the child too, so a run
-# whose kill does not work ends only when the child's 60 s sleep does.
+# whose kill does not work ends only when the child's sleep does; the child then writes
+# child-slept-out, which is how its case tells a kill that worked from one that did not.
 HANGS_WITH_A_CHILD = (
     "import subprocess\n"
-    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "child = subprocess.Popen([sys.executable, '-c', 'import pathlib, sys, time; "
+    f"time.sleep({HANGING_SUITE_FIXTURE_SLEEP_SECONDS}); "
+    "pathlib.Path(sys.argv[1]).write_text(\"\")', "
+    "str(pathlib.Path(os.environ['" + RAN_FILE_VARIABLE + "']).parent / 'child-slept-out')])\n"
     "(pathlib.Path(os.environ['" + RAN_FILE_VARIABLE + "']).parent / 'child.pid')"
     ".write_text(str(child.pid))\n"
-    "time.sleep(20)\n")
+    f"time.sleep({HANGING_SUITE_FIXTURE_SLEEP_SECONDS})\n")
 
 
 def process_gone_within(pid, seconds):
@@ -4593,29 +4604,29 @@ def process_gone_within(pid, seconds):
     return False
 
 
-# A loaded machine can take the whole shortened limit to start a suite meant to hang, which
-# is then killed before it writes the file its case checks, and so tests nothing: such a run
-# goes again with a longer limit. Any other outcome is the run its case judges.
-HANGING_SUITE_CASE_LIMITS_SECONDS = (3, 12, 48)
-
-
-def run_until_the_hanging_suite_started(root, suite, started_files, run_with_limit,
-                                        limits=HANGING_SUITE_CASE_LIMITS_SECONDS):
+def run_until_the_hanging_suite_started(
+        root, suite, started_files, run_with_limit,
+        limits=HANGING_SUITE_TIMEOUTS_SECONDS_TRIED_IN_TURN_UNTIL_IT_STARTS):
     """(the last run's result, the limits tried): runs again with the next limit only while
-    the runner reports suite TIMEOUT and the suite has written none of started_files."""
+    the run's one failure is suite's TIMEOUT and the suite has written none of
+    started_files."""
     tried = []
     for limit in limits:
         for left_by_an_earlier_run in (*started_files, "ran.txt"):
             (root / left_by_an_earlier_run).unlink(missing_ok=True)
         tried.append(limit)
         result = run_with_limit(limit)
-        if (f"FAIL {suite} TIMEOUT" not in result.stdout
+        failed_suites = {line.split()[1] for line in lines(result.stdout)
+                         if line.startswith("FAIL ") and len(line.split()) > 1}
+        if (result.returncode != 1 or failed_suites != {suite}
+                or f"FAIL {suite} TIMEOUT" not in result.stdout
                 or any((root / name).exists() for name in started_files)):
             break
     return result, tried
 
 
-def shortened_limits_run(root, limit, environment_extra=None):
+def run_runner_with_given_timeout_for_suites_with_no_passing_recording(
+        root, limit, environment_extra=None):
     return run(root, "-j", "1", driver=TIME_LIMITS_SHORTENED_DRIVER, environment_extra={
         **(environment_extra or {}), SHORTENED_LIMIT_WITHOUT_PASSING_RECORDING_VARIABLE: str(limit)})
 
@@ -4627,13 +4638,42 @@ with tempfile.TemporaryDirectory() as scratch:
     def suite_started_late(limit):
         if next(starts_on_the_second_run):
             (root / "child.pid").write_text("1")
-        return types.SimpleNamespace(stdout=f"FAIL hangs-test.py TIMEOUT after {limit}s\n")
+        return types.SimpleNamespace(stdout=f"FAIL hangs-test.py TIMEOUT after {limit}s\n",
+                                     returncode=1)
 
     result, tried = run_until_the_hanging_suite_started(
         root, "hangs-test.py", ("child.pid",), suite_started_late)
     check("a suite meant to hang that is killed before it starts is run again with a longer "
           "limit, and the first run that started it is the one judged",
           tried == [3, 12] and "after 12s" in result.stdout, (result, tried))
+
+    starts_on_the_third_run = iter([False, False, True])
+
+    def suite_started_on_the_last_limit(limit):
+        if next(starts_on_the_third_run):
+            (root / "child.pid").write_text("1")
+        return types.SimpleNamespace(stdout=f"FAIL hangs-test.py TIMEOUT after {limit}s\n",
+                                     returncode=1)
+
+    result, tried = run_until_the_hanging_suite_started(
+        root, "hangs-test.py", ("child.pid",), suite_started_on_the_last_limit)
+    check("a suite meant to hang that starts only under the last limit is judged on that run, "
+          "and its fixture sleeps past that limit, so it cannot finish before it is killed",
+          tried == list(HANGING_SUITE_TIMEOUTS_SECONDS_TRIED_IN_TURN_UNTIL_IT_STARTS)
+          and f"after {tried[-1]}s" in result.stdout
+          and HANGING_SUITE_FIXTURE_SLEEP_SECONDS > tried[-1],
+          (result, tried, HANGING_SUITE_FIXTURE_SLEEP_SECONDS))
+
+    def another_suite_failed_too(limit):
+        return types.SimpleNamespace(
+            stdout=f"FAIL hangs-test.py TIMEOUT after {limit}s\nFAIL quick-test.py exit 125\n",
+            returncode=1)
+
+    result, tried = run_until_the_hanging_suite_started(
+        root, "hangs-test.py", ("child.pid",), another_suite_failed_too)
+    check("a first run in which another suite failed beside the TIMEOUT is not run again, so "
+          "its case judges it and reports the other failure",
+          tried == [3] and "FAIL quick-test.py exit 125" in result.stdout, (result, tried))
 
     def runner_fails_to_launch(limit):
         return types.SimpleNamespace(stdout="", returncode=2)
@@ -4648,14 +4688,10 @@ with tempfile.TemporaryDirectory() as scratch:
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
     make_repo(root, {"hangs-test.py": HANGS_WITH_A_CHILD, "quick-test.py": PASSES})
-    last_started = []
-
-    def hangs_run(limit):
-        last_started[:] = [time.monotonic()]
-        return shortened_limits_run(root, limit)
-
     first, tried = run_until_the_hanging_suite_started(
-        root, "hangs-test.py", ("child.pid",), hangs_run)
+        root, "hangs-test.py", ("child.pid",),
+        lambda limit: run_runner_with_given_timeout_for_suites_with_no_passing_recording(
+            root, limit))
     check("a suite past its limit, with no passing recording, is reported FAIL with TIMEOUT "
           "and the limit for no passing recording, and the run exits 1",
           first.returncode == 1 and any(
@@ -4666,10 +4702,10 @@ with tempfile.TemporaryDirectory() as scratch:
     child_pid_file = root / "child.pid"
     child_pid = int(child_pid_file.read_text()) if child_pid_file.exists() else None
     gone = child_pid is not None and process_gone_within(child_pid, 10)
+    slept_out = (root / "child-slept-out").exists()
     check("the child process a timed-out suite started is killed with it, before its own "
-          "60 s sleep ends",
-          gone and time.monotonic() - last_started[0] < 45,
-          (tried, child_pid, gone, time.monotonic() - last_started[0]))
+          "sleep ends",
+          gone and not slept_out, (tried, child_pid, gone, slept_out))
     check("the suite after a timed-out one still runs, under its own limit, and passes",
           ran_in_starting_order(root) == ["hangs-test.py", "quick-test.py"]
           and any(line.startswith("PASS quick-test.py") for line in lines(first.stdout)),
@@ -4927,7 +4963,8 @@ if linux_only_cases_run_here("a kill that reaches a suite's grandchild in a sess
         make_repo(root, {"grandchild-test.py": STARTS_A_GRANDCHILD_IN_A_SESSION_OF_ITS_OWN})
         timed_out, _ = run_until_the_hanging_suite_started(
             root, "grandchild-test.py", ("grandchild.pid", "outlived-its-tmpdir"),
-            lambda limit: shortened_limits_run(root, limit, test_identity))
+            lambda limit: run_runner_with_given_timeout_for_suites_with_no_passing_recording(
+                root, limit, test_identity))
         killed_first, seen = grandchild_killed_before_its_tmpdir_was_removed(root)
         check("a suite past its limit has its grandchild in a session of its own killed, and "
               "ended, before the suite's TMPDIR is removed",
