@@ -49,8 +49,8 @@ A REPLY THAT MAY FOLLOW A DISCUSSION THAT FOUND A BETTER WAY. While an item
 waits, the text carries
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE,
 which tells the agent to act on it only if the discussion of the waiting item
-found a better way than its recommendation, its alternative or an idea the
-item does not name, and then holds the walk-me-through skill's sentence on
+found a better way than its recommendation, whether its alternative or an
+idea the item does not name, and then holds the walk-me-through skill's sentence on
 rewriting the item in the walk-document, word for word: its recommendation,
 alternative, heading, `#case_against` and `#new` and `#new_if_d` lines. A
 means approve the recommendation and D disapprove it, as the skill defines
