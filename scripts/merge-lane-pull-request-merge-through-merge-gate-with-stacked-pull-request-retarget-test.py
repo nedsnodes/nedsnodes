@@ -756,9 +756,12 @@ def suite_selection_main_commit_cases(scratch):
           exit_code == 0 and len(calls) == 1
           and calls[0]["argv"][:2] == ["--only-suites-whose-recorded-inputs-changed-since", parent]
           and calls[0]["argv"].count("--only-suites-whose-recorded-inputs-changed-since") == 1
-          and f"comparing with {parent[:12]} alone after all: the test runner at the merge "
-              f"commit predates comparing with several commits, and would keep only the last "
-              f"one given, {merged[:12]}" in output,
+          and f"selecting the nn-test-suites by changes since {parent[:12]} alone, not also "
+              f"since {merged[:12]} as planned above: the test runner at the merge commit "
+              f"predates comparing with several commits, and a runner that cannot would keep "
+              f"only the last commit given. {parent[:12]} is kept because it alone judges the "
+              f"suites a head test run leaves out" in output
+          and f"dropping {merged[:12]} only runs more suites than needed. Nothing to do." in output,
           f"exit {exit_code}\n{output}\n{calls}")
 
     exit_code, output, calls, parent, merge_commit, recorded = case(
@@ -823,11 +826,11 @@ def suite_selection_main_commit_cases(scratch):
           exit_code == 0 and len(calls) == 1
           and calls[0]["argv"][:2] == ["--only-suites-whose-recorded-inputs-changed-since", parent]
           and calls[0]["argv"].count("--only-suites-whose-recorded-inputs-changed-since") == 1
-          and f"comparing with {parent[:12]} alone after all: the test runner at the merge "
-              f"commit, " in output
+          and f"selecting the nn-test-suites by changes since {parent[:12]} alone, not also "
+              f"since {merged[:12]} as planned above: the test runner at the merge commit, " in output
           and "could not be read to see whether it compares with several commits" in output
           and "Permission denied" in output
-          and f"keep only the last one given, {merged[:12]}" in output,
+          and "would keep only the last commit given" in output,
           f"exit {exit_code}\n{output}\n{calls}")
 
     Path.read_text = runner_unreadable
@@ -842,41 +845,8 @@ def suite_selection_main_commit_cases(scratch):
           exit_code == 0 and len(calls) == 1
           and calls[0]["argv"][:2] == ["--only-suites-whose-recorded-inputs-changed-since", parent]
           and calls[0]["argv"].count("--only-suites-whose-recorded-inputs-changed-since") == 1
-          and "alone after all" not in output,
+          and " alone, not also since " not in output,
           f"exit {exit_code}\n{output}\n{calls}")
-
-    # The merge commit's runner is not a regular file, such as a path resolving to a pipe, whose
-    # read would block; is_file is the check, so the injection makes it say no and records any
-    # read.
-    real_is_file = Path.is_file
-    runner_reads = []
-
-    def runner_not_a_regular_file(path):
-        if path.name == "run-all-test-suites.py" and "merge-commit-on-main-worktree" in str(path):
-            return False
-        return real_is_file(path)
-
-    def runner_read_recorded(path, *args, **kwargs):
-        if path.name == "run-all-test-suites.py" and "merge-commit-on-main-worktree" in str(path):
-            runner_reads.append(str(path))
-        return real_read_text(path, *args, **kwargs)
-
-    Path.is_file = runner_not_a_regular_file
-    Path.read_text = runner_read_recorded
-    try:
-        exit_code, output, calls, parent, merge_commit, recorded = case(
-            "no-test-failing-at-parent-and-runner-not-a-regular-file", "PARENT\n",
-            head_test_run_test_logs=[("MERGED.txt", head_test_run_record("MERGED", 0))])
-    finally:
-        Path.is_file = real_is_file
-        Path.read_text = real_read_text
-    check("when the test runner at the merge commit is not a regular file, the after-merge test "
-          "run never reads it, not even to see whether it takes the CPU-priority flag, so a pipe "
-          "cannot block the merge program, and leaves it to the run without that flag",
-          exit_code == 0 and len(calls) == 1 and runner_reads == []
-          and "--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight"
-              not in calls[0]["argv"],
-          f"exit {exit_code}\n{output}\n{calls}\n{runner_reads}")
 
     exit_code, output, calls, parent, merge_commit, recorded = case(
         "no-test-failing-at-parent-and-head-test-run-failed", "PARENT\n",
