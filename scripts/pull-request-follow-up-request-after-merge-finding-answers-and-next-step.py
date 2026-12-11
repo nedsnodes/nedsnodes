@@ -459,7 +459,7 @@ def read_text_if_present(path):
 def write_text(path, text):
     """Write text to path whole, or leave the file already there as it was."""
     try:
-        put_back.saved_copy_put_back_at_path(text.encode(), path)
+        put_back.saved_copy_put_back_at_path(text.encode(), path, follow_symlink=True)
     except OSError as error:
         raise StepFailed(f"could not write {path}: {error}") from None
 

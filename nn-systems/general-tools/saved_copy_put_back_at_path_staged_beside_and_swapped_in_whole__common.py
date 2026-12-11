@@ -5,12 +5,11 @@ saved_copy_put_back_at_path writes the copy to a temporary file beside the
 file it replaces and swaps it in with os.replace, so a write that fails partway
 leaves the file already there as it was. It creates missing parent
 directories and keeps the permission bits of the file it replaces. When the
-path is a symlink, the file the symlink points to is replaced and the symlink
-is kept, unless the caller passes follow_symlink=False, which replaces the
-symlink itself with a regular file. A symlink that points to itself, directly
-or through other symlinks, is replaced, not kept, either way. With the
-default, a symlink that points to a path under itself raises OSError and is
-left as it was.
+path is a symlink, follow_symlink=True replaces the file the symlink points to
+and keeps the symlink, and follow_symlink=False replaces the symlink itself
+with a regular file. A symlink that points to itself, directly or through
+other symlinks, is replaced, not kept, either way. With follow_symlink=True, a symlink that points to a path
+under itself raises OSError and is left as it was.
 
 It refuses:
 - a copy that is the file at the path, through a symlink or a hard link too,
@@ -47,11 +46,12 @@ class SavedCopyPutBackFailedWithStagedFileLeftBehind(OSError):
         self.staged = staged
 
 
-def saved_copy_put_back_at_path(saved_copy, path, follow_symlink=True):
+def saved_copy_put_back_at_path(saved_copy, path, *, follow_symlink):
     """Write saved_copy, given as bytes or as the path of a file, to path.
 
-    With follow_symlink=False, a symlink at path is itself replaced, and the
-    file it points to is left as it was.
+    follow_symlink has no default, so each caller chooses what a symlink at
+    path means: with True, the file it points to is replaced; with False, the
+    symlink is itself replaced, and the file it points to is left as it was.
 
     Raise OSError when it cannot, with any file already at path left as it was:
     shutil.SameFileError when saved_copy is the file at path, PermissionError
