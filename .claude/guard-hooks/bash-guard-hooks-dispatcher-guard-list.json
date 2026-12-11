@@ -11,6 +11,7 @@
     {"path": "nn-systems/general-tools/claude-code-bash-git-push-of-markdown-change-citation-checks-reminder-hook.py", "timeout_seconds": 30},
     {"path": ".claude/guard-hooks/ghi-md-whole-file-replacement-soft-block.py", "timeout_seconds": 30},
     {"path": ".claude/guard-hooks/handoff-deferral-cold-read-full-run-launch-refusal-hook.py", "timeout_seconds": 30},
+    {"path": ".claude/guard-hooks/subagent-and-background-command-description-without-task-or-walk-item-opening-refusal-hook.py", "timeout_seconds": 30},
     {"path": ".claude/guard-hooks/git-worktree-remove-cold-read-record-and-sanity-check-record-ship-to-log-store-first-guard-hook.py", "timeout_seconds": 300}
   ]
 }
