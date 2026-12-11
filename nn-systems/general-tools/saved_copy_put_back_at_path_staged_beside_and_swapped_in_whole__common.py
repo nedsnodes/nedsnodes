@@ -76,10 +76,11 @@ def saved_copy_put_back_at_path(saved_copy, path, follow_symlink=True):
                 "nothing was put back and %s was left as it was; to put back a different version, give the "
                 "path of a saved copy that is a separate file" % (saved_copy, path, path))
         if exists and not os.access(target, os.W_OK):
-            raise PermissionError("%s is read-only, so nothing was put back and it was left as it was; if it "
-                                  "should be replaced, run chmod u+w %s, then the same command again, then "
-                                  "chmod u-w %s to make it read-only again"
-                                  % (path, shlex.quote(os.fspath(target)), shlex.quote(os.fspath(target))))
+            quoted = shlex.quote(os.fsdecode(target))
+            raise PermissionError("%s is read-only, so nothing was put back and it was left as it was. If it "
+                                  "should be replaced, run the first command below, then the same command "
+                                  "again, then the second command below to make it read-only again:\n"
+                                  "chmod u+w %s\nchmod u-w %s" % (os.fsdecode(path), quoted, quoted))
         directory = os.path.dirname(target) or "."
         os.makedirs(directory, exist_ok=True)
         staged = os.path.join(directory, STAGED_FILE_PREFIX + secrets.token_hex(4))
