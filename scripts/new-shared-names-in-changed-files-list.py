@@ -18,6 +18,7 @@ import ast
 import hashlib
 import importlib.util
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -98,14 +99,28 @@ def git(arguments, checkout: Path, allowed_exit_codes=(0,)) -> str:
     return finished.stdout
 
 
-def changed_files(checkout: Path, merge_base: str):
+def changed_files(checkout: Path, merge_base: str, unchecked):
+    """Return the changed paths the working tree holds as regular files; record in unchecked each path
+    whose status could not be read."""
     committed = git(["diff", "-z", "--name-only", "--diff-filter=AMR", merge_base, "HEAD"], checkout)
     uncommitted = git(["diff", "-z", "--name-only", "--diff-filter=AMR", "HEAD"], checkout)
     untracked = git(["ls-files", "-z", "--others", "--exclude-standard"], checkout)
     names = set()
     for listing in (committed, uncommitted, untracked):
         names.update(git_output.nul_separated_fields(listing))
-    return sorted(path for path in names if (checkout / path).is_file())
+    paths = []
+    for path in sorted(names):
+        # Path.is_file() answers False for a path whose status cannot be read, which would hide it.
+        try:
+            mode = (checkout / path).stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as error:
+            unchecked[path] = str(error)
+            continue
+        if stat.S_ISREG(mode):
+            paths.append(path)
+    return paths
 
 
 def main_token_set(checkout: Path, main_commit: str):
@@ -183,15 +198,16 @@ def glossary_terms(text: str):
 
 
 def naming_reference_text(checkout, path, unchecked):
+    """Return path's text, or "" when it is missing. A read failure goes in unchecked, or is raised when
+    unchecked is None."""
     try:
         return (checkout / path).read_text()
     except FileNotFoundError:
         return ""
     except (OSError, UnicodeDecodeError) as error:
-        if unchecked is not None:
-            unchecked[path] = str(error)
-        elif isinstance(error, UnicodeDecodeError):
+        if unchecked is None:
             raise
+        unchecked[path] = str(error)
         return ""
 
 
@@ -301,7 +317,7 @@ def new_shared_names(checkout: Path, already_reported=frozenset(), file_cache=No
     known_terms = every_glossary_term(checkout, collector)
     exempt_phrases = ordinary_hyphenated_words(checkout, collector)
     filters_incomplete = bool(collector)
-    paths = changed_files(checkout, merge_base)
+    paths = changed_files(checkout, merge_base, collector)
 
     found = []
     candidates = []
