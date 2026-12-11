@@ -1130,6 +1130,23 @@ check("git records the last date it HELD the file, not the last date it modified
       "got %r; 2026-08-12 is the modification date, and a backup candidate chosen from it is one snapshot too old"
       % getattr(report, "newest_date_held", None))
 
+# git holds no x.md, only an unrelated docs/x.md that matches by its last component. The git report keeps it, but
+# its date says nothing of x.md, so none is handed to Time Machine.
+git_suffix_only = FakeRunner([
+    ("rev-parse --git-dir", (0, ".git\n", "")),
+    ("rev-parse --show-toplevel", top_level_is_the_directory_given),
+    ("log --all --full-history -1 --format=%H", (0, "\n", "")),
+    ("--name-only", (0, "docs/x.md\0", "")),
+    ("log --all --full-history --format=%H|%P|%ct|%ad|%s",
+     (0, "feedface|00000000|1786536000|2026-07-20|write docs/x.md\n", "")),
+    ("ls-tree -z feedface ", tree_holds_the_path),
+])
+report = finder.search_git("x.md", "/repo", git_suffix_only)
+check("git reports a path matched only by its last components, but records no date for it",
+      report.status == FOUND and git_sources(report) == ["feedface:docs/x.md"]
+      and getattr(report, "newest_date_held", "unset") is None,
+      "%s %s %r" % (report.status, git_sources(report), getattr(report, "newest_date_held", "unset")))
+
 git_log_fails = FakeRunner([
     ("rev-parse --git-dir", (0, ".git\n", "")),
     ("rev-parse --show-toplevel", top_level_is_the_directory_given),
@@ -2230,7 +2247,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "Timeshift searches the spelling as written",
           "mirror/x.md runs through a symlink, so this run searches other/x.md, where the symlink leads now. A copy "
           "saved before the symlink was made, under mirror/x.md, is searched only by Timeshift: git and the git "
-          "reflog search the path as typed with its symlinks unread, and this run skips both." in printed, printed)
+          "reflog search the path as typed, without following its symlinks, and this run skips both." in printed, printed)
     held_at(checkout + "/mirror/x.md", "SNAP-TYPED")
     report, _ = through_main(checkout + "/mirror/x.md", on_ned_box=True)
     check("timeshift, through main: ... and where the snapshot holds a file under each, both are recovered, the one "
@@ -3076,15 +3093,13 @@ check("it says plainly that this is a wall and not an empty result",
       any("not an empty result" in l for l in report.lines), str(report.lines))
 check("it hands over the exact sudo command to run",
       any("mount_apfs" in c and "-o ro" in c for c in report.recovery), str(report.recovery))
-# The range line legitimately names the newest snapshot on the disk; it is the
-# CANDIDATE that must be the newest one at or before the date git last held the
-# file, since anything after the deletion will not have it.
-candidate_lines = [l for l in report.lines if l.startswith("best candidate")]
-check("the candidate snapshot is the newest one at or before the deletion date",
-      len(candidate_lines) == 1 and "2026-08-13" in candidate_lines[0],
+# The range line legitimately names the newest snapshot on the disk; the snapshot
+# offered first is the newest one at or before the date git last held the file.
+check("the first snapshot not searched is the newest one at or before git's date",
+      "first snapshot not searched: com.apple.TimeMachine.2026-08-13-183101.backup" in report.lines,
       str(report.lines))
-check("with a git date, the alternative offered is the next NEWER snapshot",
-      any(l.startswith("next to try if it predates the file") and "2026-08-15" in l for l in report.lines),
+check("with a git date, the next to try is the next in the search's order, the next older one before any newer",
+      "next to try, in the same order: com.apple.TimeMachine.2026-08-12-202035.backup" in report.lines,
       str(report.lines))
 
 report = finder.search_time_machine("a/b.md", newest_date_held="2026-08-14", runner=FakeRunner([
@@ -3105,11 +3120,10 @@ tm_no_date = FakeRunner([
     ("sudo -n mount_apfs", (1, "", "sudo: a password is required\n")),
 ])
 undated = finder.search_time_machine("a/b.md", newest_date_held=None, runner=tm_no_date)
-check("with no git date, the report admits the candidate may postdate the deletion",
-      any("POSTDATE" in l for l in undated.lines), str(undated.lines))
-check("with no git date, the alternative offered is the next OLDER snapshot",
-      any(l.startswith("next to try if it postdates the deletion") and "2026-08-13" in l
-          for l in undated.lines),
+check("with no git date, the report admits the newest snapshot may postdate the deletion",
+      any("may postdate the deletion" in l for l in undated.lines), str(undated.lines))
+check("with no git date, the next to try is the next OLDER snapshot",
+      "next to try, in the same order: com.apple.TimeMachine.2026-08-13-183101.backup" in undated.lines,
       str(undated.lines))
 check("the device node comes from the volume name at runtime, never a remembered one",
       any("diskutil info" in c for c in tm_no_password.calls))
@@ -3339,6 +3353,68 @@ check("git's date Aug 10, snapshots of Aug 9 and Aug 12, the copy only in Aug 12
       and [c.split()[-3] for c in tm_codex_newer_copy.calls if "mount_apfs" in c]
       == ["com.apple.TimeMachine.2026-08-09-101500.backup", "com.apple.TimeMachine.2026-08-12-101500.backup"],
       "%s %s %s" % (report.status, report.lines, tm_codex_newer_copy.calls))
+
+# With every snapshot newer than git's date, the newer ones still go oldest first, as the docstring says; a snapshot
+# whose name holds no date goes last, not first.
+ordered, order_line = finder._time_machine_candidates(
+    ["com.apple.TimeMachine.2026-08-25-101500.backup", "com.apple.TimeMachine.2026-08-11-101500.backup",
+     "undated.backup"], "2026-08-10")
+check("with every snapshot newer than git's date, they go oldest first, and one with no date in its name goes last",
+      ordered == ["com.apple.TimeMachine.2026-08-11-101500.backup", "com.apple.TimeMachine.2026-08-25-101500.backup",
+                  "undated.backup"] and "2026-08-10" in order_line,
+      "%s %s" % (ordered, order_line))
+ordered, _ = finder._time_machine_candidates(
+    ["undated.backup", "com.apple.TimeMachine.2026-08-09-101500.backup"], "2026-08-10")
+check("... and a snapshot whose date cannot be read from its name never counts as one before git's date",
+      ordered == ["com.apple.TimeMachine.2026-08-09-101500.backup", "undated.backup"], str(ordered))
+
+# git's date Aug 10, the copy in Aug 9, and sudo refusing the Aug 12 mount for want of a password, as when a warm
+# credential runs out partway through the run.
+def late_refusal(argv):
+    if "com.apple.TimeMachine.2026-08-12-101500.backup" in argv:
+        return 1, "", "sudo: a password is required\n"
+    return 0, "", ""
+
+
+tm_late_refusal = FakeRunner([
+    ("tmutil destinationinfo", DESTINATION_INFO),
+    ("diskutil info", DISKUTIL_MOUNTED),
+    ("diskutil apfs listSnapshots", (0, "|   Name:        com.apple.TimeMachine.2026-08-09-101500.backup\n"
+                                        "|   Name:        com.apple.TimeMachine.2026-08-12-101500.backup\n"
+                                        "|   Name:        com.apple.TimeMachine.2026-08-14-101500.backup\n", "")),
+    ("sudo -n true", (0, "", "")),
+    ("diskutil unmount", (0, "", "")),
+    TM_LAID_OUT,
+    ("sudo -n mount_apfs", late_refusal),
+    ("test -e " + TM_MOUNT + "/2026-08-09-101500.backup/Data/Users/el/elsewhere/x.md", (0, "", "")),
+    ("test -e", (1, "", "")),
+])
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-10", runner=tm_late_refusal)
+check("a password refusal after a hit keeps the hit and its copy command, and lists the later snapshots as not searched",
+      report.status == FOUND and any("2026-08-09-101500.backup holds" in l for l in report.lines)
+      and any("mount_apfs" in c and "2026-08-09-101500" in c for c in report.recovery)
+      and any("could not search com.apple.TimeMachine.2026-08-12-101500.backup" in l and "password" in l
+              for l in report.lines)
+      and any("could not search com.apple.TimeMachine.2026-08-14-101500.backup" in l for l in report.lines),
+      "%s %s %s" % (report.status, report.lines, report.recovery))
+check("... and no snapshot is mounted after the refusal",
+      [c.split()[-3] for c in tm_late_refusal.calls if "mount_apfs" in c]
+      == ["com.apple.TimeMachine.2026-08-09-101500.backup", "com.apple.TimeMachine.2026-08-12-101500.backup"],
+      str(tm_late_refusal.calls))
+
+# The same refusal after a miss: the wall names the refused snapshot, not the one already searched, and its next to
+# try is the next in the search's order.
+tm_late_refusal_after_miss = FakeRunner([(needle, answer) for needle, answer in tm_late_refusal.table
+                                         if not needle.startswith("test -e " + TM_MOUNT)])
+report = finder.search_time_machine("/Users/el/elsewhere/x.md", newest_date_held="2026-08-10",
+                                    runner=tm_late_refusal_after_miss)
+check("a password refusal after a miss is the wall, naming the refused snapshot and the one searched before it",
+      report.status == UNAVAILABLE and any("this is a real wall" in l for l in report.lines)
+      and "first snapshot not searched: com.apple.TimeMachine.2026-08-12-101500.backup" in report.lines
+      and "next to try, in the same order: com.apple.TimeMachine.2026-08-14-101500.backup" in report.lines
+      and any(l.startswith("searched com.apple.TimeMachine.2026-08-09-101500.backup") for l in report.lines)
+      and any("2026-08-12-101500" in c for c in report.recovery),
+      "%s %s %s" % (report.status, report.lines, report.recovery))
 
 tm_find_fails = FakeRunner(WARM + [
     ("sudo -n mount_apfs", (0, "", "")),
@@ -4214,8 +4290,8 @@ with tempfile.TemporaryDirectory() as tmp:
                                 if name == "search_timeshift" else ["real-a/b.md"])
                   for name, spellings in searched_by.items()), repr(searched_by))
     check("... and the run's line says only git and the git reflog search the spelling as written",
-          "./a/b.md runs through a symlink, so every history this run searches looks for real-a/b.md, where the "
-          "symlink leads now, and git and the git reflog then also search a/b.md, the path as typed with its symlinks unread" in text, text)
+          "./a/b.md runs through a symlink, so every history this run searches, meaning each backup or record of past versions, looks for real-a/b.md, where the "
+          "symlink leads now, and git and the git reflog then also search a/b.md, the path as typed, without following its symlinks" in text, text)
 
 with tempfile.TemporaryDirectory() as tmp:
     repo = git_fixture_repo(tmp)
@@ -5188,7 +5264,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "says the spelling as written is not searched, and why",
           "./link/s.md runs through a symlink, so this run searches %s, where the symlink leads now. A copy "
           "saved before the symlink was made, under %s, is not searched: git and the git reflog search "
-          "the path as typed with its symlinks unread only when it is inside --repo %s."
+          "the path as typed, without following its symlinks only when it is inside --repo %s."
           % (os.path.join(cwd_seen, "real", "inner", "s.md"), os.path.join(cwd_seen, "link", "s.md"), repo)
           in through_link and through_link.count("Searching every history the Mac and ned-box keep for: ") == 1,
           "exit=%s\n%s\n%s" % (code, through_link, errors))
@@ -5345,13 +5421,13 @@ with tempfile.TemporaryDirectory() as tmp:
           and both_skipped.count("Searching every history the Mac and ned-box keep for: ") == 1
           and "./a/b.md runs through a symlink, so this run searches real-a/b.md, where the symlink leads now. "
               "A copy saved before the symlink was made, under a/b.md, is not searched: git and the git "
-              "reflog search the path as typed with its symlinks unread, and this run skips both." in both_skipped
+              "reflog search the path as typed, without following its symlinks, and this run skips both." in both_skipped
           and not any(l.startswith("git") for l in both_skipped.splitlines()),
           "exit=%s\n%s" % (code, both_skipped))
     code, reflog_skipped = main_through_symlink_with_other_surfaces_recorded(
         repo, ["./a/b.md", "--repo", ".", "--skip", "reflog", "--skip", "box"])
     check("... and with only the git reflog skipped, the line names git alone, and the as-written pass runs git",
-          "and git then also searches a/b.md, the path as typed with its symlinks unread" in reflog_skipped
+          "and git then also searches a/b.md, the path as typed, without following its symlinks" in reflog_skipped
           and not any(l.startswith("git reflog") for l in reflog_skipped.splitlines())
           and sum(1 for l in reflog_skipped.splitlines() if l.startswith("git ")) == 2 and code == 0,
           "exit=%s\n%s" % (code, reflog_skipped))
@@ -5427,7 +5503,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "is not searched, and searches once",
           "%s runs through a symlink, so this run searches real-a/b.md, where the symlink leads now. A copy "
           "saved before the symlink was made, under %s, is not searched: git and the git reflog search "
-          "the path as typed with its symlinks unread only when it is inside --repo ." % (given, given) in text
+          "the path as typed, without following its symlinks only when it is inside --repo ." % (given, given) in text
           and text.count("Searching every history the Mac and ned-box keep for: ") == 1,
           "exit=%s\n%s" % (code, text))
 
@@ -5480,20 +5556,20 @@ with tempfile.TemporaryDirectory() as tmp:
     _, text = main_through_symlink_with_other_surfaces_recorded(repo, [typed, "--repo", "."] + skip_git, given)
     check("search for a full path through a symlink with git and the git reflog skipped says only Timeshift searches "
           "the spelling as written", given["search_timeshift"] == [typed, led]
-          and "under a/b.md, is searched only by Timeshift: git and the git reflog search the path as typed with its symlinks unread, "
+          and "under a/b.md, is searched only by Timeshift: git and the git reflog search the path as typed, without following its symlinks, "
               "and this run skips both." in text, "%s\n%s" % (given, text))
     given = {}
     _, text = main_through_symlink_with_other_surfaces_recorded(repo, ["./a/b.md", "--repo", "."] + skip_git, given)
     check("... and for ./a/b.md, which Timeshift is not given as written, says it is not searched",
           given["search_timeshift"] == [led] and "under a/b.md, is not searched: git and the git reflog search the "
-          "path as typed with its symlinks unread, and this run skips both." in text, "%s\n%s" % (given, text))
+          "path as typed, without following its symlinks, and this run skips both." in text, "%s\n%s" % (given, text))
 
     outside = os.path.join(tmp, "out-link", "b.md")
     given = {}
     _, text = main_through_symlink_with_other_surfaces_recorded(repo, [outside, "--repo", "."], given)
     check("search for a full path outside --repo through a symlink into it says only Timeshift searches the spelling "
           "as written", given["search_timeshift"] == [outside, led]
-          and "under %s, is searched only by Timeshift: git and the git reflog search the path as typed with its symlinks unread only "
+          and "under %s, is searched only by Timeshift: git and the git reflog search the path as typed, without following its symlinks only "
               "when it is inside --repo ." % outside in text, "%s\n%s" % (given, text))
 
     given = {}
@@ -5575,9 +5651,10 @@ with tempfile.TemporaryDirectory() as tmp:
     home = os.path.dirname(repo)
 
     def leaves_repo_line(given, searchers, wanted, where, repo_named="."):
-        return ("%s runs through a symlink that leads outside --repo %s, so %s %s out/x.md, the path as typed "
-                "with its symlinks unread, under which a commit made before the symlink holds the file, and every "
-                "other history this run searches looks for %s, %s. A copy saved before the symlink was made is searched only by %s."
+        return ("%s runs through a symlink that leads outside --repo %s, so %s %s out/x.md, the path as typed, "
+                "without following its symlinks, under which a commit from before the symlink was made holds the "
+                "file, and every other history this run searches, meaning each backup or record of past versions, "
+                "looks for %s, %s. A copy saved before the symlink was made is searched only by %s."
                 % (given, repo_named, searchers, "search" if " and " in searchers else "searches", wanted, where,
                    searchers))
 
@@ -5588,6 +5665,10 @@ with tempfile.TemporaryDirectory() as tmp:
               "the other surfaces %s, %s" % (given, wanted, where),
               leaves_repo_line(given, "git and the git reflog", wanted, where) in text
               and (given == "./out/x.md" or "where the symlink leads now" not in text), text)
+        check("... and the line for %s says where to look by hand for a copy saved before the symlink was made"
+              % given,
+              "To look for such a copy by hand, open a snapshot taken before the symlink was made or last "
+              "retargeted, and look at %s." % typed in text, text)
         for skipped, searched in (("git", "git reflog"), ("reflog", "git")):
             searchers = {"git": "git", "git reflog": "the git reflog"}[searched]
             code, text = main_through_symlink_with_other_surfaces_recorded(
@@ -5600,7 +5681,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check("... and with both skipped, the line for %s says it searches %s, %s, and that out/x.md is not searched"
               % (given, wanted, where),
               "%s runs through a symlink, so this run searches %s, %s. A copy saved before the symlink was made, "
-              "under out/x.md, is not searched: git and the git reflog search the path as typed with its symlinks unread, and this run "
+              "under out/x.md, is not searched: git and the git reflog search the path as typed, without following its symlinks, and this run "
               "skips both." % (given, wanted, where) in text and git_surfaces_reported(text) == [], text)
 
     # A ~/ path is searched as typed; a ../ path and the scp form naming this machine are placed where the
