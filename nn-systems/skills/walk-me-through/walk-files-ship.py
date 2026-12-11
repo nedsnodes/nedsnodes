@@ -286,6 +286,17 @@ APPROVAL_WALK_COLD_READ_FAST_READ_REPORT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS
 # <name>-draft.md, and a worktree's removal discards every walk file this
 # program does not ship, so the old ending ships in the draft's place.
 APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME = "-draft"
+
+
+def legacy_draft_name_is_this_walks_draft(name: str, directory: pathlib.Path) -> bool:
+    """Whether <name>-draft.md in `directory` is walk `name`'s draft under its
+    earlier name. It is not when <name>__draft.md holds the draft, or when
+    <name>-draft-minutes.md shows it is the walk text of walk <name>-draft."""
+    return not ((directory / walk_file_name(name, "__draft")).is_file()
+                or (directory / walk_file_name(
+                    name + APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME,
+                    MINUTES_ROLE_SUFFIX)).is_file())
+
 # Every file this program ships, in the order it lists them; the suffixes are
 # also what walk_name_and_directory strips from a path.
 APPROVAL_WALK_FILE_SUFFIX_AND_ROLE_PAIRS_SHIPPED_INCLUDING_EARLIER_WALKS_SUGGESTIONS_SUFFIX = (
@@ -653,7 +664,9 @@ def ship_walk_with_revised_copies_directory(destination: WalkStoreDestination,
                                             revised_copies: pathlib.Path) -> int:
     present = {suffix: directory / walk_file_name(name, suffix)
                for suffix, _ in APPROVAL_WALK_FILE_SUFFIX_AND_ROLE_PAIRS_SHIPPED_INCLUDING_EARLIER_WALKS_SUGGESTIONS_SUFFIX
-               if (directory / walk_file_name(name, suffix)).is_file()}
+               if (directory / walk_file_name(name, suffix)).is_file()
+               and (suffix != APPROVAL_WALK_DRAFT_FILE_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME
+                    or legacy_draft_name_is_this_walks_draft(name, directory))}
     missing_required = [walk_file_name(name, suffix)
                         for suffix in REQUIRED_ROLE_SUFFIXES if suffix not in present]
     if missing_required:
@@ -687,8 +700,9 @@ def ship_walk_with_revised_copies_directory(destination: WalkStoreDestination,
               f"or for {name}-x.md: do nothing; it "
               f"ships when that walk is shipped.\n"
               f"For a file of walk {name} that fills one of those roles under "
-              f"another name, when {directory} has no file of that role's name: "
-              f"rename it to that name; once every such file is renamed, run "
+              f"another name, when {directory} has no file of that role's name, "
+              f"where a file under either of the draft's two names, or either "
+              f"of the fast read report's two names, fills that role: rename it to that name; once every such file is renamed, run "
               f"`{walk_files_ship_rerun_command(name, directory)}` again, because the log-store keeps no copy "
               f"of a file this program does not ship.\n"
               f"For any other file, one whose role's name is already taken included: "

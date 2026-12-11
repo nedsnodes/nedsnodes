@@ -61,7 +61,8 @@ top of the payload cwd's checkout, the hook says so on
 stderr and at the top of its additionalContext on every Stop that reaches
 the check, and goes on without that top.
 A document that passes it is not due when a fast read of its
-current text is on record. A walk-document named docs/walk/<name>__draft.md
+current text is on record. A walk-document named docs/walk/<name>__draft.md,
+or docs/walk/<name>-draft.md in a walk started before that name,
 in any git worktree, fast-read from that checkout or another, writes
 docs/walk/<name>-cold-read-fast-read.md beside it, so a suggestions file newer than
 the walk-document counts as that read; only a draft in no git worktree gets a
@@ -192,6 +193,11 @@ NED_BOX_HOME = ned_box_home_path_constants.NED_BOX_HOME + "/"
 WALK_DIRECTORY_PARTS = ("docs", "walk")
 WALK_DRAFT_SUFFIX = "__draft.md"
 WALK_SUGGESTIONS_SUFFIX = "-cold-read-fast-read.md"
+# The rule nn-systems/cold-read/cold-read-fast-read.py writes a walk started
+# before the __draft name by: its <name>-draft.md is the draft unless
+# <name>__draft.md is there too or <name>-draft-minutes.md makes it a walk text.
+WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME = "-draft.md"
+WALK_MINUTES_SUFFIX = "-minutes.md"
 GIT_TIMEOUT_SECONDS = 5
 MAIN_REFERENCE = "refs/remotes/origin/main"
 FAST_READ_PROGRAM = "nn-systems/cold-read/cold-read-fast-read.py"
@@ -459,6 +465,13 @@ def walk_draft_suggestions_path(document):
             and len(document.name) > len(WALK_DRAFT_SUFFIX)):
         name = document.name[:-len(WALK_DRAFT_SUFFIX)]
         return document.parent / f"{name}{WALK_SUGGESTIONS_SUFFIX}"
+    if (document.parent.parts[-2:] == WALK_DIRECTORY_PARTS
+            and document.name.endswith(WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)
+            and len(document.name) > len(WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)):
+        name = document.name[:-len(WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)]
+        if not ((document.parent / f"{name}{WALK_DRAFT_SUFFIX}").is_file()
+                or (document.parent / f"{document.name[:-3]}{WALK_MINUTES_SUFFIX}").is_file()):
+            return document.parent / f"{name}{WALK_SUGGESTIONS_SUFFIX}"
     return None
 
 

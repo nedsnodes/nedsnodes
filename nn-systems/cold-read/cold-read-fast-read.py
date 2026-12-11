@@ -90,7 +90,8 @@ reviewer, and `target/` still holds the cold-read-target's own bytes. On the
 walk route it is scratch.
 
 WHERE THE REPORT GOES. A walk draft, `docs/walk/<name>__draft.md` in this
-checkout or in any other git worktree, gets its suggestions file beside it:
+checkout or in any other git worktree, or `docs/walk/<name>-draft.md` in a walk
+started before that name, gets its suggestions file beside it:
 `docs/walk/<name>-cold-read-fast-read.md`, which is what the walk reads next.
 Anything else -- a design, a skill, a record copy, a file in no git
 worktree -- gets a cold-read-record of its own under the
@@ -518,6 +519,12 @@ WALK_DRAFT_SUFFIX = "__draft.md"
 # follows them, and nn-systems/skills/walk-me-through/tests/walk-file-endings-match-the-skill-test.py fails
 # if these two drift from what .claude/skills/walk-me-through/SKILL.md says.
 WALK_SUGGESTIONS_SUFFIX = "-cold-read-fast-read.md"
+# A walk started before the skill named the draft <name>__draft.md holds it as
+# <name>-draft.md; its fast read still goes beside it, unless <name>__draft.md
+# is there too or <name>-draft-minutes.md makes it walk <name>-draft's text,
+# the rule nn-systems/skills/walk-me-through/walk-files-ship.py ships by.
+WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME = "-draft.md"
+WALK_MINUTES_SUFFIX = "-minutes.md"
 
 # WHICH DOCUMENTS THIS READ DOES NOT FINISH. The /cold-read skill's step 2
 # sends a class of documents to the cold-read-full-run and gives everything
@@ -949,6 +956,14 @@ def walk_draft_suggestions_file_path_for_target_in_worktree_or_none(
         name = relative.name[:-len(WALK_DRAFT_SUFFIX)]
         return (checkout_root / WALK_DIRECTORY_RELATIVE
                 / f"{name}{WALK_SUGGESTIONS_SUFFIX}")
+    if (relative.parent == WALK_DIRECTORY_RELATIVE
+            and relative.name.endswith(WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)
+            and len(relative.name) > len(WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)):
+        name = relative.name[:-len(WALK_DRAFT_SUFFIX_IN_WALKS_STARTED_BEFORE_ITS_RENAME)]
+        walk_directory = checkout_root / WALK_DIRECTORY_RELATIVE
+        if not ((walk_directory / f"{name}{WALK_DRAFT_SUFFIX}").is_file()
+                or (walk_directory / f"{relative.name[:-3]}{WALK_MINUTES_SUFFIX}").is_file()):
+            return walk_directory / f"{name}{WALK_SUGGESTIONS_SUFFIX}"
     return None
 
 
