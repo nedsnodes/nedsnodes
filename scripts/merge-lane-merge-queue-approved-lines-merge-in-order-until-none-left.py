@@ -37,7 +37,9 @@ for a new approved line. "NOTE" lines, "#" lines and empty lines are skipped. A 
 request's age is the place of its last line: the earlier, the older.
 
 Waiting pull requests merge in this order, chosen again before each merge:
-  1. those labeled high-priority on GitHub, oldest first;
+  1. those that count as high-priority, oldest first: labeled high-priority on GitHub, or one
+     that such a pull request is stacked on, as
+     scripts/pr_high_priority_label_or_stacked_base_of_labelled_one__common.py says;
   2. while the count of prose-only merges in a row is under 3, the oldest prose-only one,
      before any code one;
   3. once that count is 3 or more, the oldest code one, before any prose-only one.
@@ -175,6 +177,11 @@ _gh_read_command_spec = importlib.util.spec_from_file_location(
     / "gh-read-command-run-once-more-on-http-502-or-504.py")
 gh_read_command = importlib.util.module_from_spec(_gh_read_command_spec)
 _gh_read_command_spec.loader.exec_module(gh_read_command)
+_high_priority_spec = importlib.util.spec_from_file_location(
+    "pr_high_priority_label_or_stacked_base_of_labelled_one__common",
+    SCRIPTS / "pr_high_priority_label_or_stacked_base_of_labelled_one__common.py")
+high_priority = importlib.util.module_from_spec(_high_priority_spec)
+_high_priority_spec.loader.exec_module(high_priority)
 
 REPOSITORY = "nedsnodes/nedsnodes"
 DEFAULT_MERGE_QUEUE_FILE = Path(
@@ -190,7 +197,7 @@ MERGE_BATCH_LOCK_FILE_NAME = "merge-batch.lock"
 MERGE_BATCH_LOG_FILE_NAME = "merge-batch.log"
 PROSE_ONLY_MERGES_IN_A_ROW_FILE_NAME = "merge-batch-prose-only-merges-in-a-row.txt"
 PROSE_ONLY_MERGES_IN_A_ROW_BEFORE_A_CODE_MERGE = 3
-HIGH_PRIORITY_LABEL = "high-priority"
+HIGH_PRIORITY_LABEL = high_priority.HIGH_PRIORITY_LABEL
 # The checkout whose git objects the prose-only check reads, fetching any commit missing.
 REPOSITORY_ROOT = common.REPOSITORY_ROOT
 MERGE_IN_PROGRESS_FILE_NAME = "merge-batch-merge-in-progress.txt"
@@ -413,9 +420,16 @@ class MergeQueuePullRequestMergeBatchRunner:
 
     def high_priority_pull_requests(self):
         # Read before every choice, since a pull request can be labeled during a merge batch.
-        return {entry["number"] for entry in self.gh_json(
-            "pr", "list", "--repo", REPOSITORY, "--label", HIGH_PRIORITY_LABEL, "--state", "open",
-            "--limit", "1000", "--json", "number")}
+        open_pull_requests = self.gh_json("pr", "list", "--repo", REPOSITORY, "--state", "open", "--limit", "1000",
+                                          "--json", "number,labels,baseRefName,headRefName")
+        try:
+            return high_priority.high_priority_pull_request_numbers(
+                {"number": entry["number"], "labels": {label["name"] for label in entry["labels"]},
+                 "base_branch": entry["baseRefName"], "head_branch": entry["headRefName"]}
+                for entry in open_pull_requests)
+        except (KeyError, TypeError) as error:
+            raise ReadOrWriteFailed(f"gh pr list printed open pull requests without a usable "
+                                    f"number, labels or branch ({error!r}): {str(open_pull_requests)[:200]}")
 
     # Merge order
 
@@ -475,7 +489,7 @@ class MergeQueuePullRequestMergeBatchRunner:
         high_priority = self.high_priority_pull_requests()
         for line in waiting:
             if int(line["pr"]) in high_priority:
-                self.log(f"next: pull request {line['pr']}, the oldest labeled {HIGH_PRIORITY_LABEL}")
+                self.log(f"next: pull request {line['pr']}, the oldest that counts as {HIGH_PRIORITY_LABEL}")
                 return line, self.prose_only(line)
         wants_prose_only = in_a_row < PROSE_ONLY_MERGES_IN_A_ROW_BEFORE_A_CODE_MERGE
         wanted = "prose-only" if wants_prose_only else "code"
