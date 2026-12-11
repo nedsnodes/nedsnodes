@@ -317,7 +317,8 @@
   "enabledPlugins": {
     "design@synced": false,
     "cowork-plugin-management@synced": false,
-    "productivity@synced": false
+    "productivity@synced": false,
+    "engineering@synced": false
   },
   "skillOverrides": {
     "anthropic-skills:artifact-emulator": "off",
