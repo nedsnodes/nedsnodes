@@ -2330,6 +2330,21 @@ def test_close_that_releases_one_held_sub_step_of_a_shared_heading_numbers_on_fr
           described(checked) + described(closed) + after + case.minutes.read_text())
 
 
+def test_close_refuses_a_count_whose_sub_step_already_stands_in_the_walk():
+    document = HELD_SUB_STEP_THEN_LIVE_THIRD.replace("### Item 2.2 of 4: second",
+                                                     "### Items 2.2, 2.3 and 2.4.1 of 4: second")
+    case = Case(next_to_present="item 4 of 4", document=document)
+    case.minutes.write_text(held_sub_step_minutes())
+    checked = case.run("check")
+    closed = case.run("close")
+    after = walk_document(case)
+    check("the close of item 4, which releases the held 2.2 of the heading `Items 2.2, 2.3 and 2.4.1 of 4`, refuses "
+          "to number the `### live third` Item 2.4, under which 2.4.1 would be read, and leaves it unnumbered",
+          checked.returncode == 0 and closed.returncode != 0 and "REFUSED" in closed.stdout + closed.stderr
+          and "\n### live third\n" in after and "Item 2.4 of 4" not in after,
+          described(checked) + described(closed) + after + case.minutes.read_text())
+
+
 def test_close_keeps_an_amendment_s_item_across_a_deeper_heading_before_its_unnamed_kept_version():
     document = ("# A walk\n\n## Item 1 of 3: one\n\n#case_against none.\n\nRecommendation: approve.\n\n"
                 "## Item 2 of 3: two\n\n### Item 2.1 of 3: first\n\nWhy.\n\n### Item 2.2 of 3: second\n\nHow.\n\n"
