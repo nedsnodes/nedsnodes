@@ -168,6 +168,14 @@ def minutes_without_copied_lines(text):
     return COPIED_LINE.sub("", text)
 
 
+def closing_lines_for(document):
+    """A closing line, one per line, for every item a running count of the walk-document names."""
+    finder = HOOK_MODULE.load_walk_finder()
+    numbers = [number for unit in finder.item_unit_spans(document, finder.markdown_parser()) for number in unit[0]]
+    return "\n".join(f"[Item {number} of 9](https://claude.ai/artifact/Default) · {HOOK_MODULE.ANSWER_LETTERS_TEXT}"
+                     for number in dict.fromkeys(numbers))
+
+
 class Case:
     """One case's own checkout and walk files."""
 
@@ -203,11 +211,13 @@ class Case:
 
     def run(self, prompt=None, stdin_text=None, transcript_path=None, environment=None, process_cwd=None):
         """Run the hook. With no transcript_path, the transcript's one agent message shows the whole walk-document as
-        it now stands, so the hook's check that the user saw the waiting item passes. process_cwd, by default the
-        checkout, is the directory the hook process starts in, apart from the payload's cwd."""
+        it now stands and ends with a closing line for each of its items, so the hook's check that the user saw the
+        waiting item passes. process_cwd, by default the checkout, is the directory the hook process starts in, apart
+        from the payload's cwd."""
         if transcript_path is None:
             document = self.walk / f"{WALK_NAME}.md"
-            transcript_path = self.transcript(document.read_text() if document.is_file() else "")
+            text = document.read_text() if document.is_file() else ""
+            transcript_path = self.transcript(text + (f"\n\n{closing_lines_for(text)}" if text else ""))
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": "test-session",
                    "cwd": str(self.checkout), "prompt": prompt, "transcript_path": str(transcript_path)}
         return subprocess.run(
@@ -1858,11 +1868,10 @@ def not_shown_lines(answer, reason):
 
 
 def never_shown_reason(item="item 4 of 9"):
-    return ("No message of yours in this agent-session's transcript has a line that, once all its Markdown markup, "
-            f"such as `#` marks, a list bullet, `>` or `**`, is taken out, opens with the words of {item}'s heading. "
-            "The hook does not read an "
-            "earlier agent-session's transcript, so an item shown only before the last session-handoff must be shown "
-            "again in this agent-session.")
+    return (f"No message of yours in this agent-session's transcript ends with {item}'s closing line, and no "
+            f"`#item_page` line for {item} in the walk-minutes holds a page link. The hook does not read an earlier "
+            "agent-session's transcript, so an item whose page did not publish, shown only before the last "
+            "session-handoff, must be shown again in this agent-session.")
 
 
 NEVER_SHOWN_REASON = never_shown_reason()
@@ -1873,24 +1882,73 @@ def counted(lines):
     return lines is not None and "Record nothing in the walk-minutes and act on none of the answer." not in lines
 
 
-def test_an_answer_counts_when_the_last_message_showing_the_item_holds_its_text_however_marked_up():
+def test_an_answer_counts_when_a_message_ended_with_the_items_closing_line_whatever_its_heading_says():
     case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
-    # The agent's message leaves out the tag lines, wraps lines anew, drops the bold and the link's target, and
-    # gives the count an `of M` the walk-document has since changed; text before and after the item is its own.
-    message = ("The revised item:\n\n### Item 4 of 8: a filter\n\nA filter would hide\nold rows, as the rows page "
-               "shows.\n\n#new  Hide rows older than a year.\n\nRecommendation: leave the filter out.\n\n"
-               + ITEM_4_CLOSING_LINE)
+    # The heading is retyped with other words, as after a session-handoff; only the closing line's number counts.
+    message = ("### Item 4 of 9: filters for old rows\n\nA filter would hide old rows.\n\n"
+               "Recommendation: leave the filter out.\n\n" + ITEM_4_CLOSING_LINE + "\n")
     for prompt in ("a", "AO", "Aa", "d", "a, and file a task", "a if the tests pass", "4 a", "all a"):
         lines = case.lines(prompt, case.transcript(message))
-        check(f"{prompt!r} counts when the item's text was shown with other markup and line breaks", counted(lines)
+        check(f"{prompt!r} counts when the item was shown under a reworded heading and the message ended with its "
+              "closing line", counted(lines)
               or (prompt == "d" and lines is not None and lines[1].startswith("D means disapprove")),
               f"lines {lines!r}")
-    lines = case.lines("a", case.transcript(SHOWN_ITEM))
-    check("an answer counts when the message shows the tag lines too", counted(lines), f"lines {lines!r}")
-    no_blank_line_after_heading = SHOWN_ITEM_TEXT.replace("a filter\n\nA filter", "a filter\nA filter")
-    lines = case.lines("a", case.transcript(no_blank_line_after_heading))
-    check("an answer counts when the item's first body line follows its heading line with no blank line between",
-          no_blank_line_after_heading != SHOWN_ITEM_TEXT and counted(lines), f"lines {lines!r}")
+    for closing in (f"Item 4 of 12, a filter · {LETTERS_AFTER_LINK}",
+                    f"[Item 4 of 8](https://claude.ai/artifact/y) · {LETTERS_AFTER_LINK}"):
+        lines = case.lines("a", case.transcript("Here is the plan.", f"Done.\n\n{closing}"))
+        check(f"an answer counts after a message that ended with {closing!r}, whatever its `of M` or link",
+              counted(lines), f"lines {lines!r}")
+    lines = case.lines("a", case.transcript(
+        f"Done.\n\n[Item 5 of 9](https://claude.ai/artifact/y) · {LETTERS_AFTER_LINK}\n{ITEM_4_CLOSING_LINE}"))
+    check("an answer counts when the item's closing line is one of several closing lines that end the message",
+          counted(lines), f"lines {lines!r}")
+
+
+def test_an_item_page_line_with_a_link_in_the_walk_minutes_counts_as_showing_the_item():
+    case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
+    for minutes in (f"#item_page item 4 of 8 {PAGE_1}",
+                    f"#item_page item 4 of 9 {PAGE_1}\n\n#item_page item 4 of 9 publish failed: timed out"):
+        case.minutes(f"{minutes}\n\n#next_to_present item 4 of 9")
+        lines = case.lines("a", case.transcript("Here is the plan."))
+        check(f"an answer counts, with no closing line in this agent-session's transcript, when the walk-minutes "
+              f"hold {minutes!r}", counted(lines), f"lines {lines!r}")
+    case.minutes("#item_page item 4 of 9 publish failed: timed out\n\n#next_to_present item 4 of 9")
+    lines = case.lines("a", case.transcript("Here is the plan."))
+    check("an `#item_page` line that records a failed publish does not count as showing the item",
+          lines == not_shown_lines("a", NEVER_SHOWN_REASON), f"lines {lines!r}")
+    lines = case.lines("a", case.transcript("Here is the plan.", f"Item 4 of 9, a filter · {LETTERS_AFTER_LINK}"))
+    check("after a failed publish, a message ending with the closing line without its link counts", counted(lines),
+          f"lines {lines!r}")
+
+
+SUB_ITEM_NUMBER_DOCUMENT = """# A walk
+
+## Item 22 of 30: the item
+
+Recommendation: do item 22.
+
+## Item 22.1 of 30: the sub-item
+
+Recommendation: do item 22.1.
+"""
+
+
+def test_an_item_number_never_matches_a_longer_number_that_opens_with_it():
+    for waiting, other in (("22", "22.1"), ("22.1", "22")):
+        case = Case(next_to_present=f"item {waiting} of 30", document=SUB_ITEM_NUMBER_DOCUMENT)
+        closing = f"[Item {other} of 30](https://claude.ai/artifact/y) · {LETTERS_AFTER_LINK}"
+        lines = case.lines("a", case.transcript(f"Done.\n\n{closing}"))
+        check(f"a closing line for item {other} does not count as showing item {waiting}",
+              lines is not None and not counted(lines)
+              and lines[1] == f"{ANSWER_DISCARDED}, because no message of yours showed item {waiting} of 30.",
+              f"lines {lines!r}")
+        case.minutes(f"#item_page item {other} of 30 {PAGE_1}\n\n#next_to_present item {waiting} of 30")
+        lines = case.lines("a", case.transcript("Here is the plan."))
+        check(f"an `#item_page` line for item {other} does not count as showing item {waiting}",
+              lines is not None and not counted(lines), f"lines {lines!r}")
+        own = f"[Item {waiting} of 30](https://claude.ai/artifact/y) · {LETTERS_AFTER_LINK}"
+        lines = case.lines("a", case.transcript(f"Done.\n\n{own}"))
+        check(f"a closing line for item {waiting} counts as showing it", counted(lines), f"lines {lines!r}")
 
 
 DECISION_ITEM = """## Item 4 of 9: a filter
@@ -1906,12 +1964,6 @@ A filter would hide old rows. For example, a row from 2024 would vanish.
 The alternative: add the filter.
 
 **Recommendation: leave the filter out.**"""
-DECISION_DOCUMENT = "# A walk\n\n" + DECISION_ITEM + """
-
-## Item 5 of 9: the next item
-
-Recommendation: do the next thing.
-"""
 
 
 def test_a_bold_new_text_label_is_read_as_the_label_by_both_hooks():
@@ -1955,30 +2007,11 @@ def test_a_bold_new_text_label_is_read_as_the_label_by_both_hooks():
           "disapprove, the new text: Show every row.\"", counted(lines) and not case.model_calls(), f"lines {lines!r}")
 
 
-def test_the_walk_finder_module_is_executed_once_however_many_headings_are_read():
+def test_the_walk_finder_module_is_executed_once_however_often_it_is_asked_for():
     hook = load_short_answer_hook_for_test()
     first = hook.load_walk_finder()
-    hook.shown_words("Item 5: the next item", hook.shown_text_parser(first))
+    hook.shown_text_parser(first)
     check("the hook reuses the walk finder module it loaded", hook.load_walk_finder() is first)
-
-
-def test_closing_lines_alone_after_the_item_was_shown_do_not_hide_the_message_that_showed_it():
-    case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
-    no_link_closing_line = f"Item 4 of 9, a filter · {LETTERS_AFTER_LINK}"
-    transcript = case.transcript(SHOWN_DOCUMENT, *[f"Done.\n\n{ITEM_4_CLOSING_LINE}"] * 9,
-                                 f"Done.\n\n{no_link_closing_line}")
-    lines = case.lines("a", transcript)
-    check("an answer after ten messages holding only the item's closing line counts by the message that showed the "
-          "item in full", counted(lines), f"lines {lines!r}")
-
-
-def test_a_deferred_item_shown_word_for_word_counts():
-    deferred = SHOWN_DOCUMENT.replace(
-        "## Item 4 of 9: a filter", "## Item 4 of 9 (deferred: moved to just before the summary item): a filter")
-    case = Case(next_to_present="item 4 of 9", document=deferred)
-    lines = case.lines("a", case.transcript(deferred, ITEM_4_CLOSING_LINE))
-    check("an answer to a deferred item whose heading, deferred note included, was shown word for word counts",
-          counted(lines), f"lines {lines!r}")
 
 
 OLDER_FORM_DOCUMENT = """# A walk
@@ -2003,10 +2036,10 @@ Recommendation: do the next thing.
 
 def test_an_older_form_item_counts_once_the_text_handed_back_is_shown():
     case = Case(next_to_present="item 4 of 9", document=OLDER_FORM_DOCUMENT)
-    lines = case.lines("a", case.transcript("Here is the plan.", ITEM_4_CLOSING_LINE))
+    lines = case.lines("a", case.transcript("Here is the plan."))
     check("an answer to an older-form item never shown is refused, with its text handed back",
           lines is not None and "BEGIN" in lines and "END" in lines, f"lines {lines!r}")
-    handed_back = "\n".join(lines[lines.index("BEGIN") + 1:lines.index("END")])
+    handed_back = "\n".join(lines[lines.index("BEGIN") + 1:lines.index("END")]) if lines and "BEGIN" in lines else ""
     check("the handed-back text keeps the sub-step's no-decision line",
           "No decision here; type N or next to continue." in handed_back, handed_back)
     lines = case.lines("a", case.transcript(f"{handed_back}\n\n{ITEM_4_CLOSING_LINE}"))
@@ -2018,7 +2051,7 @@ def test_an_answer_to_an_item_revised_after_it_was_shown_counts_with_no_model_ca
     shown_before_the_rewrite = SHOWN_DOCUMENT.replace("leave the filter out", "add the filter").replace(
         "older than a year", "older than a month")
     case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
-    lines = case.lines("a", case.transcript(shown_before_the_rewrite))
+    lines = case.lines("a", case.transcript(f"{shown_before_the_rewrite}\n\n{ITEM_4_CLOSING_LINE}"))
     check("the hook counts an answer to an item whose recommendation and new text changed after it was shown",
           counted(lines), f"lines {lines!r}")
     check("the hook calls no model", case.model_calls() == [], case.model_calls())
@@ -2026,15 +2059,21 @@ def test_an_answer_to_an_item_revised_after_it_was_shown_counts_with_no_model_ca
 
 def test_an_answer_to_an_item_no_message_showed_is_not_counted():
     case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
-    lines = case.lines("a", case.transcript("Here is the plan.", ITEM_4_CLOSING_LINE))
-    check("an answer when no message showed the item's heading is not counted",
+    lines = case.lines("a", case.transcript(SHOWN_DOCUMENT))
+    check("an answer when no message ended with the item's closing line, though one showed its text, is not counted",
           lines == not_shown_lines("a", NEVER_SHOWN_REASON), f"lines {lines!r}")
+    lines = case.lines("a", case.transcript(f"{ITEM_4_CLOSING_LINE}\n\nOne more thing."))
+    check("a closing line followed by other text in its message does not count",
+          lines == not_shown_lines("a", NEVER_SHOWN_REASON), f"lines {lines!r}")
+    lines = case.lines("a", case.transcript(f"`{ITEM_4_CLOSING_LINE}`"))
+    check("a closing line inside a code span does not count", lines == not_shown_lines("a", NEVER_SHOWN_REASON),
+          f"lines {lines!r}")
     subagent = {"type": "assistant", "isSidechain": True, "timestamp": "2026-11-13T19:00:00Z",
-                "message": {"role": "assistant", "content": [{"type": "text", "text": SHOWN_DOCUMENT}]}}
-    user = {"type": "user", "message": {"role": "user", "content": SHOWN_DOCUMENT}}
-    lines = case.lines("a", case.transcript(ITEM_4_CLOSING_LINE, records=[subagent, user]))
-    check("a subagent's message or the user's own showing the item does not count as the agent showing it",
-          lines == not_shown_lines("a", NEVER_SHOWN_REASON), f"lines {lines!r}")
+                "message": {"role": "assistant", "content": [{"type": "text", "text": ITEM_4_CLOSING_LINE}]}}
+    user = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": ITEM_4_CLOSING_LINE}]}}
+    lines = case.lines("a", case.transcript("Here is the plan.", records=[subagent, user]))
+    check("a subagent's message or the user's own ending with the closing line does not count as the agent showing "
+          "the item", lines == not_shown_lines("a", NEVER_SHOWN_REASON), f"lines {lines!r}")
     for prompt in ("z", "e", "r", "o"):
         lines = case.lines(prompt, case.transcript("Here is the plan."))
         check(f"{prompt!r} is not checked, since it approves nothing", lines is not None
@@ -2044,7 +2083,7 @@ def test_an_answer_to_an_item_no_message_showed_is_not_counted():
 def test_a_numbered_answer_is_checked_only_for_the_waiting_items_it_approves_or_disapproves():
     document = SHOWN_DOCUMENT.replace("## Item 5 of 9: the next item", "## Item 5 of 9: the next item\n\nMore.")
     case = Case(next_to_present="items 4 and 5 of 9", document=document)
-    transcript = case.transcript(document.split("## Item 5")[0])
+    transcript = case.transcript(f"{document.split('## Item 5')[0]}\n\n{ITEM_4_CLOSING_LINE}")
     lines = case.lines("4 a 5 z", transcript)
     check("'4 a 5 z' counts when item 4 was shown, though item 5, deferred, never was", counted(lines),
           f"lines {lines!r}")
@@ -2123,124 +2162,6 @@ def test_a_payload_with_no_transcript_path_leaves_the_answer_uncounted_and_says_
           f"exit {result.returncode}, context {context!r}, stderr {result.stderr!r}")
 
 
-POINTLESS_HEADING_DOCUMENT = """# A walk
-
-## Item 4 of 9
-
-A filter would hide old rows.
-
-Recommendation: leave the filter out.
-
-## Item 5 of 9: the next item
-
-Recommendation: do the next thing.
-"""
-
-
-def test_closing_lines_of_an_item_whose_heading_has_no_point_do_not_hide_the_message_that_showed_it():
-    case = Case(next_to_present="item 4 of 9", document=POINTLESS_HEADING_DOCUMENT)
-    closing = f"[Item 4 of 9](https://claude.ai/artifact/x) · {LETTERS_AFTER_LINK}"
-    lines = case.lines("a", case.transcript(POINTLESS_HEADING_DOCUMENT, f"Done.\n\n{closing}"))
-    check("an answer to an item whose heading is only `## Item 4 of 9` counts after a closing-only message, whose "
-          "words also open with `Item 4`", counted(lines), f"lines {lines!r}")
-
-
-def test_a_heading_line_after_a_list_bullet_a_quote_mark_and_bold_markup_counts_as_showing_the_item():
-    # NEVER_SHOWN_REASON names these as markup the hook skips before the heading's words.
-    case = Case(next_to_present="item 4 of 9")
-    shown = ("> - **Item 4 of 9: a filter**\n\nA filter would hide old rows. The strongest case against: old rows "
-             "confuse readers.\n\n**Recommendation: leave the filter out.**")
-    lines = case.lines("a", case.transcript(shown))
-    check("an answer counts when the message showed the heading after `>`, a list bullet and `**`", counted(lines),
-          f"lines {lines!r}")
-
-
-REFERENCE_LINK_HEADING_DOCUMENT = """# A walk
-
-## Item 4 of 9: [the rows page][rows] hides old rows
-
-A filter would hide them.
-
-Recommendation: leave the filter out.
-
-[rows]: https://example.invalid/rows
-
-## Item 5 of 9: the next item
-
-Recommendation: do the next thing.
-"""
-
-
-def test_a_list_line_that_reads_as_a_reference_definition_only_alone_defines_nothing_for_the_message():
-    # The reference is in the heading, the only line the hook compares: read with the list line's definition, it
-    # would become a link and no longer match the walk-document's heading, where `[edits 4]` is undefined.
-    item = DECISION_ITEM.replace("## Item 4 of 9: a filter", "## Item 4 of 9: a filter, [Proposed edits][edits 4]")
-    document = DECISION_DOCUMENT.replace(DECISION_ITEM, item)
-    case = Case(next_to_present="item 4 of 9", document=document)
-    # The list line above the item names the item's number, so the search for the item's heading reads it alone.
-    lines = case.lines("a", case.transcript(f"- outer\n  - inner\n[edits 4]: /docs\n\n{item}\n\n{ITEM_4_CLOSING_LINE}"))
-    check("an item shown word for word counts when a list line above it would be a reference definition only if "
-          "parsed alone", counted(lines), f"lines {lines!r}")
-
-
-def test_shown_words_reads_the_whole_texts_references_and_adds_none_to_them():
-    hook = load_short_answer_hook_for_test()
-    parser = hook.load_walk_finder().markdown_parser()
-    env = {}
-    parser.parse("[r]: /docs\n", env)
-    before = dict(env["references"])
-    words = hook.shown_words("a [filter][r]", parser, env)
-    check("a reference link cut out of the text renders with the whole text's definition", words == "a filter", words)
-    hook.shown_words("[edits 4]: /docs", parser, env)
-    check("a line that is a definition only when parsed alone adds nothing to the whole text's references",
-          env["references"] == before, env["references"])
-
-
-def test_an_item_whose_heading_holds_a_reference_link_counts_when_shown_word_for_word():
-    case = Case(next_to_present="item 4 of 9", document=REFERENCE_LINK_HEADING_DOCUMENT)
-    lines = case.lines("a", case.transcript(REFERENCE_LINK_HEADING_DOCUMENT, ITEM_4_CLOSING_LINE))
-    check("an answer counts when the item, whose heading holds a reference link defined below it, was shown word "
-          "for word", counted(lines), f"lines {lines!r}")
-
-
-# The link's definition sits at the end of the walk-document, outside item 4's lines.
-REFERENCE_DEFINED_ELSEWHERE_DOCUMENT = """# A walk
-
-## Item 4 of 9: [the rows page][rows] hides old rows
-
-A filter would hide them.
-
-Recommendation: leave the filter out.
-
-## Item 5 of 9: the next item
-
-Recommendation: do the next thing.
-
-[rows]: https://example.invalid/rows
-"""
-
-
-def test_an_item_whose_heading_link_is_defined_outside_the_item_counts_when_shown():
-    case = Case(next_to_present="item 4 of 9", document=REFERENCE_DEFINED_ELSEWHERE_DOCUMENT)
-    lines = case.lines("a", case.transcript(REFERENCE_DEFINED_ELSEWHERE_DOCUMENT, ITEM_4_CLOSING_LINE))
-    check("an answer counts when the item's heading link is defined outside the item and the whole document was "
-          "shown", counted(lines), f"lines {lines!r}")
-    lines = case.lines("a", case.transcript("Here is the plan.", ITEM_4_CLOSING_LINE))
-    handed_back = "\n".join(lines[lines.index("BEGIN") + 1:lines.index("END")]) if lines and "BEGIN" in lines else ""
-    lines = case.lines("a", case.transcript(f"{handed_back}\n\n{ITEM_4_CLOSING_LINE}"))
-    check("an answer counts once the agent has shown the handed-back text, which lacks the link's definition",
-          bool(handed_back) and counted(lines), f"handed back {handed_back!r}, lines {lines!r}")
-
-
-def test_an_item_whose_heading_link_is_a_file_link_defined_outside_the_item_counts_when_shown():
-    document = REFERENCE_DEFINED_ELSEWHERE_DOCUMENT.replace("https://example.invalid/rows",
-                                                            "file:///Volumes/nedhome/rows.md")
-    case = Case(next_to_present="item 4 of 9", document=document)
-    lines = case.lines("a", case.transcript(document, ITEM_4_CLOSING_LINE))
-    check("an answer counts when the item's heading link is a file: link defined outside the item and the whole "
-          "document was shown", counted(lines), f"lines {lines!r}")
-
-
 RANGE_HEADING_DOCUMENT = """# A walk
 
 ## Items 10 to 12 of 20: grouped
@@ -2255,20 +2176,13 @@ Recommendation: do the next thing.
 """
 
 
-def test_an_item_under_a_range_heading_counts_when_the_range_was_shown():
-    case = Case(next_to_present="item 11 of 20", document=RANGE_HEADING_DOCUMENT)
-    closing = f"[Item 11 of 20, grouped](https://claude.ai/artifact/x) · {LETTERS_AFTER_LINK}"
-    lines = case.lines("a", case.transcript(RANGE_HEADING_DOCUMENT.split("## Item 13")[0], closing))
-    check("an answer to item 11 counts when the range heading `Items 10 to 12 of 20` and its text were shown",
-          counted(lines), f"lines {lines!r}")
-
-
-def test_a_later_message_naming_the_heading_mid_line_does_not_hide_the_message_that_showed_the_item():
-    case = Case(next_to_present="item 4 of 9", document=SHOWN_DOCUMENT)
-    reminder = "Still waiting on your answer to Item 4 of 9: a filter as shown above."
-    lines = case.lines("a", case.transcript(SHOWN_DOCUMENT, reminder))
-    check("an answer counts when a later message names the item's heading mid-line, since only a line that opens "
-          "with the heading shows the item", counted(lines), f"lines {lines!r}")
+def test_an_item_under_a_range_heading_counts_when_a_closing_line_names_it():
+    for closing in (f"[Item 11 of 20, grouped](https://claude.ai/artifact/x) · {LETTERS_AFTER_LINK}",
+                    f"[Items 10 to 12 of 20, grouped](https://claude.ai/artifact/x) · {LETTERS_AFTER_LINK}"):
+        case = Case(next_to_present="item 11 of 20", document=RANGE_HEADING_DOCUMENT)
+        lines = case.lines("a", case.transcript(RANGE_HEADING_DOCUMENT.split("## Item 13")[0], closing))
+        check(f"an answer to item 11 counts after a message that ended with {closing!r}", counted(lines),
+              f"lines {lines!r}")
 
 
 def test_the_item_text_handed_over_is_the_walk_finders_shared_text_as_shown():
@@ -2738,9 +2652,11 @@ def test_settled_line_unreadable_transcript_falls_back_to_the_prompts_opening():
 
 
 def transcript_ending_with_prompt_record(case, prompt, turn_origin, prompt_source):
-    """The case's transcript, the walk-document shown in full, then the prompt's own record as Claude Code writes it."""
+    """The case's transcript, the walk-document shown in full with its items' closing lines, then the prompt's own
+    record as Claude Code writes it."""
     document = case.walk / f"{WALK_NAME}.md"
-    transcript = case.transcript(document.read_text() if document.is_file() else "")
+    text = document.read_text() if document.is_file() else ""
+    transcript = case.transcript(text + (f"\n\n{closing_lines_for(text)}" if text else ""))
     with open(transcript, "a", encoding="utf-8") as records:
         records.write(json.dumps({"type": "user", "turnOrigin": turn_origin, "promptSource": prompt_source,
                                   "origin": {"kind": turn_origin},
