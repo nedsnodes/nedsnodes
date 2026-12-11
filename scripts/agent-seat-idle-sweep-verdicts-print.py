@@ -541,7 +541,6 @@ def read_main_transcript(path):
     awaiting_turn_start = True
     task_tool_calls = []                 # (tool use id, (time, name, input))
     task_id_by_succeeded_tool_use_id = {}
-    agent_call_inputs = {}               # tool use id -> input of an Agent call
     # An interrupt notice is a user record the user did not type, and a queued message re-sent
     # after an interrupt was typed once, when it was queued.
     turn_reader = user_messages.TurnReader()
@@ -574,8 +573,6 @@ def read_main_transcript(path):
         for block in tool_uses(record):
             facts.tool_calls.append((moment, block.get("name"), block.get("input") or {},
                                      block.get("id")))
-            if block.get("name") == "Agent" and isinstance(block.get("input"), dict):
-                agent_call_inputs[block.get("id")] = block["input"]
             if block.get("name") in TASK_TOOL_NAMES:
                 task_tool_calls.append(
                     (block.get("id"), (moment, block.get("name"), block.get("input") or {})))
@@ -592,8 +589,7 @@ def read_main_transcript(path):
                 if isinstance(launched, str) and launched not in facts.launch_times:
                     facts.launch_times[launched] = moment
             agent_id = result.get("agentId")
-            description = agent_call_inputs.get(
-                threshold_hook.tool_result_tool_use_id(record), {}).get("description")
+            description = result.get("description")
             if (isinstance(agent_id, str) and agent_id not in facts.subagent_descriptions
                     and isinstance(description, str) and description.strip()):
                 facts.subagent_descriptions[agent_id] = description
