@@ -11120,6 +11120,25 @@ def test_the_waiting_item_read_step_prints_a_fresh_agent_brief_at_the_third_revi
           and revised_item_revisions(case) == 0, described(presented))
 
 
+def test_the_fresh_agent_brief_lists_the_ned_box_paths_an_item_cites_outside_links():
+    program = load_program()
+    text = ("You ruled it (item 21, line 195 of its walk-minutes, "
+            "nedlern@ned-box:/home/nedlern/agents/y/docs/walk/y-minutes.md); see also "
+            "file:///Volumes/nedhome/nedsnodes-logs/walk/z-minutes.md, and "
+            "[the draft](https://github.com/o/r/pull/1).\nAgain nedlern@ned-box:/home/nedlern/agents/y/docs/walk/y-minutes.md.")
+    lines = program.approval_walk_item_linked_files(text, "/home/nedlern", "/Volumes/nedhome")
+    check("the brief lists a nedlern@ned-box: citation and a bare file:///Volumes/nedhome citation, each once, as its "
+          "path on ned-box, besides the item's links",
+          lines == ["- https://github.com/o/r/pull/1",
+                    "- /home/nedlern/agents/y/docs/walk/y-minutes.md",
+                    "- /home/nedlern/nedsnodes-logs/walk/z-minutes.md"], lines)
+    left_out = program.approval_walk_item_linked_files(
+        "See nedlern@ned-box:/home/nedlern/w/walk.md and nedlern@ned-box:/home/nedlern/w/reads/item-3.json.",
+        "/home/nedlern", "/Volumes/nedhome", (Path("/home/nedlern/w/walk.md"), Path("/home/nedlern/w/reads")))
+    check("the brief does not list the walk-document or a file in its per-text-hash directory, which it tells the "
+          "fresh-agent not to open", left_out == [], left_out)
+
+
 SHORT_ANSWER_HOOK_FILE = (Path(__file__).resolve().parents[1]
                           / "walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py")
 # The line the short-answer hook writes for a message that needs an outcome, as the walk finder builds it.
