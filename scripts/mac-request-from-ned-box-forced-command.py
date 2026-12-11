@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open an iTerm window, a Typora file or a browser page on this Mac, or send its agent-seat task lists, at ned-box's request.
+"""Open an iTerm window, a Typora file or a browser page on this Mac, send its agent-seat task lists, or wake a Mac agent, at ned-box's request.
 
 Usage: SSH_ORIGINAL_COMMAND='<request>' scripts/mac-request-from-ned-box-forced-command.py
 
@@ -113,6 +113,23 @@ THE FIFTH ACCEPTED SHAPE, the Mac's agent-seat task lists, read:
 
 So the most this verb can do is hand ned-box a copy of the Mac's task lists.
 
+THE SIXTH ACCEPTED SHAPE, a wake for an NN agent that runs on the Mac:
+
+    wake <agent>
+
+- The verb is exactly `wake`, followed by exactly one word, which must be one
+  of WAKE_AGENT_NAMES: `agy` or `nn-leader`.
+- The agent's wake file, WAKE_DIRECTORY_UNDER_HOME/<agent> under the Mac's
+  home, is rewritten with the current UTC time, so its modification time
+  changes. The agent's own session waits on that file and reads the
+  scratchpad when it changes. No word of the request reaches the file's
+  contents; the name only picks one of the fixed paths.
+- A failed write exits EXIT_WAKE_FAILED, so the caller can tell it from a
+  refusal.
+
+So the most this verb can do is rewrite one of two fixed files under the
+Mac's home with the time.
+
 Every request, accepted or refused, is appended to REQUEST_LOG_PATH, so the
 user can see what ned-box asked his Mac to do. An accepted request is logged
 before its window opens, and a request that cannot be logged opens no window:
@@ -174,6 +191,9 @@ LOG_STORE_DIRECTORY_NAME = "nedsnodes-logs"
 BROWSER_PAGE_SUFFIX = ".html"
 AGENT_SEAT_TASK_LISTS_READ_VERB = "read-agent-seat-task-lists"
 TASK_STORE_UNDER_HOME = Path(".claude") / "tasks"
+WAKE_VERB = "wake"
+WAKE_AGENT_NAMES = ("agy", "nn-leader")
+WAKE_DIRECTORY_UNDER_HOME = Path(".local") / "state" / "nn-agents" / "wake"
 
 EXIT_OPENED = 0
 EXIT_REFUSED = 2
@@ -181,6 +201,7 @@ EXIT_OPENER_FAILED = 1
 EXIT_LOG_UNWRITABLE = 3
 EXIT_NO_TASK_STORE = 4
 EXIT_TAR_FAILED = 5
+EXIT_WAKE_FAILED = 6
 
 
 class RequestRefused(Exception):
@@ -440,6 +461,55 @@ def agent_seat_task_lists_read(request):
     return EXIT_OPENED
 
 
+def wake_agent_name(request):
+    """The agent a wake request names; raises RequestRefused. Checks the text alone, so ned-box can run it before sending."""
+    if request is None:
+        raise RequestRefused(
+            "no request: SSH_ORIGINAL_COMMAND is unset, so this login asked for an interactive shell, which this key is not allowed")
+    words = request.split(" ")
+    if words[0] != WAKE_VERB:
+        raise RequestRefused(f"the request does not start with the verb {WAKE_VERB!r}")
+    if len(words) != 2 or words[1] not in WAKE_AGENT_NAMES:
+        raise RequestRefused(f"{WAKE_VERB} takes exactly one agent name, one of {', '.join(WAKE_AGENT_NAMES)}")
+    return words[1]
+
+
+def wake(request):
+    try:
+        agent = wake_agent_name(request)
+    except RequestRefused as refusal:
+        log_error = append_to_request_log("refused", request)
+        print(f"{PROGRAM}: no agent was woken, because {refusal}.", file=sys.stderr)
+        print(f"Send exactly: {WAKE_VERB} <agent>, naming one of {', '.join(WAKE_AGENT_NAMES)}; "
+              "on ned-box, scripts/wake-mac-agent-from-ned-box.py sends it.", file=sys.stderr)
+        if log_error:
+            print(f"The refusal could not be added to the request log {REQUEST_LOG_PATH} either: {log_error}", file=sys.stderr)
+        return EXIT_REFUSED
+    log_error = append_to_request_log("accepted", request)
+    if log_error:
+        print(f"{PROGRAM}: {agent} was not woken, because the request could not be added to the request log "
+              f"{REQUEST_LOG_PATH}: {log_error}.", file=sys.stderr)
+        print("Every request ned-box makes of the Mac is logged first. Tell the user this error.", file=sys.stderr)
+        return EXIT_LOG_UNWRITABLE
+    wake_file = Path.home() / WAKE_DIRECTORY_UNDER_HOME / agent
+    try:
+        wake_file.parent.mkdir(parents=True, exist_ok=True)
+        wake_file.write_text(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+    except OSError as error:
+        log_error = append_to_request_log("wake-failed", request)
+        print(f"{PROGRAM}: {agent} was not woken, because its wake file {wake_file} could not be written: {error}.", file=sys.stderr)
+        print("Tell the user this error; the agent will not see new scratchpad entries until it is woken by hand.", file=sys.stderr)
+        if log_error:
+            print(f"The failure could not be added to the request log {REQUEST_LOG_PATH}: {log_error}", file=sys.stderr)
+        return EXIT_WAKE_FAILED
+    log_error = append_to_request_log("woken", request)
+    print(f"{PROGRAM}: woke {agent} on the Mac by rewriting {wake_file}")
+    if log_error:
+        print(f"{PROGRAM}: {agent} was woken, but the outcome could not be added to the request log "
+              f"{REQUEST_LOG_PATH}: {log_error}. Tell the user this error.", file=sys.stderr)
+    return EXIT_OPENED
+
+
 def main():
     # sshd passes a forced command no arguments, so only a person running it by hand reaches this.
     if sys.argv[1:] in (["--help"], ["-h"]):
@@ -448,6 +518,8 @@ def main():
     request = os.environ.get("SSH_ORIGINAL_COMMAND")
     if request is not None and request.split(" ")[0] == AGENT_SEAT_TASK_LISTS_READ_VERB:
         return agent_seat_task_lists_read(request)
+    if request is not None and request.split(" ")[0] == WAKE_VERB:
+        return wake(request)
     if request is not None and request.split(" ")[0] == TYPORA_VERB:
         return open_in_typora(request)
     if request is not None and request.split(" ")[0] == OPEN_IN_BROWSER_REQUEST_VERB:

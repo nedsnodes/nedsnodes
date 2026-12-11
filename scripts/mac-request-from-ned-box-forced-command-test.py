@@ -615,6 +615,51 @@ result, log, archive = run_task_lists_read("read-agent-seat-task-lists", log_is_
 check("task lists: a read that cannot be logged sends nothing and exits 3",
       result.returncode == forced_command.EXIT_LOG_UNWRITABLE and archive == b"", (result.returncode, result.stderr))
 
+def run_wake(request, wake_path_blocked=False, log_is_a_directory=False):
+    """Run the program as sshd would for a wake; return (result, log, {agent: wake file text})."""
+    scratch = Path(tempfile.mkdtemp(prefix="mac-wake-test-"))
+    wake_directory = scratch / ".local" / "state" / "nn-agents" / "wake"
+    if wake_path_blocked:
+        wake_directory.parent.mkdir(parents=True)
+        wake_directory.write_text("a file where the wake directory should be")
+    if log_is_a_directory:
+        (scratch / ".claude" / "mac-window-opened-for-ned-box.log").mkdir(parents=True)
+    environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(scratch)}
+    if request is not None:
+        environment["SSH_ORIGINAL_COMMAND"] = request
+    result = subprocess.run([sys.executable, str(PROGRAM_PATH)], capture_output=True, text=True, env=environment)
+    log_path = scratch / ".claude" / "mac-window-opened-for-ned-box.log"
+    log = log_path.read_text() if log_path.is_file() else ""
+    woken = {path.name: path.read_text() for path in wake_directory.iterdir()} if wake_directory.is_dir() else {}
+    shutil.rmtree(scratch)
+    return result, log, woken
+
+
+for agent in forced_command.WAKE_AGENT_NAMES:
+    check(f"wake: the text check accepts {agent}", forced_command.wake_agent_name(f"wake {agent}") == agent)
+    result, log, woken = run_wake(f"wake {agent}")
+    check(f"wake: 'wake {agent}' exits 0 and writes only that agent's wake file with a UTC time",
+          result.returncode == 0 and list(woken) == [agent]
+          and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n", woken[agent]), (result.returncode, result.stderr, woken))
+    check(f"wake: 'wake {agent}' is logged as accepted before it is woken",
+          f" accepted 'wake {agent}'" in log and " woken " in log and log.index(" accepted ") < log.index(" woken "), log)
+
+for request in ["wake", "wake ", "wake agy nn-leader", "wake agy ", "wake  agy", "wake codex", "wake ../agy", "wake AGY",
+                "wake agy\n", "wake -agy", "wake nn-leader;touch /tmp/x", "wake ."]:
+    result, log, woken = run_wake(request)
+    check(f"wake: {request!r} is refused, exits 2 and writes no wake file",
+          result.returncode == forced_command.EXIT_REFUSED and woken == {} and "no agent was woken" in result.stderr
+          and " refused " in log, (result.returncode, result.stderr, woken, log))
+
+result, log, woken = run_wake("wake agy", wake_path_blocked=True)
+check("wake: a wake file that cannot be written exits with its own status, not the refusal's, and says why",
+      result.returncode == forced_command.EXIT_WAKE_FAILED and "could not be written" in result.stderr, (result.returncode, result.stderr))
+check("wake: the failed write is logged", "wake-failed" in log, log)
+
+result, log, woken = run_wake("wake agy", log_is_a_directory=True)
+check("wake: a wake that cannot be logged writes no wake file and exits 3",
+      result.returncode == forced_command.EXIT_LOG_UNWRITABLE and woken == {}, (result.returncode, result.stderr, woken))
+
 REPOSITORY_ROOT = PROGRAM_PATH.resolve().parent.parent
 named_script_paths = sorted(set(re.findall(r"scripts/[A-Za-z0-9._-]*[A-Za-z0-9]", PROGRAM_PATH.read_text())))
 missing_script_paths = [path for path in named_script_paths if not (REPOSITORY_ROOT / path).exists()]
