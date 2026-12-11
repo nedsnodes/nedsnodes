@@ -1272,6 +1272,24 @@ def after_merge_test_run_in_background_cases(scratch):
           exit_code == 1 and in_progress_kept and next_start.startswith("DIED MID-MERGE: "),
           f"exit {exit_code}\n{output}\n{in_progress_kept}\n{next_start}")
 
+    case = Case(scratch, "background-run-killed-stopped-notice-unwritable", [approved(10, A)],
+                {"10": pr(A)}, merge_outcomes={"10": in_background(killed=True)})
+    notices = case.batches / program.MERGE_BATCH_OUTCOME_NOTICES_FOR_MERGE_LANE_2_DIRECTORY_NAME
+    notices.mkdir(parents=True)
+    notices.chmod(0o555)
+    try:
+        exit_code, output = case.run("merge-batch-run-in-queue-order")
+        in_progress_kept = (case.batches / program.MERGE_IN_PROGRESS_FILE_NAME).exists()
+        next_start = case.run("merge-batch-start")[1]
+    finally:
+        notices.chmod(0o755)
+    check("when a run in the background does not pass and the stop file is written but its "
+          "stopped notice is not, the in-progress file is kept, so the next start still finds "
+          "that main is untested",
+          exit_code == 1 and case.stop_text() is not None and in_progress_kept
+          and next_start.startswith("DIED MID-MERGE: "),
+          f"exit {exit_code}\n{output}\n{in_progress_kept}\n{next_start}")
+
     case = Case(scratch, "background-record-unreadable", [approved(10, A), approved(11, B)],
                 {"10": pr(A), "11": pr(B)},
                 merge_outcomes={"10": in_background(garbled_record=True)})
