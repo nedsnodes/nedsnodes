@@ -3050,6 +3050,24 @@ def test_the_waiting_item_read_step_keeps_the_text_read_before_the_item_was_spli
           document.read_text().count("Withdrawn version") == 1, described(again))
 
 
+def test_the_waiting_item_read_step_carries_a_waits_on_line_to_the_waiting_items_rewritten_heading():
+    later = ("## Nothing reports a renamed constant\n\n#approval_walk_item_in_category_fix_next\n\n"
+             "#approval_walk_item_waits_on The opening sentence\n\n#case_against none.\n\nRecommendation: approve.\n")
+    case = Case(document=marks_document(words_of_body(20)) + "\n" + later)
+    first = case.run(WAITING_ITEM_READ_STEP_NAME)
+    document = case.checkout / "docs" / "walk" / f"{WALK_NAME}.md"
+    document.write_text(document.read_text().replace(
+        "## Item 3 of 9: the opening sentence", "## Item 3 of 9: Keep the closing sentence"))
+    result = case.run(WAITING_ITEM_READ_STEP_NAME, "--after-fixes-reread-only-when-facts-change")
+    text = document.read_text()
+    check("after item 3's heading is rewritten, the read step rewrites the unshown item's waits-on line to the new "
+          "title instead of refusing it as naming no heading, and says so",
+          "#approval_walk_item_waits_on Keep the closing sentence" in text
+          and "#approval_walk_item_waits_on The opening sentence" not in text
+          and "changed from `the opening sentence` to `Keep the closing sentence`" in result.stdout,
+          described(first) + described(result) + text)
+
+
 def decided_item_numbers_of(name, document, approved):
     """The decided set approval_walk_minutes_read_returning_decided_item_numbers returns for document, with the
     walk-minutes approving each item of approved."""
