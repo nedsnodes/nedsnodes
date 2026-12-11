@@ -6,7 +6,7 @@ means and the approval-walk item it answers.
 Each case runs the hook as a subprocess, its real stdin-to-stdout path, in a
 scratch checkout this suite made, started through
 nn-systems/general-tools/python-program-run-as-main-from-cached-bytecode-test-launcher.py so it is compiled
-once; the case that runs it from outside the checkout starts it directly. The exit code is asserted on every case. The
+once; the case that runs it from outside the checkout only starts it in another directory. The exit code is asserted on every case. The
 hook must call no model: a fake `claude` first on PATH records each call and
 exits 1, and the cases that assert no model call read its log.
 """
