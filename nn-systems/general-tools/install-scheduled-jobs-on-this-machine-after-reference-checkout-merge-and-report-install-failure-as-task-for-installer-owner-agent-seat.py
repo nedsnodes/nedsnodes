@@ -126,6 +126,8 @@ agent_seat_task_file = _load("agent_seat_task_list_task_file_rewrite__common",
                              "agent_seat_task_list_task_file_rewrite__common.py")
 git_output = _load("git_machine_readable_output_runner_and_parser__common",
                    "git_machine_readable_output_runner_and_parser__common.py")
+kept_line_starts = _load("install_scheduled_jobs_output_kept_message_line_starts__common",
+                         "install_scheduled_jobs_output_kept_message_line_starts__common.py")
 
 REFERENCE_CHECKOUT_PATH_BY_MACHINE_NAME = {
     NED_BOX: f"{ned_box_paths.NED_BOX_HOME}/Projects/nedsnodes",
@@ -165,14 +167,23 @@ def failed_step_sentence(machine, reference_checkout, step, exit_code):
             f"{WHAT_A_FAILED_STEP_MAY_LEAVE_ON_THE_MACHINE[step]}.")
 
 
-def kept_line_instruction(machine, condition, step):
-    """The instruction line for a KEPT line, which only --remove-not-in-table prints."""
-    if step != REMOVE_NOT_IN_TABLE:
-        return ""
-    return (f"{condition}, that crontab line runs a job the table does not give {machine} "
-            f"together with a job that is not a program of the clone, and every pull fails this "
-            f"way until the line is edited: ask the user to edit that line by hand in "
-            f"{machine}'s crontab, keeping the job that is not the clone's.\n")
+def kept_line_instructions(machine, condition, output):
+    """One instruction line for each kind of KEPT line the installer's output holds."""
+    instructions = {
+        kept_line_starts.KEPT_CRONTAB_LINE_MESSAGE_START: (
+            f"{condition} for a crontab line, that line runs a job the table does not give "
+            f"{machine} together with a job that is not a program of the clone, and every pull "
+            f"fails this way until the line is edited: ask the user to edit that line by hand in "
+            f"{machine}'s crontab, keeping the job that is not the clone's.\n"),
+        kept_line_starts.KEPT_UNREADABLE_PATH_MESSAGE_START: (
+            f"{condition} for a path it could not read, every pull fails this way until that "
+            f"plist or LaunchAgents directory can be read: tell the user the path and the error "
+            f"the line gives, and leave the path as it is, because a file in LaunchAgents may be "
+            f"another program's.\n"),
+    }
+    lines = output.splitlines()
+    return "".join(instruction for start, instruction in instructions.items()
+                   if any(line.startswith(start) for line in lines))
 
 
 def find_and_fix_cause_instruction(condition, machine):
@@ -202,7 +213,7 @@ def failed_step_task_description(reference_checkout, step, exit_code, output):
     return (
         f"{sentence[0].upper()}{sentence[1:]}\n"
         + find_and_fix_cause_instruction("Before anything else", NED_BOX)
-        + kept_line_instruction(NED_BOX, "When the installer printed a KEPT line", step)
+        + kept_line_instructions(NED_BOX, "When the installer printed a KEPT line", output)
         + f"Then run `{rerun}` on ned-box: it runs {BOTH_INSTALLER_STEPS} again, marks this "
         f"task completed when both exit 0 or rewrites this description with the new failure, "
         f"and prints which it did.\n"
@@ -220,7 +231,8 @@ def failed_message(machine, reference_checkout, step, exit_code, output, why_no_
         f"The agent-seat {OWNING_AGENT_SEAT} on ned-box owns the installer and fixes its "
         f"failures, and this failure was not handed to it: {why_no_task}\n"
         + find_and_fix_cause_instruction(owner, machine)
-        + kept_line_instruction(machine, f"{owner} and the installer printed a KEPT line", step)
+        + kept_line_instructions(machine, f"{owner} and the installer printed a KEPT line",
+                                 output)
         + owner_instructions
         + rerun_instruction(owner, machine, reference_checkout)
         + user_only_fix_instruction(f"{owner} and ")
