@@ -302,12 +302,13 @@ AGENT_BINARY_DOWN_PREFIX = "AGENT-BINARY DOWN:"
 # Both undo messages share this, so that neither can drop the `--` before a path.
 STRAY_WRITE_RESTORE_ARGUMENTS = "restore --staged --worktree --"
 STOPPED_CELL_WRITE_CHECK_LINE = (
-    "The {cell} cell was stopped, so any check it made for files it wrote outside its "
-    "report is not used, and the grid could not check for such files, because {reason}; that is "
+    "The cold-read-cell {cell} was stopped, so any check it made for files it wrote outside its "
+    "report is not used, and the cold-read-grid could not check for such files, because {reason}; that is "
     + cell_common.COLD_READ_CELL_STRAY_WRITE_CHECK_SKIPPED_IS_NOT_A_CLEAN_RESULT_PHRASE
     + ".\nBefore "
-    "you do anything else, read `git status` against the edits you know are your own. "
-    "For a path git status lists whose every uncommitted change shows a reviewer wrote it, such as "
+    "you do anything else, read `git status --untracked-files=all`, which lists each untracked file "
+    "rather than its directory, against the edits you know are your own. "
+    "For a path it lists whose every uncommitted change shows a reviewer made it, such as "
     "notes about the document under review, undo it: run `rm -r -- <path>` if it is untracked or "
     f"`git --literal-pathspecs {STRAY_WRITE_RESTORE_ARGUMENTS} <path>` if it is tracked, with <path> "
     "replaced by the path as one shell-quoted argument. "
@@ -1127,9 +1128,9 @@ def lift_cell_status_lines(report_path: pathlib.Path, log_lines: list,
     """Print cell status lines before successful-attempt logs are deleted,
     each followed by the line that says what to do about it; without
     stray_write_lines, leave out the STRAY WRITE and WRITE CHECK DID NOT RUN kinds.
-    Not handled: a stopped retry's own check can see a write the grid's check cannot,
-    when the retry restored a path that someone else changed after the grid launched;
-    the grid compares with its launch snapshot, so no line names that path."""
+    Not handled: when someone else changes a path after the grid launched and a stopped
+    retry then puts it back as it was at launch, the path matches the grid's launch
+    snapshot, so no line names it, though it differs from the retry's own snapshot."""
     for line in log_lines:
         if stray_write_lines and cell_status_line(line, cell_common.STRAY_WRITE_PHRASE):
             print(f"STRAY WRITE: {line.strip()}", flush=True)
