@@ -90,6 +90,10 @@ because the Mac's Python 3.9 cannot compile its patterns. When the append
 fails, the text adds APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES,
 which say why and give the line for the agent to add; when the copy fails
 before its line is built, it adds WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES.
+A short answer whose copy fails once the open walk is found is also recorded
+outside the walk-minutes, as WALK_FINDER_FILE's docstring says under A SHORT
+ANSWER NOT COPIED; when that record fails too, the text adds
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_SHORT_ANSWER_NEITHER_COPIED_NOR_RECORDED_LINE.
 When the copy failed and expanding the answer then fails too, those lines still reach the agent, followed by
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE.
 
@@ -397,6 +401,11 @@ WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_PROMPT_NOT_COPIED_BECAUSE_ITS_AUT
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE = (
     "If the user typed this prompt, add this line as the last line of the walk-minutes {minutes}, word for word, so that "
     "a successor and a fresh-agent rewriting the item find his words:\n{line}")
+WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_SHORT_ANSWER_NEITHER_COPIED_NOR_RECORDED_LINE = (
+    "The hook also could not record, outside the walk-minutes, that this short answer was not copied, because "
+    "{error}, so the Stop hook that shows an approval-walk item blocking work next cannot see that the answer waits: "
+    "it may make another item the waiting item when this turn ends.\n"
+    "Record this answer in this turn, as the lines below say, so that it is recorded for the item the user answered.")
 ANSWERS_THAT_APPROVE = ("A", "AO", "AA")
 PENDING_USER_ALERTS_HOOK_FILE = HERE / "walk-me-through-pending-user-alerts-claim-and-insert-as-approval-walk-items-user-prompt-submit-hook.py"
 ATTENDANCE_CHECK_FILE = CHECKOUT / "nn-systems" / "general-tools" / "agent_session_unattended_by_user_check__common.py"
@@ -1001,12 +1010,20 @@ def recommendation_unknown_lines(answer_letter, numbers, walk):
 
 def answered_parts(answer, walk):
     """The waiting item's part numbers when the numbered answer answers its parts, or None."""
-    if answer["form"] != "numbered" or walk is None or len(walk.numbers) != 1 or answer["says item"]:
+    return None if walk is None else approval_walk_waiting_item_part_numbers_numbered_answer_answers(
+        answer, walk.numbers, walk.parts)
+
+
+def approval_walk_waiting_item_part_numbers_numbered_answer_answers(answer, waiting_numbers, parts_by_item):
+    """The one waiting item's part numbers when the numbered answer answers its parts, as the docstring's PARTS OF
+    THE WAITING ITEM says, or None; parts_by_item is WalkState.parts for the walk whose waiting items are
+    waiting_numbers."""
+    if answer["form"] != "numbered" or len(waiting_numbers) != 1 or answer["says item"]:
         return None
     # Many items number their own number among their parts; `2 a` while item 2 waits answers the item.
-    if {number for number, _ in answer["pairs"]} == set(walk.numbers):
+    if {number for number, _ in answer["pairs"]} == set(waiting_numbers):
         return None
-    parts = walk.parts.get(walk.numbers[0])
+    parts = parts_by_item.get(waiting_numbers[0])
     if parts and all(number.isdigit() and int(number) in parts for number, _ in answer["pairs"]):
         return parts
     return None
@@ -1148,14 +1165,22 @@ def checked_item_numbers(answer, walk):
     """The waiting items to which the answer gives A, AO, Aa or D, in the order the walk names them."""
     if walk is None:
         return []
+    return approval_walk_waiting_item_numbers_answer_gives_one_of_codes(
+        answer, walk.numbers, walk.parts, lambda code: code in CHANGE_MAKING_ANSWERS)
+
+
+def approval_walk_waiting_item_numbers_answer_gives_one_of_codes(answer, waiting_numbers, parts_by_item, wanted):
+    """The waiting items, of waiting_numbers, to which the parsed_answer answer gives a code for which wanted(code) is
+    true, in the order waiting_numbers names them: a numbered answer's numbers are part numbers or item numbers as
+    the docstring's PARTS OF THE WAITING ITEM says, given parts_by_item, WalkState.parts for that walk."""
     if answer["form"] != "numbered":
-        return list(walk.numbers) if answer["code"] in CHANGE_MAKING_ANSWERS else []
-    parts = answered_parts(answer, walk)
-    letters = {number: [] for number in walk.numbers}
+        return list(waiting_numbers) if wanted(answer["code"]) else []
+    parts = approval_walk_waiting_item_part_numbers_numbered_answer_answers(answer, waiting_numbers, parts_by_item)
+    letters = {number: [] for number in waiting_numbers}
     for number, letter in answer["pairs"]:
         # Part numbers answer the one waiting item.
-        letters.get(walk.numbers[0] if parts else number, []).append(letter)
-    return [number for number in walk.numbers if set(letters[number]) & set(CHANGE_MAKING_ANSWERS)]
+        letters.get(waiting_numbers[0] if parts else number, []).append(letter)
+    return [number for number in waiting_numbers if any(map(wanted, letters[number]))]
 
 
 RENDERED_CHILD_TYPES = ("text", "code_inline", "html_inline", "image")
@@ -1337,7 +1362,7 @@ def user_message_copied_to_walk_minutes(payload):
     """Copy the prompt into the open approval-walk's walk-minutes, as the docstring's EVERY MESSAGE HE TYPES IS COPIED
     says; return the lines the context adds: none, or, when the copy fails, what to do."""
     prompt = payload.get("prompt") or ""
-    minutes = line = typed = None
+    minutes = value = line = typed = None
     author_unknown_lines = []
     try:
         if not prompt.strip() or agent_session_unattended():
@@ -1376,10 +1401,24 @@ def user_message_copied_to_walk_minutes(payload):
         if typed is None:
             return [WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_PROMPT_NOT_COPIED_BECAUSE_ITS_AUTHOR_COULD_NOT_BE_READ_LINE.format(
                 error=repr(error))]
+        record_lines = short_answer_not_copied_record_lines(minutes, value, prompt, line)
         if line is not None:
             return [text.format(minutes=minutes, error=repr(error), line=line)
-                    for text in APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES]
-        return author_unknown_lines + [text.format(error=error) for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES]
+                    for text in APPROVAL_WALK_WAITING_ITEM_USER_OWN_WORDS_REPLY_NOT_RECORDED_LINES] + record_lines
+        return author_unknown_lines + [text.format(error=error) for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINES] + record_lines
+    return []
+
+
+def short_answer_not_copied_record_lines(minutes, value, prompt, line):
+    """Record a short answer the hook found the open walk for but could not copy, as the walk finder's docstring's A
+    SHORT ANSWER NOT COPIED says; return the lines the context adds: none, or, when recording fails, what to do."""
+    if minutes is None or value is None or parsed_answer(prompt) is None:
+        return []
+    try:
+        load_walk_finder().approval_walk_short_answer_not_copied_record_append(minutes, value, prompt, line, os.environ)
+    except Exception as error:  # noqa: BLE001 - the copy-failure lines must still reach the agent
+        return [WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_SHORT_ANSWER_NEITHER_COPIED_NOR_RECORDED_LINE.format(
+            error=repr(error))]
     return []
 
 

@@ -128,6 +128,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("nn-systems/skills/walk-me-through/walk-me-through-agent-question-to-user-outside-approval-walk-items-refusal-stop-hook.py", "NO_PAGE_TEMPLATE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-agent-question-to-user-outside-approval-walk-items-refusal-stop-hook.py", "NO_WALK_REFUSAL_INSTRUCTIONS"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-agent-question-to-user-outside-approval-walk-items-refusal-stop-hook.py", "REFUSAL_INSTRUCTIONS"): LATER_PART,
+    ("nn-systems/skills/walk-me-through/walk-me-through-approval-walk-unshown-item-blocking-work-made-next-shown-and-turn-end-refused-once-stop-hook.py", "HOOK_FAILED_LINE"): HOOK_FAILED,
     ("nn-systems/skills/walk-me-through/walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py", "NO_DECISION_INSTRUCTIONS"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py", "OLD_MARKER_INSTRUCTIONS"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-agent-reply-to-user-not-ending-with-waiting-item-closing-line-refusal-stop-hook.py", "REPLY_LACKS_CLOSING_LINE_INSTRUCTIONS"): LATER_PART,
@@ -154,6 +155,7 @@ CONSTANTS_THAT_OPEN_NO_RULE_MESSAGE = {
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_ADD_GIVEN_LINE_TO_WALK_MINUTES_FILE_IF_USER_TYPED_PROMPT_NOT_COPIED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "ITEM_TEXT_UNREADABLE_LINES"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE"): LATER_PART,
+    ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_SHORT_ANSWER_NEITHER_COPIED_NOR_RECORDED_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "NEVER_SHOWN_REASON"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "NUMBERED_ALL_NAMED_LINE"): LATER_PART,
     ("nn-systems/skills/walk-me-through/walk-me-through-user-short-answer-to-approval-walk-item-expanded-into-instructions-user-prompt-submit-hook.py", "NUMBERED_REFUSED_LINES"): LATER_PART,
@@ -300,6 +302,7 @@ HOOKS_THAT_PRINT_NO_RULE_MESSAGE = {
 # (hook path, rule ID): every message constant of that hook the ID opens, when it opens
 # more than one; each is a variant of the one rule's message.
 MESSAGE_VARIANTS_OF_ONE_RULE = {
+    ("nn-systems/skills/walk-me-through/walk-me-through-approval-walk-unshown-item-blocking-work-made-next-shown-and-turn-end-refused-once-stop-hook.py", "walk-me-through-agent-turn-end-refused-once-to-show-approval-walk-item-blocking-work-next"): {"CHECK_REFUSED_REASON", "ITEM_BLOCKING_WORK_BUMPED_REASON"},
     (".claude/guard-hooks/claude-code-tmux-kill-server-and-kill-session-missing-server-selection-refusal-hook.py", "bash-guard-tmux-kill-without-socket-option"): {"REFUSAL_WITHOUT_COMMAND_MESSAGE", "REFUSAL_WITH_COMMAND_TEMPLATE"},
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "bash-guard-gh-issue-body-or-title-set-by-hand"): {"EDIT_BODY_REFUSAL", "EDIT_TITLE_REFUSAL"},
     (".claude/guard-hooks/ghi-issue-write-hand-typed-gh-command-refusal.py", "bash-guard-gh-issue-comment"): {"CLOSE_WITH_COMMENT_REFUSAL", "COMMENT_REFUSAL", "NO_COMMENTS_LINE", "REOPEN_WITH_COMMENT_REFUSAL"},

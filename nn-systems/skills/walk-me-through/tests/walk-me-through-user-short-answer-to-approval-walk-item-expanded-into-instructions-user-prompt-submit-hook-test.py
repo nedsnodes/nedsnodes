@@ -11,6 +11,7 @@ hook must call no model: a fake `claude` first on PATH records each call and
 exits 1, and the cases that assert no model call read its log.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -39,6 +40,9 @@ HOOK_START = [sys.executable, str(Path(__file__).resolve().parents[3] / "general
                                   / "python-program-run-as-main-from-cached-bytecode-test-launcher.py"),
               str(HOOK_SCRIPT)]
 SUITE_ROOT = Path(tempfile.mkdtemp(prefix="short-answer-expansion-hook-test-")).resolve()
+# Every hook this suite starts inherits it, so no case writes a not-copied record outside the suite's folder.
+NOT_COPIED_RECORDS = SUITE_ROOT / "short-answer-not-copied-records"
+os.environ["WALK_ME_THROUGH_SHORT_ANSWER_NOT_COPIED_RECORDS_DIRECTORY"] = str(NOT_COPIED_RECORDS)
 WALK_NAME = "reboot-test-older-open-items-2026-10-15"
 EXPANDED_RULE_ID_OPENING = "[rule walk-me-through-short-answer-expanded-into-instructions] "
 NOT_SHOWN_RULE_ID_OPENING = "[rule walk-me-through-short-answer-to-item-not-shown-discarded] "
@@ -3433,6 +3437,50 @@ def test_every_typed_message_copy_that_fails_is_reported_to_the_agent():
               result.returncode == 0 and context.startswith(COPY_FAILED_RULE_OPENING) and "PermissionError" in context
               and context.split("\n")[-1].startswith("The hook also failed to expand this prompt")
               and case.copied_lines() == [], f"{result!r}")
+
+
+def not_copied_records(minutes):
+    path = NOT_COPIED_RECORDS / (
+        f"{minutes.name}-{hashlib.sha256(str(minutes.resolve()).encode('utf-8')).hexdigest()[:16]}.jsonl")
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+
+def test_a_short_answer_whose_copy_fails_is_recorded_outside_the_walk_minutes():
+    if os.geteuid() == 0:  # root writes a mode-444 file, so the failure cannot be caused
+        return
+    for prompt, recorded in (("a", True), ("1 a 2 d", True), ("a question", False)):
+        case = CopyCase()
+        case.minutes.chmod(0o444)
+        try:
+            result = case.run(prompt)
+        finally:
+            case.minutes.chmod(0o644)
+        records = not_copied_records(case.minutes)
+        check(f"{prompt!r} whose append fails is {'recorded' if recorded else 'not recorded'} outside the walk-minutes",
+              result.returncode == 0 and (records == [{"value": "item 3 of 9", "prompt": prompt,
+                                                       "line": records[0]["line"]}] if recorded else records == [])
+              and (not recorded or records[0]["line"].startswith("#user_message_copied needs_no_outcome")),
+              f"{result!r} {records}")
+    case = CopyCase("#next_to_present the next one")
+    result = case.run("a")
+    records = not_copied_records(case.minutes)
+    check("a short answer whose copied line cannot be built is recorded with no line",
+          result.returncode == 0 and records == [{"value": "the next one", "prompt": "a", "line": None}],
+          f"{result!r} {records}")
+    case = CopyCase()
+    blocked = SUITE_ROOT / "records-folder-is-a-file"
+    blocked.write_text("")
+    case.minutes.chmod(0o444)
+    try:
+        result = case.run("a", environment_extra={
+            "WALK_ME_THROUGH_SHORT_ANSWER_NOT_COPIED_RECORDS_DIRECTORY": str(blocked / "records")})
+    finally:
+        case.minutes.chmod(0o644)
+    context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"] if result.stdout else ""
+    check("a short answer neither copied nor recorded says so after the copy-failure lines, and is still expanded",
+          result.returncode == 0 and context.startswith("The hook could not record the user's reply in the walk-minutes")
+          and "The hook also could not record, outside the walk-minutes, that this short answer was not copied" in context
+          and "NotADirectoryError" in context and "The user answered \"a\" to item 3 of 9" in context, f"{result!r}")
 
 
 def hook_copy_beside_walk_finder_that_cannot_load():
