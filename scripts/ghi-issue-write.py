@@ -70,8 +70,8 @@ adopt another issue.
 
 The scan reads bodies directly rather than using GitHub's search index,
 which is not immediate: a rerun seconds after a failure must still find the
-issue, and the REST issues endpoint, read page by page, answers from the
-API rather than the index.
+issue, and `gh issue list --json body` answers from the API rather than the
+index.
 
 WHAT A RERUN TESTS, and why it is not the branch. Step 4 asks first
 whether one of main's files for the issue is already the file this run
@@ -1107,14 +1107,13 @@ def open_issues_with_bodies(repo: str, runner):
     key, and which open issues are filings still in flight. Asking twice
     would be two API calls for an answer that cannot change between them.
 
-    Every page is read: an issue past any fixed listing limit would drop
-    out of both questions, and a rerun would file a second issue. The
-    issues endpoint also returns pull requests, which are dropped."""
+    The limit is set above any count of open issues, because an issue past
+    it would drop out of both questions, and a rerun would file a second
+    issue. gh reads only as many pages as there are issues."""
     completed = runner(
-        ["gh", "api", "--paginate", "--slurp",
-         f"repos/{repo}/issues?state=open&per_page=100"])
-    return [issue for page in json.loads(completed.stdout or "[]")
-            for issue in page if "pull_request" not in issue]
+        ["gh", "issue", "list", "--repo", repo, "--state", "open",
+         "--limit", "100000", "--json", "number,body,title"])
+    return json.loads(completed.stdout or "[]")
 
 
 def find_existing_pairing(issues, key: str):
