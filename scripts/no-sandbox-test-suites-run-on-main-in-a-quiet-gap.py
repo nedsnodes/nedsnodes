@@ -12,7 +12,7 @@ The seams are flags the tests use; cron passes none, so each takes its default:
   --log-store-root              /home/nedlern/nedsnodes-logs
   --temporary-directory         holds the directory, named in step 6, of the worktree of
                                 main and the logs: where the runner makes its own log directories,
-                                as its --log-dir help says
+                                as the --log-dir entry of its docstring says
   --runner-lock-file            ~/.claude/.run-all-test-suites.lock, the runner's own default
   --test-suite-runner-program   scripts/run-all-test-suites.py in the worktree of step 6
 
