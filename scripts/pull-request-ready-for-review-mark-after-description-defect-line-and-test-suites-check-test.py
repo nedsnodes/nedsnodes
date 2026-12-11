@@ -959,10 +959,31 @@ def main():
         finally:
             os.close(write_end)
 
-    entry_point = PROGRAM_PATH.read_text(encoding="utf-8").split(
-        'if __name__ == "__main__":', 1)[-1].strip()
-    check("the command's entry point runs main through exit_status_with_standard_output_flushed",
-          entry_point == "sys.exit(exit_status_with_standard_output_flushed(main))", entry_point)
+    def command_help_ended_with_standard_output_closed(standard_error_too):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        environment = {key: value for key, value in os.environ.items()
+                       if key != "PYTHONUNBUFFERED"}
+        try:
+            return subprocess.run(
+                [sys.executable, str(PROGRAM_PATH), "--help"], stdout=write_end,
+                stderr=write_end if standard_error_too else subprocess.PIPE, text=True,
+                timeout=60, check=False, env=environment)
+        finally:
+            os.close(write_end)
+
+    ended = command_help_ended_with_standard_output_closed(standard_error_too=False)
+    check("the command itself, run with its standard output a closed pipe, keeps its own exit "
+          "status and says on standard error that its output was lost and that it ended without "
+          "a refusal or failure",
+          ended.returncode == 0
+          and "this command's standard output could not be delivered" in ended.stderr
+          and "The command ended without a refusal or failure" in ended.stderr
+          and "Exception ignored" not in ended.stderr, (ended.returncode, ended.stderr))
+    ended = command_help_ended_with_standard_output_closed(standard_error_too=True)
+    check("the command itself, run with standard output and standard error on one closed pipe, "
+          "keeps its own exit status, since the notice that the output was lost is best-effort",
+          ended.returncode == 0, ended.returncode)
     ended = ended_with_standard_output_closed(
         "runner = test.FakeRunner(suites=test.answers('test run line\\n'))\n"
         "sys.exit(program.exit_status_with_standard_output_flushed(lambda: program.main(\n"
@@ -974,6 +995,11 @@ def main():
           ended.returncode == program.EXIT_MARK_READY_REFUSED_OR_FAILED
           and "this command's standard output could not be delivered" in ended.stderr
           and "Exception ignored" not in ended.stderr, (ended.returncode, ended.stderr))
+    check("the notice for a refusal or failure gives the exact command to run again with its "
+          "output kept in a file, and says that running it again is safe",
+          "The command refused or failed, and the lost lines held the reason." in ended.stderr
+          and 'out=$(mktemp) && python3 -c > "$out" 2>&1; cat "$out"' in ended.stderr
+          and "Running it again is safe" in ended.stderr, ended.stderr)
     ended = ended_with_standard_output_closed(
         "sys.stdout.write('already ready\\n')\n"
         "sys.exit(program.exit_status_with_standard_output_flushed(lambda: 0))\n")
