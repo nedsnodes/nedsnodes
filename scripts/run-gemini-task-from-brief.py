@@ -80,7 +80,31 @@ def _load(name, path):
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 agy_cell = _load("cold_read_agy_cell", ROOT / "nn-systems/cold-read/cold-read-agy-cell.py")
 codex_task = _load("run_codex_task_from_brief", ROOT / "scripts/run-codex-task-from-brief.py")
+git_environment = _load("git_redirecting_environment_variables_removal__common",
+                        ROOT / "nn-systems/general-tools/git_redirecting_environment_variables_removal__common.py")
 PROGRAM = "run-gemini-task-from-brief"
+
+
+def codex_task_instead_text_for_checkout(checkout: pathlib.Path) -> str:
+    """Return what an oversize brief's refusal says to run instead: the Codex launcher, with
+    --outside-git-checkout when git says -C is not a git checkout.
+
+    Run only for a refusal. git runs without the variables that would point it at another repository,
+    so it judges -C itself; when git cannot tell, the text says so rather than guess."""
+    text = ("run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o, giving it a "
+            "codex model with -m in place of any Gemini one")
+    try:
+        probe = subprocess.run(["git", "-C", str(checkout), "rev-parse", "--is-inside-work-tree"],
+                               capture_output=True, text=True, check=False,
+                               env=git_environment.environment_without_git_redirecting_variables())
+    except OSError as error:
+        return text + f", and --outside-git-checkout if -C is not a git checkout (git could not be run to tell: {error})."
+    if probe.returncode == 0 and probe.stdout.strip() == "true":
+        return text + "."
+    if "not a git repository" in probe.stderr:
+        return text + ", and --outside-git-checkout, because -C is not a git checkout."
+    return (text + ", and --outside-git-checkout if -C is not a git checkout (git could not tell: "
+            + (probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}") + ").")
 
 
 def _parser():
@@ -139,18 +163,16 @@ def main(argv=None):
         prompt = brief.read_text(encoding="utf-8")
         if not prompt.strip():
             raise RuntimeError("the brief is empty")
+        task = prompt + f"\n\nWrite the task's report to this exact file: {report}\n"
         try:
-            prompt_arguments, stdin_text = agy_cell.agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(
-                prompt + f"\n\nWrite the task's report to this exact file: {report}\n",
-                prompt_source=f"the --brief file {brief} and one line naming the report",
-                instead="run scripts/run-codex-task-from-brief.py with the same -C, --brief and -o, giving it a "
-                        "codex model with -m in place of any Gemini one"
-                        + ("" if subprocess.run(["git", "-C", str(checkout), "rev-parse", "--is-inside-work-tree"],
-                                                capture_output=True, check=False).returncode == 0 else
-                           ", and --outside-git-checkout, because -C is not a git checkout") + ".")
+            agy_cell.agy_prompt_over_user_message_limit_refusal_check(
+                task, prompt_source=f"the --brief file {brief} and one line naming the report",
+                instead_text_build=lambda: codex_task_instead_text_for_checkout(checkout))
         except agy_cell.AgyPromptOverUserMessageLimitRefusal as refusal:
             print("\n".join(f"{PROGRAM}: {line}" for line in str(refusal).splitlines()), file=sys.stderr)
             return refusal.exit_code
+        prompt_arguments, stdin_text = (
+            agy_cell.agy_command_arguments_and_stream_json_stdin_line_build_for_already_length_checked_prompt(task))
         stage = "taking an agy run slot"
         slot.take()
         stage = "preparing the sandbox"
