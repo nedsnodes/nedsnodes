@@ -163,6 +163,11 @@ NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE = (
     "0 6 * * 1 /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/general-tools/"
     "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.py >> "
     "/home/nedlern/.claude/reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write.log 2>&1")
+# The head test run of the next waiting pull request ahead of its review, on ned-box alone.
+NED_BOX_WAITING_PULL_REQUEST_HEAD_TEST_RUN_LINE = (
+    "5-59/10 * * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/scripts/"
+    "merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs.py >> "
+    "/home/nedlern/.claude/merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs.log 2>&1")
 # The one count of cold-read-fast-read finding outcomes, 14 days after its first run, on ned-box alone.
 NED_BOX_FINDING_OUTCOMES_COUNT_LINE = (
     "15 8 * * * /usr/bin/python3 /home/nedlern/Projects/nedsnodes/nn-systems/cold-read/"
@@ -353,7 +358,8 @@ check("the table's jobs are the two typed by hand before this program, the workt
       "transcripts, the one count of cold-read-fast-read finding outcomes, the deletion of "
       "old agent-seat terminal captures, the open-pull-request watcher's poll, the standing "
       "user-rulings store's each-minute add, the hourly file-name list of the newest "
-      "Timeshift snapshot, the weekly count of the reminder-cooldown's events, and no other",
+      "Timeshift snapshot, the weekly count of the reminder-cooldown's events, the head test run of the next waiting "
+      "pull request ahead of its review, and no other",
       sorted(real_jobs) == ["agent-seat-idle-sweep-headless-judge-wake-messages-send-and-user-alerts-write",
                             "agent-seat-terminal-captures-older-than-seven-days-delete",
                             "claude-code-registered-hook-rule-ids-in-both-machines-transcripts-weekly-count-and-never-seen-rules-report",
@@ -367,6 +373,7 @@ check("the table's jobs are the two typed by hand before this program, the workt
                             "log-store-session-dialogs-refresh",
                             "merge-lane-ghi-md-edit-pull-requests-provisional-additions-only-check-approve-and-merge",
                             "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job",
+                            "merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs",
                             "nn-shared-database-newest-backup-copy-to-mac",
                             "nn-shared-database-nightly-backup-with-integrity-check",
                             "no-sandbox-test-suites-run-on-main-in-a-quiet-gap",
@@ -447,6 +454,22 @@ check("the count of cold-read-fast-read finding outcomes runs on ned-box alone, 
       and "nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py"
       in (REPOSITORY_ROOT / finding_outcomes_count["program"]).read_text(encoding="utf-8"),
       installer.cron_line(ned_box, finding_outcomes_count, finding_outcomes_count["on"]["ned-box"]))
+waiting_pull_request_head_test_run = real_jobs[
+    "merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs"]
+waiting_pull_request_head_test_run_documentation = (
+    REPOSITORY_ROOT / waiting_pull_request_head_test_run["program"]).read_text(encoding="utf-8")
+check("the head test run of the next waiting pull request ahead of its review runs on ned-box alone, "
+      "every 10 minutes from minute 5, and its program documents the table's line and names this installer",
+      list(waiting_pull_request_head_test_run["on"]) == ["ned-box"]
+      and installer.cron_line(ned_box, waiting_pull_request_head_test_run,
+                              waiting_pull_request_head_test_run["on"]["ned-box"])
+      == NED_BOX_WAITING_PULL_REQUEST_HEAD_TEST_RUN_LINE
+      and f"    {NED_BOX_WAITING_PULL_REQUEST_HEAD_TEST_RUN_LINE}\n"
+      in waiting_pull_request_head_test_run_documentation
+      and "nn-systems/general-tools/install-scheduled-jobs-on-this-machine.py"
+      in waiting_pull_request_head_test_run_documentation,
+      installer.cron_line(ned_box, waiting_pull_request_head_test_run,
+                          waiting_pull_request_head_test_run["on"]["ned-box"]))
 reminder_cooldown_weekly_count = real_jobs["reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write"]
 reminder_cooldown_weekly_count_documentation = (
     REPOSITORY_ROOT / reminder_cooldown_weekly_count["program"]).read_text(encoding="utf-8")
@@ -571,7 +594,9 @@ check("--print as ned-box prints ned-box's cron lines from the real table and ru
           "merge-lane-open-prs-watch-and-reviewer-assign-poll-once-every-minute-cron-job — cron line:",
           NED_BOX_OPEN_PULL_REQUEST_WATCHER_POLL_LINE,
           "reminder-cooldown-events-weekly-count-and-change-advice-user-alert-write — cron line:",
-          NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE],
+          NED_BOX_REMINDER_COOLDOWN_EVENTS_WEEKLY_COUNT_LINE,
+          "merge-lane-waiting-pull-request-head-test-run-ahead-of-review-while-no-other-test-run-runs — cron line:",
+          NED_BOX_WAITING_PULL_REQUEST_HEAD_TEST_RUN_LINE],
       (exit_code, printed.getvalue(), errors.getvalue()))
 printed, errors = io.StringIO(), io.StringIO()
 with redirect_stdout(printed), redirect_stderr(errors):
