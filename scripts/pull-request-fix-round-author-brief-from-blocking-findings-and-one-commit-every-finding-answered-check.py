@@ -134,8 +134,10 @@ not the round's doing, so it passes, names the suite, and records it in
 PULL_REQUEST_FIX_ROUND_CHECK_TEST_SUITES_ALSO_FAILING_AT_FROZEN_HEAD_RECORD_FILE_NAME in the git directory under the checked commit. Once
 the pushed head is the checked commit or the frozen-head, it prints the message for the round's merge-lane, which
 the agent sends with SendMessage, since a program cannot, naming the suites that record holds for the
-checked commit; it runs no suite then. When the round has no commit, it first posts the round record,
-unless one already names the round's latest changes-requested review.
+checked commit; it runs no suite then. Before that message, with a fix commit pushed or with none, it posts the
+round record, unless the record in force for the round already names the same reviews and settled ids; a rerun
+whose answers settle other findings posts a corrected record, naming only those of the corrected record's reviews
+that the round still holds, so a review posted on the same head since stays in the next round.
 
 --move-change-to-own-pull-request-cut-new-topic-branch and --move-change-to-own-pull-request-finish carry a
 change the round moves out of the pull request to a new topic branch, in the same worktree. The first runs on
@@ -1314,23 +1316,38 @@ def answer_opening(answer):
 
 def refuse_answer_without_its_opening(answers, path, blocking_count):
     """Each entry opens with what it did to its finding, which the round record and the follow-up block read; a
-    blocking finding cannot be left for the follow-up, since it holds the merge."""
+    blocking finding cannot be left for the follow-up, since it holds the merge. Every such entry is named in one
+    refusal, so one rerun can follow all the fixes."""
     openings = ", ".join(f'"{opening}"' for opening in
                          (*ANSWER_OPENINGS_THAT_SETTLE_A_FINDING, ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP))
-    for index, answer in answers.items():
-        opening = answer_opening(answer)
-        if opening is None:
-            raise Refused(f"The answers file {path} has entry {index}, which does not open with one of {openings}. "
-                          "The round record names the findings the round settled by that opening, and merge-lane-2's "
-                          "follow-up after the merge asks again for every other one.\n"
-                          f"Make entry {index} start, after its number, with the opening that says what you did, "
-                          "then run the check again.")
-        if opening == ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP and index <= blocking_count:
-            raise Refused(f"The answers file {path} leaves blocking finding {index} for the follow-up, but a "
-                          "blocking finding holds the merge until this round settles it.\n"
-                          f"Fix it, or say why it does not hold, and make entry {index} start with "
-                          f"\"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[0]}:\" or \"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[1]}:\", "
-                          "then run the check again.")
+    without_opening = [index for index, answer in answers.items() if answer_opening(answer) is None]
+    blocking_left = [index for index, answer in answers.items()
+                     if answer_opening(answer) == ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP and index <= blocking_count]
+    problems = []
+    if without_opening:
+        problems.append(f"The answers file {path} has {entries_named(without_opening)} that open"
+                        f"{'s' if len(without_opening) == 1 else ''} with none of {openings}. The round record names "
+                        "the findings the round settled by that opening, and merge-lane-2's follow-up after the "
+                        "merge asks again for every other one.\n"
+                        f"Make {entries_named(without_opening, 'each of ')} start, after its number, with the "
+                        "opening that says what you did.")
+    if blocking_left:
+        settling = ", ".join(f'"{MOVED_TO_PULL_REQUEST_PREFIX}"' if opening == MOVED_TO_PULL_REQUEST_PREFIX.rstrip()
+                             else f'"{opening}:"' for opening in ANSWER_OPENINGS_THAT_SETTLE_A_FINDING)
+        problems.append(f"The answers file {path} leaves blocking {'finding' if len(blocking_left) == 1 else 'findings'} "
+                        f"{', '.join(map(str, blocking_left))} for the follow-up, but a blocking finding holds the "
+                        "merge until this round settles it.\n"
+                        "Fix it, say why it does not hold, or move its change to a new pull request, and make "
+                        f"{entries_named(blocking_left, 'each of ')} start with one of {settling}.")
+    if problems:
+        raise Refused("\n".join(problems) + f"\nThen run the check again: {shlex.join(['python3', *sys.argv])}")
+
+
+def entries_named(indexes, each=""):
+    """"entry 3", or "entries 3, 5" led by each; one entry takes no lead."""
+    if len(indexes) == 1:
+        return f"entry {indexes[0]}"
+    return f"{each}entries {', '.join(map(str, indexes))}"
 
 
 def settled_finding_comment_ids(answers, findings):
@@ -1836,11 +1853,16 @@ def check_round(number, reviewer_login, answers_path, commit_name,
         message += ["nn-test-suites that fail at the frozen-head too, so not because of this round: "
                     + ", ".join(recorded_suites) + "."]
     settled = settled_finding_comment_ids(answers, findings)
-    # A rerun after an answer changed posts a corrected record, which supersedes the record it corrects. The records
-    # are read again here, not kept from the run's start: another --check run may have posted one during the suites.
-    if (frozen_head, set(round_review_ids), set(settled)) not in round_records_in_force(round_records(number)):
+    # A rerun after an answer changed posts a corrected record, which supersedes the record it corrects. It names
+    # only reviews the record in force for this round names and the round still holds: a review posted on the same
+    # head since then belongs to the next round, and naming it here would count it as answered.
+    in_force = round_records_in_force(round_records(number))
+    recorded_review_ids = next((sorted(review_ids & set(round_review_ids))
+                                for head, review_ids, _settled in reversed(in_force)
+                                if head == frozen_head and review_ids & set(round_review_ids)), round_review_ids)
+    if (frozen_head, set(recorded_review_ids), set(settled)) not in in_force:
         gh(["api", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "-f", "body=" + ROUND_RECORD_FORMAT.format(
-            frozen_head=frozen_head, review_ids=" ".join(map(str, round_review_ids)),
+            frozen_head=frozen_head, review_ids=" ".join(map(str, recorded_review_ids)),
             settled_comment_ids=" ".join(map(str, settled)) or "none",
             program=f"scripts/{Path(PROGRAM).name}")])
     lines += ["", f"Send {merge_lane} this message with SendMessage:", "", *message]

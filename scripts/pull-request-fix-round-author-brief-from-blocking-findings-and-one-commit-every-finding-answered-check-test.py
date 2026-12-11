@@ -1972,6 +1972,18 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
           "naming the fewer reviews, which supersedes the earlier record",
           code == 0 and len(posts) == 1 and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3],
           err + out + json.dumps(posts))
+    next_commissioned = review(state="COMMENTED", review_id=23, commit_id=frozen_head, login="mac-claude",
+                               body="REQUEST_CHANGES")
+    next_round_started = dict(
+        routes_for(frozen_head, [reviewer, first, next_commissioned], review_id=21) | comments_route(20, [])
+        | comments_route(23, []),
+        **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21], settled_comment_ids=[1])])}})
+    code, out, err = run(root, repository, next_round_started, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
+    posts = [call for call in gh_calls(root) if "-f" in call]
+    check("check: a corrected record leaves out a review posted on the same head after the record it corrects, "
+          "so the next round's review is not counted as answered",
+          code == 0 and len(posts) == 1 and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3],
+          err + out + json.dumps(posts))
     failing = dict(one_round, **{ROUND_RECORD_POST + "*": {"exit": 1, "stderr": "HTTP 403"}})
     code, out, err = run(root, repository, failing, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: when the record cannot be posted, it fails with exit 2 and prints no message for merge-lane-2",
@@ -3447,12 +3459,20 @@ def fix_later_cases(root, repository, base, frozen_head):
         root, "1. Fixed: the error is raised.\n2. Added the timeout case.\n3. Fixed: spelt the name right.\n"))
     check("fix-later: --check refuses an entry that does not open with what the round did, naming the entry and "
           "the openings",
-          code == 1 and "has entry 2, which does not open with one of" in err
-          and '"Fixed", "Does not hold", "Moved to pull request", "Left for the follow-up"' in err, err + out)
+          code == 1 and "has entry 2 that opens with none of" in err
+          and '"Fixed", "Does not hold", "Moved to pull request", "Left for the follow-up"' in err
+          and "Then run the check again: python3 " in err and " --check --answers " in err, err + out)
+    code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
+        root, "1. Added the raise.\n2. Added the timeout case.\n3. Spelt the name right.\n"))
+    check("fix-later: --check names every entry without its opening in one refusal",
+          code == 1 and "has entries 1, 2, 3 that open with none of" in err
+          and "Make each of entries 1, 2, 3 start" in err, err + out)
     code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
         root, "1. fixed: the error is raised.\n2. LEFT FOR THE FOLLOW-UP: later.\n3. Fixed: spelt the name right.\n"))
-    check("fix-later: --check refuses a blocking finding left for the follow-up, reading the opening in any case",
-          code == 1 and "leaves blocking finding 2 for the follow-up" in err, err + out)
+    check("fix-later: --check refuses a blocking finding left for the follow-up, reading the opening in any case, "
+          "and names every opening that settles it",
+          code == 1 and "leaves blocking finding 2 for the follow-up" in err
+          and '"Fixed:", "Does not hold:", "Moved to pull request "' in err, err + out)
     settled_record = dict(pushed, **{ISSUE_COMMENTS: {"stdout": lines([{
         "id": 901, "body": "Fix-round answered every finding: frozen-head " + frozen_head + ", reviews "
                            + "11. Settled findings' comment ids: 1 3 6.\n"}])}})
@@ -3466,7 +3486,7 @@ def fix_later_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
         root, GOOD_ANSWERS + "3. Fixed paths still fail elsewhere, so this waits.\n"))
     check("fix-later: --check refuses an entry whose first word is an opening without its delimiter",
-          code == 1 and "has entry 3, which does not open with one of" in err, err + out)
+          code == 1 and "has entry 3 that opens with none of" in err, err + out)
 
 
 REPLACED_NUMBER = 5
