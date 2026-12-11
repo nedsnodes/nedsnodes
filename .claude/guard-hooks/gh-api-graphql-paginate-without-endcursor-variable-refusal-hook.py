@@ -19,6 +19,19 @@ Commands are read with the shared shell reader on tree-sitter-bash, past
 wrappers such as env and timeout, and the command string of bash, sh or zsh -c
 and the remote command of ssh are read the same way; a query file named in an
 ssh remote command is on the other machine and is not read.
+
+Not handled:
+- Let through, though gh would loop: --paginate=true; -f='query=...' or a
+  combined short option, as in -if query=...; a query with $endCursor only in
+  a comment or a string; any query when this process cannot use the parser
+  and the shell reader uses a new process, though a notice is then shown.
+- Refused, though gh may not loop: --paginate --paginate=false; a variable
+  written `$ endCursor`; bash -c "... query='$QUERY'", whose $QUERY the outer
+  shell fills in; -F query=@/dev/stdin.
+- Either, wrongly: a relative @file after `cd` or under env -C is read from
+  the Bash call's working directory.
+- -F query=@<path> naming a FIFO or an open pipe blocks the hook until its
+  timeout.
 """
 
 # Deferred annotations let the hook load on the Mac's system Python 3.9.
