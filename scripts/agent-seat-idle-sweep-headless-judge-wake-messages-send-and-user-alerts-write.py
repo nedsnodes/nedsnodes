@@ -1820,7 +1820,9 @@ class Sweep:
         closing sentence, still counts for every entry it keeps, and one that drops or changes an
         entry loses the credit for that task alone, so a later rule 5 message may name it again.
         Not handled: a subject that holds another task's whole entry, `#<id> "<subject>"`, also
-        counts that other task as reminded when only this one is sent."""
+        counts that other task as reminded when only this one is sent; and a subject that holds
+        the next task's entry opening makes the next entry start inside it, so a send that drops
+        this task's entry costs the next task its credit too."""
         if not sent:
             return
         sent_text = " ".join(sent["text"].split())
@@ -2116,8 +2118,10 @@ def open_tasks_listing_entries(text, task_ids):
     quote and full stop. An entry text does not hold is left out. Not handled: a subject that
     holds the listing's delimiters, the next task's entry opening or a quote and full stop, cuts
     its entry short, so a send that drops the rest of that subject still counts it as reminded;
-    and the first listing in text is taken, so when the judge's prose quotes an earlier listing
-    for the same task, that one is read in place of the listing code appended."""
+    and reading starts at the first listing in text, so when the judge's prose quotes an earlier
+    listing that opens with the same task, the first entry runs from that earlier listing to the
+    next task's entry, which may be in the listing code appended, and a send that keeps only the
+    appended listing loses the first task's credit."""
     if not task_ids:
         return {}
     start = text.find(f'{OPEN_TASKS_LISTING_OPENING}#{task_ids[0]} "')
