@@ -98,9 +98,13 @@ word except where it asks for a text reply: there they ask for the JSON
 answer the --json-schema holds (COLD_START_PROMPT_TEMPLATE's answer
 sentences and boundaries, and a draft-verdict ask, which relays the asker's
 question in place of the design's edits-only line, title, GHI-MD and reply line).
-One boundary also differs in behavior: a draft that conflicts with a ruling
+Three things also differ in behavior. A draft that conflicts with a ruling
 the user made gets the ruling question, where the design gives every
-draft-body request a verdict.
+draft-body request a verdict. A reading list that names no issue must carry
+a note saying so, which the answer check enforces, where the design's note
+lines are optional. And --include-closed adds the closed-history paragraph
+to a draft-verdict ask too, where the design gives it only to reading-list
+requests.
 
 Checkout freshness (user-ruled 2026-09-15, nedschorus#324/#334): the lock
 holder fast-forwards the seat CHECKOUT to origin/main before anything reads
