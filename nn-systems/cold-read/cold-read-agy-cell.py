@@ -208,7 +208,7 @@ AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION = "1.5.22"
 # nn-systems/cold-read/tests/cold-read-agy-cell-real-sandbox-test.py, which sends real prompts at the limit and one
 # byte over, once per version on each machine, and appends a line {"agy_version": ..., "verdict": "HOLDS", ...} here
 # for each version on which the limit holds.
-AGY_PROMPT_LIMIT_HOLDS_ON_VERSIONS_RECORD_PATH_UNDER_HOME = ".cache/nedsnodes-agy-prompt-limit-holds-on-versions.jsonl"
+AGY_USER_MESSAGE_LIMIT_CONFIRMED_ON_AGY_VERSIONS_RECORD_PATH_UNDER_HOME = ".cache/nedsnodes-agy-user-message-limit-confirmed-on-agy-versions.jsonl"
 # The refusal exits common.EXIT_BAD_INVOCATION like the launchers' other refusals; a caller that must tell it
 # apart finds this token on the refusal's first stderr line.
 AGY_PROMPT_TOO_LONG_FOR_AGY_TO_READ_WHOLE_REFUSAL_MARKER = "agy-prompt-too-long-for-agy-to-read-whole-refusal"
@@ -332,11 +332,13 @@ def per_model_run_kill_after_seconds(parsed_arguments) -> int:
             + COLD_READ_AGY_CELL_KILL_MARGIN_PAST_AGY_PRINT_TIMEOUT_SECONDS)
 
 
-def agy_versions_the_prompt_limit_holds_on() -> set:
-    """Return AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION and every version this machine's record says the limit
-    holds on; a line that is not such a record names no version."""
+def agy_user_message_limit_confirmed_on_agy_versions_record_read_to_set() -> set:
+    """Read this machine's record and return the set of agy versions AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES is
+    known to hold on: AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION, and each version recorded HOLDS for this
+    limit; a line that is no such record names no version. OSError and UnicodeDecodeError from reading the record
+    reach the caller."""
     versions = {AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}
-    record = pathlib.Path.home() / AGY_PROMPT_LIMIT_HOLDS_ON_VERSIONS_RECORD_PATH_UNDER_HOME
+    record = pathlib.Path.home() / AGY_USER_MESSAGE_LIMIT_CONFIRMED_ON_AGY_VERSIONS_RECORD_PATH_UNDER_HOME
     try:
         lines = record.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
@@ -346,7 +348,8 @@ def agy_versions_the_prompt_limit_holds_on() -> set:
             entry = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(entry, dict) and entry.get("verdict") == "HOLDS" and isinstance(entry.get("agy_version"), str):
+        if (isinstance(entry, dict) and entry.get("verdict") == "HOLDS" and isinstance(entry.get("agy_version"), str)
+                and entry.get("limit") == AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES):
             versions.add(entry["agy_version"])
     return versions
 
@@ -382,11 +385,24 @@ def agy_prompt_over_user_message_limit_refusal_message_build_from_installed_agy_
             f"If you may edit that input and can cut it by {prompt_bytes - AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES:,} "
             f"bytes or more, do so and run the same command again.\n"
             f"Otherwise: {instead}\n"
-            + ("" if version in agy_versions_the_prompt_limit_holds_on() else
-               f"Whichever you do, also tell the user: \"agy's prompt limit has not been checked on the installed agy, "
-               f"version {version}; on this machine, run python3 "
-               f"nn-systems/cold-read/tests/cold-read-agy-cell-real-sandbox-test.py, which checks it.\" If you are a "
-               f"subagent, send that sentence to the agent that dispatched you instead.\n")).rstrip("\n")
+            + agy_user_message_limit_unchecked_on_installed_agy_tell_the_user_lines(version)).rstrip("\n")
+
+
+def agy_user_message_limit_unchecked_on_installed_agy_tell_the_user_lines(version: str) -> str:
+    """The refusal's closing lines when the limit is not known to hold on version, else ""; a record that cannot
+    be read counts as no check, and the lines say so and how to clear it, so the refusal still comes."""
+    record = f"~/{AGY_USER_MESSAGE_LIMIT_CONFIRMED_ON_AGY_VERSIONS_RECORD_PATH_UNDER_HOME}"
+    try:
+        if version in agy_user_message_limit_confirmed_on_agy_versions_record_read_to_set():
+            return ""
+        state, step = "has not been checked", ""
+    except (OSError, UnicodeDecodeError) as error:
+        state = f"could not be confirmed, because the record of checked agy versions, {record}, could not be read ({error})"
+        step = f"move that file aside as {record}.unreadable, then "
+    return (f"Whichever you do, also tell the user: \"agy's prompt limit {state} on the installed agy, version "
+            f"{version}; on the machine where this ran, {step}run python3 "
+            f"nn-systems/cold-read/tests/cold-read-agy-cell-real-sandbox-test.py, which checks it and records the "
+            f"result.\" If you are a subagent, send that sentence to the agent that dispatched you instead.\n")
 
 
 def agy_command_arguments_and_stream_json_stdin_line_build_for_prompt(

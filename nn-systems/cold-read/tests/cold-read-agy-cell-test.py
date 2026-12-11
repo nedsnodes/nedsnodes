@@ -85,8 +85,11 @@ WHAT IS PINNED HERE.
     longer. agy updates itself, so only a change in that behaviour fails
     this suite, not a new version: a version not yet known to hold is
     probed with two real prompts at each size, once per machine, and
-    recorded when the limit holds. Runs that neither confirm nor contradict
-    the limit, such as an agy logged out, make the suite NOT RUN. It runs
+    recorded when the limit holds. A run over the limit counts as cut only
+    when the reply shows the canary cut short. Runs that neither confirm nor
+    contradict the limit, such as an agy logged out, a reply with neither
+    canary, or probes past their shared time budget, make the suite NOT
+    RUN. The probes take agy run slots, as the launchers do. It runs
     only with --real-sandbox-cases-only, and not on a machine with no agy
     on PATH.
 
@@ -592,8 +595,13 @@ def credential_files_unreadable_inside_the_real_sandbox_cases(scratch, stubs):
 
 AGY_PROMPT_LIMIT_PROBE_MODEL = "gemini-4-hydrogen-low"
 AGY_PROMPT_LIMIT_PROBE_CANARY = "ZEBRA-TAIL-7731"
+# A prompt cut by even one byte loses the canary's last character, and the model then repeats what is left, as
+# "ZEBRA-TAIL-773" or "TRUNCATED\nAIL-773" did on agy 1.5.22; a quota refusal or an empty reply holds neither.
+AGY_PROMPT_LIMIT_PROBE_CUT_CANARY_END = AGY_PROMPT_LIMIT_PROBE_CANARY[-5:-1]
 AGY_PROMPT_LIMIT_PROBE_RUNS_PER_SIZE = 2
-AGY_PROMPT_LIMIT_PROBE_TIMEOUT_SECONDS = 600
+# The test runner gives this suite TEST_SUITE_TIMEOUT_FLOOR_SECONDS, 600, when its last run was fast; the probes
+# share a smaller budget, so an expired probe is reported as NOT RUN before the runner kills the suite.
+AGY_PROMPT_LIMIT_PROBE_ALL_RUNS_BUDGET_SECONDS = 420
 
 
 def agy_prompt_limit_probe_prompt_of_utf8_bytes(size):
@@ -606,53 +614,109 @@ def agy_prompt_limit_probe_prompt_of_utf8_bytes(size):
     return head + filler[:size - len(head) - len(tail)] + tail
 
 
-def agy_prompt_limit_probe_run_real_agy(size):
-    """Send the real agy, in the launchers' real sandbox, one probe prompt of size bytes the way the launchers
-    send a prompt; return (agy's exit code, whether the model repeated the canary whole)."""
-    prompt = agy_prompt_limit_probe_prompt_of_utf8_bytes(size)
-    completed = subprocess.run(
-        [*agy_cell.credential_sandbox_prefix(), "agy", "--add-dir", str(REPO_ROOT), "--dangerously-skip-permissions",
-         "--model", AGY_PROMPT_LIMIT_PROBE_MODEL, "--effort", "low", "--input-format", "stream-json",
-         "--output-format", "stream-json", "--print", ""],
-        input=json.dumps({"event": "user", "message": {"content": prompt}}) + "\n", capture_output=True, text=True,
-        timeout=AGY_PROMPT_LIMIT_PROBE_TIMEOUT_SECONDS, check=False, cwd=REPO_ROOT,
-        env=agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
+def agy_prompt_limit_probe_reply_reading(response):
+    """whole when the reply holds the canary, cut when it holds only the canary cut short, else unclear."""
+    if AGY_PROMPT_LIMIT_PROBE_CANARY in response:
+        return "whole"
+    if AGY_PROMPT_LIMIT_PROBE_CUT_CANARY_END in response:
+        return "cut"
+    return "unclear"
+
+
+def agy_run_slot_take_before_deadline(deadline, slot_taken_now_or_none=None):
+    """Return the descriptors of an agy run slot, () where slots are not kept, or None when none was free by
+    the monotonic deadline."""
+    if not sys.platform.startswith("linux") and slot_taken_now_or_none is None:
+        return ()
+    slot_taken_now_or_none = slot_taken_now_or_none or agy_cell.agy_run_slot.agy_run_slot_taken_now_or_none
+    while True:
+        descriptor = slot_taken_now_or_none()
+        if descriptor is not None:
+            return (descriptor,)
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(agy_cell.agy_run_slot.AGY_RUN_SLOT_FREE_CHECK_INTERVAL_SECONDS)
+
+
+def agy_prompt_limit_probe_run_real_agy(size, deadline):
+    """Send the real agy, in the launchers' real sandbox and in an agy run slot, one probe prompt of size bytes the
+    way the launchers send a prompt; return (exit code, reading, cause), cause saying why a run gave no reading.
+    Raises subprocess.TimeoutExpired when no slot or no answer came by the monotonic deadline."""
+    descriptors = agy_run_slot_take_before_deadline(deadline)
+    if descriptors is None:
+        raise subprocess.TimeoutExpired("agy", AGY_PROMPT_LIMIT_PROBE_ALL_RUNS_BUDGET_SECONDS,
+                                        output="no agy run slot came free")
+    slot = agy_cell.agy_run_slot.AgyRunSlotOnNedBox(Path(__file__).name)
+    slot.pass_fds = descriptors
+    try:
+        prompt = agy_prompt_limit_probe_prompt_of_utf8_bytes(size)
+        completed = subprocess.run(
+            [*agy_cell.credential_sandbox_prefix(), "agy", "--add-dir", str(REPO_ROOT),
+             "--dangerously-skip-permissions", "--model", AGY_PROMPT_LIMIT_PROBE_MODEL, "--effort", "low",
+             "--input-format", "stream-json", "--output-format", "stream-json", "--print", ""],
+            input=json.dumps({"event": "user", "message": {"content": prompt}}) + "\n", capture_output=True,
+            text=True, timeout=max(1.0, deadline - time.monotonic()), check=False, cwd=REPO_ROOT,
+            pass_fds=slot.pass_fds,
+            env=agy_cell.agy_environment_copy_without_gemini_api_key_or_github_token(os.environ))
+    finally:
+        slot.release()
     results = [parsed for parsed in map(
         agy_cell.agy_stream_json_stdout_line_final_result_event_parse_to_exit_code_and_response_or_none,
         completed.stdout.splitlines()) if parsed]
-    return completed.returncode, bool(results) and AGY_PROMPT_LIMIT_PROBE_CANARY in results[0][1]
+    exit_code = completed.returncode or (results[0][0] if results else 0)
+    if exit_code != 0:
+        return exit_code, "unclear", f"agy's stderr ended: {completed.stderr.strip()[-300:]!r}"
+    if not results:
+        return exit_code, "unclear", "agy wrote no result line"
+    reading = agy_prompt_limit_probe_reply_reading(results[0][1])
+    return exit_code, reading, (f"the reply was {results[0][1].strip()[:200]!r}" if reading == "unclear" else "")
 
 
 def agy_prompt_limit_probe_verdict(runs, limit):
-    """HOLDS, CHANGED or DISAGREE from runs, each (size, exit code, canary whole), at limit and limit + 1.
+    """HOLDS, CHANGED or DISAGREE from runs, each (size, exit code, reading), at limit and limit + 1.
 
-    HOLDS: every run at the limit read whole and every run one byte over cut. CHANGED: the runs at one size all
-    contradict that. DISAGREE: anything else, such as a run that exited nonzero or runs at one size that differ."""
-    if any(exit_code != 0 for _, exit_code, _ in runs):
+    HOLDS: every run at the limit read whole and every run one byte over showed the cut canary. CHANGED: the runs
+    at one size all contradict that. DISAGREE: anything else, such as a run that exited nonzero, a reply that shows
+    neither, or runs at one size that differ."""
+    if any(exit_code != 0 or reading == "unclear" for _, exit_code, reading in runs):
         return "DISAGREE"
-    at_limit = [whole for size, _, whole in runs if size == limit]
-    over = [whole for size, _, whole in runs if size == limit + 1]
-    if at_limit and over and all(at_limit) and not any(over):
+    at_limit = [reading for size, _, reading in runs if size == limit]
+    over = [reading for size, _, reading in runs if size == limit + 1]
+    if at_limit and over and all(r == "whole" for r in at_limit) and all(r == "cut" for r in over):
         return "HOLDS"
-    if (at_limit and not any(at_limit)) or (over and all(over)):
+    if (at_limit and all(r == "cut" for r in at_limit)) or (over and all(r == "whole" for r in over)):
         return "CHANGED"
     return "DISAGREE"
 
 
-def installed_agy_prompt_limit_check(installed_version, versions_limit_holds_on, run_probe, record_path, limit):
+def installed_agy_prompt_limit_check(installed_version, versions_limit_holds_on, run_probe, record_path, limit,
+                                     budget_seconds=AGY_PROMPT_LIMIT_PROBE_ALL_RUNS_BUDGET_SECONDS):
     """Return (outcome, detail): PASS, FAIL or NOT RUN for the installed agy against the launchers' limit.
 
-    A version the limit is known to hold on passes without a model call. Otherwise run_probe(size) sends real
-    prompts at the limit and one byte over; HOLDS is appended to record_path, so the next run on this version calls
-    no model, and passes; CHANGED fails; DISAGREE is NOT RUN, because it shows no change in agy, and is not
-    recorded, so the next run probes again."""
+    A version the limit is known to hold on passes without a model call. Otherwise run_probe(size, deadline) sends
+    real prompts at the limit and one byte over, all by one monotonic deadline budget_seconds away; HOLDS is
+    appended to record_path, so the next run on this version calls no model, and passes; CHANGED fails; DISAGREE,
+    a run that exits nonzero, which stops the probes at once, and a probe past the deadline are NOT RUN, because
+    none shows a change in agy, and are not recorded, so the next run probes again."""
     if installed_version in versions_limit_holds_on:
         return "PASS", f"the limit is known to hold on agy {installed_version}; no model was called"
-    runs = [(size, *run_probe(size))
-            for size in (limit, limit + 1) for _ in range(AGY_PROMPT_LIMIT_PROBE_RUNS_PER_SIZE)]
-    verdict = agy_prompt_limit_probe_verdict(runs, limit)
-    runs_text = "; ".join(f"{size:,} bytes: exit {exit_code}, {'whole' if whole else 'cut'}"
-                          for size, exit_code, whole in runs)
+    deadline = time.monotonic() + budget_seconds
+    runs, causes = [], []
+    for size in [limit] * AGY_PROMPT_LIMIT_PROBE_RUNS_PER_SIZE + [limit + 1] * AGY_PROMPT_LIMIT_PROBE_RUNS_PER_SIZE:
+        try:
+            exit_code, reading, cause = run_probe(size, deadline)
+        except subprocess.TimeoutExpired as expired:
+            return "NOT RUN", (f"the probe of agy {installed_version} at {size:,} bytes was stopped: "
+                               f"{expired.output or 'no answer'} within the {budget_seconds}-second budget of all "
+                               f"its runs; the next run probes again")
+        runs.append((size, exit_code, reading))
+        if cause:
+            causes.append(f"{size:,} bytes: {cause}")
+        if exit_code != 0:
+            break
+    verdict = "DISAGREE" if len(runs) < 2 * AGY_PROMPT_LIMIT_PROBE_RUNS_PER_SIZE else (
+        agy_prompt_limit_probe_verdict(runs, limit))
+    runs_text = "; ".join(f"{size:,} bytes: exit {exit_code}, {reading}" for size, exit_code, reading in runs)
     if verdict == "HOLDS":
         record_path.parent.mkdir(parents=True, exist_ok=True)
         with record_path.open("a", encoding="utf-8") as record:
@@ -670,7 +734,8 @@ def installed_agy_prompt_limit_check(installed_version, versions_limit_holds_on,
             f"AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION in nn-systems/cold-read/cold-read-agy-cell.py, on a topic "
             f"branch of its own, and add the result to GHI 5841's Evidence section.")
     return "NOT RUN", (f"DISAGREE: the probe of agy {installed_version} neither confirmed nor contradicted the "
-                       f"{limit:,}-byte limit ({runs_text}); the next run probes again")
+                       f"{limit:,}-byte limit ({runs_text}{'; ' + '; '.join(causes) if causes else ''}); "
+                       f"the next run probes again")
 
 
 def installed_agy_prompt_limit_holds_case():
@@ -688,8 +753,9 @@ def installed_agy_prompt_limit_holds_case():
     if completed.returncode != 0 or not installed:
         return f"agy --version exited {completed.returncode} and printed {installed!r}; stderr={completed.stderr!r}"
     outcome, detail = installed_agy_prompt_limit_check(
-        installed, agy_cell.agy_versions_the_prompt_limit_holds_on(), agy_prompt_limit_probe_run_real_agy,
-        Path.home() / agy_cell.AGY_PROMPT_LIMIT_HOLDS_ON_VERSIONS_RECORD_PATH_UNDER_HOME,
+        installed, agy_cell.agy_user_message_limit_confirmed_on_agy_versions_record_read_to_set(),
+        agy_prompt_limit_probe_run_real_agy,
+        Path.home() / agy_cell.AGY_USER_MESSAGE_LIMIT_CONFIRMED_ON_AGY_VERSIONS_RECORD_PATH_UNDER_HOME,
         agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES)
     if outcome == "NOT RUN":
         return detail
@@ -700,53 +766,131 @@ def installed_agy_prompt_limit_holds_case():
     return None
 
 
+class home_directory_set_to:
+    """Set HOME to path for the with block, then put back what HOME was, unset included."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        self.original = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.path)
+
+    def __exit__(self, *_exception):
+        if self.original is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.original
+
+
 def installed_agy_prompt_limit_check_cases(scratch):
     """The check's verdicts and what each does, with run_probe standing in for the real agy."""
     limit = 100
     record = scratch / "limit-check-record" / "holds.jsonl"
     calls = []
 
-    def probe_that_fails(_size):
+    def probe_that_fails(_size, _deadline):
         raise AssertionError("a known version called the model")
     outcome, _ = installed_agy_prompt_limit_check("9.9.9", {"9.9.9"}, probe_that_fails, record, limit)
     check("a version the limit is known to hold on passes without calling the model",
           outcome == "PASS" and not record.exists(), outcome)
 
-    def probe_as_measured(size):
+    def probe_as_measured(size, _deadline):
         calls.append(size)
-        return 0, size <= limit
+        return 0, "whole" if size <= limit else "cut", ""
     outcome, detail = installed_agy_prompt_limit_check("9.9.10", {"9.9.9"}, probe_as_measured, record, limit)
     entries = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()] if record.exists() else []
     check("a new version on which the limit holds passes after two runs at each size, and is recorded as HOLDS",
           outcome == "PASS" and calls == [limit, limit, limit + 1, limit + 1]
           and [(entry["agy_version"], entry["verdict"]) for entry in entries] == [("9.9.10", "HOLDS")],
           f"{outcome}; calls={calls}; entries={entries}")
-    original_home = os.environ.get("HOME")
-    os.environ["HOME"] = str(scratch / "limit-check-home")
-    try:
-        home_record = Path.home() / agy_cell.AGY_PROMPT_LIMIT_HOLDS_ON_VERSIONS_RECORD_PATH_UNDER_HOME
+    home = scratch / "limit-check-home"
+    with home_directory_set_to(home):
+        home_record = Path.home() / agy_cell.AGY_USER_MESSAGE_LIMIT_CONFIRMED_ON_AGY_VERSIONS_RECORD_PATH_UNDER_HOME
         home_record.parent.mkdir(parents=True)
-        home_record.write_text(record.read_text(encoding="utf-8") + "not json\n", encoding="utf-8")
-        versions = agy_cell.agy_versions_the_prompt_limit_holds_on()
-    finally:
-        os.environ["HOME"] = original_home
-    check("the launchers read a recorded HOLDS version back, beside the measured one, past a line that is no record",
+        other_limit = json.dumps({"agy_version": "9.9.12", "verdict": "HOLDS", "limit": limit})
+        real_limit = json.dumps({"agy_version": "9.9.10", "verdict": "HOLDS",
+                                 "limit": agy_cell.AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES})
+        home_record.write_text(f"{real_limit}\nnot json\n{other_limit}\n", encoding="utf-8")
+        versions = agy_cell.agy_user_message_limit_confirmed_on_agy_versions_record_read_to_set()
+        home_record.write_bytes(b"\xff\xfe not UTF-8\n")
+        unreadable_lines = agy_cell.agy_user_message_limit_unchecked_on_installed_agy_tell_the_user_lines(
+            agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION)
+    check("the launchers read a recorded HOLDS version back, beside the measured one, past a line that is no record, "
+          "and leave out a HOLDS recorded for another limit",
           versions == {"9.9.10", agy_cell.AGY_USER_MESSAGE_LIMIT_MEASURED_ON_AGY_VERSION}, repr(versions))
+    check("a record that cannot be read still lets the refusal come, saying it could not be read and asking for "
+          "the check",
+          "could not be confirmed, because the record of checked agy versions" in unreadable_lines
+          and ".unreadable, then run python3" in unreadable_lines,
+          repr(unreadable_lines))
+    saved_home = os.environ.pop("HOME", None)
+    try:
+        with home_directory_set_to(home):
+            pass
+        home_left_unset = "HOME" not in os.environ
+    finally:
+        if saved_home is not None:
+            os.environ["HOME"] = saved_home
+    check("HOME unset before the swap is unset again after it", home_left_unset)
 
     for name, probe, expected_outcome, expected_text in (
             ("a version that cuts at the limit fails as CHANGED, naming what to change",
-             lambda size: (0, False), "FAIL", "CHANGED: agy 9.9.11 no longer reads exactly 100 bytes whole"),
+             lambda size, _deadline: (0, "cut", ""), "FAIL",
+             "CHANGED: agy 9.9.11 no longer reads exactly 100 bytes whole"),
             ("a version that reads one byte over whole fails as CHANGED",
-             lambda size: (0, True), "FAIL", "set AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES"),
+             lambda size, _deadline: (0, "whole", ""), "FAIL", "set AGY_USER_MESSAGE_LONGEST_READ_WHOLE_BYTES"),
             ("runs that differ at one size are NOT RUN as DISAGREE, not recorded",
-             lambda size, seen=[]: (0, size <= limit and not seen.append(size) and len(seen) < 2),
+             lambda size, _deadline, seen=[]: (0, "whole" if size <= limit and not seen.append(size)
+                                               and len(seen) < 2 else "cut", ""),
              "NOT RUN", "DISAGREE"),
-            ("a probe run that exits nonzero, such as agy logged out, is NOT RUN as DISAGREE, not recorded",
-             lambda size: (1, False), "NOT RUN", "exit 1")):
+            ("a reply over the limit that shows no cut canary, such as a quota refusal, is NOT RUN as DISAGREE, "
+             "not recorded",
+             lambda size, _deadline: (0, "whole" if size <= limit else "unclear", "the reply was 'quota'"),
+             "NOT RUN", "the reply was 'quota'")):
         before = record.read_text(encoding="utf-8")
         outcome, detail = installed_agy_prompt_limit_check("9.9.11", {"9.9.9"}, probe, record, limit)
         check(name, outcome == expected_outcome and expected_text in detail
               and record.read_text(encoding="utf-8") == before, f"{outcome}: {detail}")
+
+    nonzero_calls = []
+
+    def probe_logged_out(size, _deadline):
+        nonzero_calls.append(size)
+        return 1, "unclear", "agy's stderr ended: 'please log in'"
+    before = record.read_text(encoding="utf-8")
+    outcome, detail = installed_agy_prompt_limit_check("9.9.11", {"9.9.9"}, probe_logged_out, record, limit)
+    check("a probe run that exits nonzero, such as agy logged out, stops the probes at once and is NOT RUN with "
+          "agy's own words, not recorded",
+          outcome == "NOT RUN" and nonzero_calls == [limit] and "please log in" in detail
+          and record.read_text(encoding="utf-8") == before, f"{outcome}: {detail}; calls={nonzero_calls}")
+
+    def probe_past_deadline(_size, _deadline):
+        raise subprocess.TimeoutExpired("agy", 1)
+    outcome, detail = installed_agy_prompt_limit_check("9.9.11", {"9.9.9"}, probe_past_deadline, record, limit,
+                                                       budget_seconds=1)
+    check("a probe stopped at the shared deadline is NOT RUN, not recorded",
+          outcome == "NOT RUN" and "was stopped" in detail and record.read_text(encoding="utf-8") == before,
+          f"{outcome}: {detail}")
+    deadlines = []
+
+    def probe_noting_deadline(size, deadline):
+        deadlines.append(deadline)
+        return 0, "whole" if size <= limit else "cut", ""
+    installed_agy_prompt_limit_check("9.9.13", {"9.9.9"}, probe_noting_deadline, record, limit, budget_seconds=30)
+    check("every probe run shares one deadline within the budget",
+          len(deadlines) == 4 and len(set(deadlines)) == 1 and deadlines[0] - time.monotonic() <= 30,
+          repr(deadlines))
+
+    check("a reply with the canary reads whole, one with only its cut end reads cut, anything else unclear",
+          [agy_prompt_limit_probe_reply_reading(reply) for reply in
+           ("ZEBRA-TAIL-7731\n", "ZEBRA-TAIL-773\n", "TRUNCATED\nAIL-773\n", "", "Quota exceeded")]
+          == ["whole", "cut", "cut", "unclear", "unclear"])
+    free = iter([None, None, 7])
+    check("an agy run slot is taken once one comes free before the deadline",
+          agy_run_slot_take_before_deadline(time.monotonic() + 30, lambda: next(free)) == (7,))
+    check("no agy run slot free by the deadline gives None, so the probe reports it as stopped",
+          agy_run_slot_take_before_deadline(time.monotonic() - 1, lambda: None) is None)
 
 
 with tempfile.TemporaryDirectory() as scratch:
@@ -899,7 +1043,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("with agy --version failing, the refusal still comes, saying the version is unknown and why",
           result.returncode == 64
           and "the installed agy is version unknown: agy --version exited 3." in result.stderr
-          and "Whichever you do, also tell the user: \"agy's prompt limit has not been checked on the installed agy, version unknown: agy --version exited 3; on this machine, run python3 nn-systems/cold-read/tests/cold-read-agy-cell-real-sandbox-test.py, which checks it.\"" in result.stderr,
+          and "Whichever you do, also tell the user: \"agy's prompt limit has not been checked on the installed agy, version unknown: agy --version exited 3; on the machine where this ran, run python3 nn-systems/cold-read/tests/cold-read-agy-cell-real-sandbox-test.py, which checks it and records the result.\"" in result.stderr,
           repr(result.stderr))
     saved_run = agy_cell.subprocess.run
 
