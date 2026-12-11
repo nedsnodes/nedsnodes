@@ -1183,8 +1183,22 @@ def _run_all_test_suites_install_input_recorder():
     inside_prefix = checkout + _os.sep
     try:
         log = open(log_path, "a", buffering=1, encoding="utf-8", errors="surrogateescape")
-    except OSError:
-        return
+    except OSError as error:
+        # Raised here, site.py would print it and run the process unrecorded, and a passing
+        # suite would then be saved as never having read what this process reads.
+        command = " ".join(_sys.orig_argv)
+        _os.write(2, (
+            f"scripts/run-all-test-suites.py's input recorder: stopped `{command}` before it "
+            f"ran, exit 1 — it could not open {log_path}, the log of the files this process "
+            f"reads ({type(error).__name__}: {error}), and a suite whose reads go unlogged "
+            f"could be left out of a later test run that changes them.\n"
+            f"If this process runs inside a test suite that scripts/run-all-test-suites.py "
+            f"started, make {log_path} writable from it, such as by binding it into any "
+            f"sandbox the suite starts, then rerun the test run.\n"
+            f"If you started this process yourself, outside a test run, unset "
+            f"RUN_ALL_TEST_SUITES_RECORDED_INPUTS_LOG and rerun it.\n"
+        ).encode("utf-8", "backslashreplace"))
+        _os._exit(1)
     written = set()
     lock = _thread.allocate_lock()
     _sys._run_all_test_suites_input_recorder_installed = True
@@ -4136,8 +4150,8 @@ def recording_of(top, suite, result, recording_dir, files, commit, strace_used,
     git_calls = {}
     try:
         hook_lines = read_text_without_following_symlinks(hook_log).splitlines()
-    except OSError:
-        hook_lines = []
+    except OSError as error:
+        raise OSError(f"its audit hook's log, {hook_log}, could not be read ({error})") from error
     for line in hook_lines:
         kind, _, value = line.partition("\t")
         if kind == "git":

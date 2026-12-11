@@ -3154,6 +3154,54 @@ with tempfile.TemporaryDirectory() as scratch:
               for line in lines(result.stdout))
           and not list((root / "recordings").glob("*/a-test.py/*.json")), result.stdout)
 
+# A process whose audit hook cannot open its log stops, saying so, rather than running with
+# its reads unlogged.
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    recorder = module.install_python_input_recorder(root)
+    for case, log in (("can open", root / "hook.log"),
+                      ("cannot open", root / "no-such-directory" / "hook.log")):
+        result = subprocess.run(
+            [sys.executable, "-c", "print('ran')"], capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": str(recorder),
+                 module.RECORDED_INPUTS_LOG_VARIABLE: str(log),
+                 module.RECORDED_INPUTS_CHECKOUT_VARIABLE: str(root)})
+        if case == "can open":
+            check("control: a process whose audit hook can open its log runs",
+                  result.returncode == 0 and result.stdout == "ran\n" and result.stderr == "",
+                  (result.returncode, result.stdout, result.stderr))
+        else:
+            check("a process whose audit hook cannot open its log does not run, exits 1, and "
+                  "names the log and the error on standard error",
+                  result.returncode == 1 and result.stdout == ""
+                  and f"could not open {log}" in result.stderr
+                  and "FileNotFoundError" in result.stderr,
+                  (result.returncode, result.stdout, result.stderr))
+
+# A suite whose audit hook log cannot be read when the run records it gets no recording, so
+# the next selective run selects it.
+with tempfile.TemporaryDirectory() as scratch:
+    root = pathlib.Path(scratch)
+    repo = make_repo(root, {"a-test.py": (
+        f"log = os.environ['{module.RECORDED_INPUTS_LOG_VARIABLE}']\n"
+        "os.unlink(log)\n"
+        "os.mkdir(log)\n")})
+    base = head(repo)
+    result = run(root)
+    check("when a suite's audit hook log cannot be read, the run saves no recording of it "
+          "and reports why",
+          result.returncode == 0
+          and any(line.startswith("inputs of a-test.py not recorded: its audit hook's log, ")
+                  and "could not be read" in line for line in lines(result.stdout))
+          and not list((root / "recordings").glob("*/a-test.py/*.json")),
+          (result.returncode, result.stdout, result.stderr))
+    # The directory the suite left where its log was would stop the next run's launch of it.
+    shutil.rmtree(root / "logs")
+    result = select_since(root, base)
+    check("so the next selective run selects the suite", ran(root) == ["a-test.py"],
+          (ran(root), result.stdout, result.stderr))
+
+
 # A recorded run that skipped cases recorded nothing for them, unless the machine itself
 # is what each skip names.
 MARKER = module.SKIPPED_CASE_THIS_MACHINE_CANNOT_RUN_MARKER
