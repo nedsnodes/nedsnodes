@@ -825,7 +825,8 @@ def fetch_failure(top, branch):
         _, stderr = fetch.communicate(timeout=GIT_FETCH_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         os.killpg(fetch.pid, signal.SIGKILL)
-        fetch.communicate()
+        # wait, not communicate: a helper that left the group may still hold git's pipes open.
+        fetch.wait()
         return f"did not end within {GIT_FETCH_TIMEOUT_SECONDS} seconds"
     return f"exited {fetch.returncode}: {stderr.strip()}" if fetch.returncode else None
 
