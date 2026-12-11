@@ -1042,8 +1042,8 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
     quoted = shlex.quote(str(worktree))
     # Each command stands on a line of its own, so that no punctuation of the sentence around it is copied with it.
     rerun = f"cd {quoted} && {program_command(number, reviewer_login)}"
-    finish = ("Otherwise finish the round with this command, and do what it says:\n"
-              f"cd {quoted} && {program_command(number, reviewer_login, '--check')}")
+    check_command = f"cd {quoted} && {program_command(number, reviewer_login, '--check')}"
+    finish = f"Otherwise finish the round with this command, and do what it says:\n{check_command}"
     if changed:
         raise Refused(f"Pull request {number}'s topic-worktree {worktree} has uncommitted changes or untracked "
                       "files, so the fix-round's commit would carry them: "
@@ -1072,21 +1072,28 @@ def topic_worktree_at_frozen_head(number, reviewer_login, branch, frozen_head, f
                 pull_request_fix_round_answers_kept_copies_directory_path_named_by_changes_requested_review(
                     worktree, number, round_review_id))
             # Named by the file's modification time, so that a second move in the same round cannot overwrite the
-            # first; .md, so that answers_kept_copies_oldest_first lists it. The test ! -e makes the same printed
-            # line, run again after the rerun has written placeholders, fail instead of replacing the moved answers.
+            # first; .md, so that answers_kept_copies_oldest_first lists it. ln, not mv: ln refuses an existing
+            # destination in the same step, so the same printed line run again, even alongside the first run, fails
+            # instead of replacing the moved answers with the rerun's placeholders; mv -n would skip with exit 0.
             moved = kept_copies_directory / f"{answers.stem}-moved-{answers.stat().st_mtime_ns}.md"
             raise Refused(f"Pull request {number}'s topic-worktree {worktree} is at the frozen-head "
                           f"{frozen_head[:12]} with no fix-round commit, and its answers file {answers} answers "
                           "every finding of this round, so a fix-round subagent wrote every answer.\n"
                           "If that subagent is still working there, wait for it to finish.\n"
-                          "If the answers describe fixes, which means the fix-round commit was reset away, or if you "
+                          "If the answers describe fixes, which means the fix-round commit was reset away, since the "
+                          "topic-worktree holds no uncommitted change, or if you "
                           "mean to start the round again: move the answers file into this round's kept-copies "
                           "directory with this command, then run the command after it, whose brief names the moved "
                           "copy for the next subagent to read:\n"
                           f"mkdir -p {shlex.quote(str(kept_copies_directory))} && "
-                          f"test ! -e {shlex.quote(str(moved))} && "
-                          f"mv {shlex.quote(str(answers))} {shlex.quote(str(moved))}\n"
-                          f"{rerun}\n" + finish)
+                          f"ln {shlex.quote(str(answers))} {shlex.quote(str(moved))} && "
+                          f"rm {shlex.quote(str(answers))}\n"
+                          f"{rerun}\n"
+                          f"If ln fails because {moved} already exists, this move was already done, that file holds "
+                          "the answers, and the answers file left in place holds the rerun's placeholders: run the "
+                          "command after it all the same.\n"
+                          "If the answers describe no fix and you do not mean to start the round again, finish the "
+                          f"round with this command, and do what it says:\n{check_command}")
         return worktree
     if (git([*in_worktree, "rev-list", "--parents", "-n", "1", head]).split()[1:] == [frozen_head]
             and answers_file_answers_every_finding_of_round(answers, finding_count, review_submitted_at)):

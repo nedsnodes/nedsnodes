@@ -1058,7 +1058,7 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
                       / "fix-round-answers-kept-copies" / f"pr-{NUMBER}-review-11")
     shutil.rmtree(kept_directory, ignore_errors=True)
     moved = kept_directory / f"{answers.stem}-moved-{answers.stat().st_mtime_ns}.md"
-    move_line = f"mkdir -p {kept_directory} && test ! -e {moved} && mv {answers} {moved}"
+    move_line = f"mkdir -p {kept_directory} && ln {answers} {moved} && rm {answers}"
     code, out, err = run(root, repository, dated_routes)
     check("stopped round: no fix-round commit and every answer written refuses the brief, exit 1, saying to finish "
           "the round with --check or to move the answers file into the round's kept-copies directory, and leaves "
@@ -1067,12 +1067,16 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
           and f"is at the frozen-head {frozen_head[:12]} with no fix-round commit, and its answers file {answers} "
           "answers every finding of this round, so a fix-round subagent wrote every answer.\n"
           "If that subagent is still working there, wait for it to finish.\n"
-          "If the answers describe fixes, which means the fix-round commit was reset away, or if you mean to start the "
-          "round again: move the answers file into this round's kept-copies directory with this command, then run "
-          "the command after it, whose brief names the moved copy for the next subagent to read:\n"
+          "If the answers describe fixes, which means the fix-round commit was reset away, since the topic-worktree "
+          "holds no uncommitted change, or if you mean to start the round again: move the answers file into this "
+          "round's kept-copies directory with this command, then run the command after it, whose brief names the "
+          "moved copy for the next subagent to read:\n"
           f"{move_line}\n"
           f"cd {made} && python3 {PROGRAM.resolve()} {NUMBER}\n"
-          + finish in err
+          f"If ln fails because {moved} already exists, this move was already done, that file holds the answers, and "
+          "the answers file left in place holds the rerun's placeholders: run the command after it all the same.\n"
+          "If the answers describe no fix and you do not mean to start the round again, finish the round with this "
+          f"command, and do what it says:\n{check_line}\n" in err
           and answers.read_text() == GOOD_ANSWERS, err + out)
     refusal = err
     code, check_out, check_err, line = run_printed_command(root, dated_routes, refusal, check_line) or (1, "", "", "")
@@ -1088,11 +1092,14 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
           move_codes == [0] and line == f"cd {made} && python3 {PROGRAM.resolve()} {NUMBER}" and code == 0
           and answers.read_text() == "1. \n2. \n" and moved.read_text() == GOOD_ANSWERS
           and f"kept unchanged at {moved}" in out, f"{move_codes} {line}\n{err}{out}")
-    repeat_codes = printed_commands_exit_codes([move_line], made, made)
-    check("stopped round: the same move command run a second time, after the rerun wrote placeholders, fails and "
-          "leaves the moved copy holding every answer",
-          repeat_codes != [0] and moved.read_text() == GOOD_ANSWERS and answers.read_text() == "1. \n2. \n",
-          f"{repeat_codes} {moved.read_text()!r}")
+    repeat = subprocess.run(move_line, shell=True, capture_output=True, text=True)
+    check("stopped round: the same move command run a second time, after the rerun wrote placeholders, fails saying "
+          "the moved copy exists, which the refusal says means the move was already done, and leaves the moved "
+          "copy holding every answer",
+          # GNU coreutils says "Already exists", macOS "File exists".
+          repeat.returncode != 0 and str(moved) in repeat.stderr and "exists" in repeat.stderr
+          and moved.read_text() == GOOD_ANSWERS and answers.read_text() == "1. \n2. \n",
+          f"{repeat.returncode} {repeat.stderr} {moved.read_text()!r}")
     shutil.rmtree(kept_directory, ignore_errors=True)
     write_answers(GOOD_ANSWERS, -60)
     code, out, err = run(root, repository, dated_routes)
