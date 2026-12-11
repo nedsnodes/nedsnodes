@@ -535,6 +535,7 @@ class MergeQueuePullRequestMergeBatchRunner:
         written = True
         stop_text = f"{reason}, {now()}"
         kept = None
+        read_the_stop_file = ""
         try:
             self.stop_file.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -545,6 +546,11 @@ class MergeQueuePullRequestMergeBatchRunner:
                     stop.write(stop_text + "\n")
             except FileExistsError:
                 kept = self.stop_file.read_text().strip()
+            # The merge program may append its reason after this check, so the notice
+            # points to the file rather than only quoting what it held here.
+            read_the_stop_file = (f"Read the stop file {self.stop_file} before you resume: it "
+                                  f"holds every reason written for this stop, the merge "
+                                  f"program's included.\n")
         except OSError as error:
             written = False
             self.stop_file_could_not_be_written = True
@@ -558,6 +564,7 @@ class MergeQueuePullRequestMergeBatchRunner:
                         f"STOPPED {reason}\n"
                         f"No merge starts until you resume. Find the cause from the reason above "
                         f"and the merge program's output it names.\n"
+                        f"{read_the_stop_file}"
                         f"When main is failing, get the failure fixed, then merge the fix first "
                         f"by resuming with --merge-only <the fix's pull request number>.\n"
                         f"When a pull request must not merge now, append a line for it to "
