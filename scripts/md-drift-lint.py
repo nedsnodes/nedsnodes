@@ -321,9 +321,16 @@ def check_backtick_paths(line: str, md_path: Path, repo_root: Path, unchecked):
             if source is None:
                 continue
             for flag in FLAG_TOKEN.findall(token):
-                # Reject flag prefixes such as --dry when only --dry-run exists.
-                if not re.search(rf"{re.escape(flag)}(?![a-z0-9-])", source):
+                if not flag_named_in_script_source(flag, source):
                     yield f"flag {flag} not found in {script.name}"
+
+
+def flag_named_in_script_source(flag: str, source: str) -> bool:
+    # argparse adds --help without the script ever writing it.
+    if flag == "--help" and "argparse" in source and "add_help=False" not in source:
+        return True
+    # Reject flag prefixes such as --dry when only --dry-run exists.
+    return re.search(rf"{re.escape(flag)}(?![a-z0-9-])", source) is not None
 
 
 def canonical_number(token: str) -> str:
