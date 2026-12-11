@@ -51,7 +51,14 @@ no open pull request, or more than one, or comes back to a pull request
 already passed, the pull request is taken as not stacked. The lookup goes by
 branch name alone, so a fork's pull request whose head branch shares a base
 branch's name is not handled: it can be taken as the pull request below, or
-make the stack read as not stacked. Every other one
+make the stack read as not stacked. A pull request whose description has a
+#replaces line, as scripts/branch-conflict-check.py has a replacement
+carry, takes the agent-seat of the newest pull request it replaces that has
+a line, following an open replaced pull request's own #replaces lines, so a
+replacement continues its original's review rounds in the same lane; a
+closed replaced pull request with no line is not followed past, and a
+#replaces line that cannot be read prints a WATCH line and the pull request
+is dealt as new. Every other one
 goes to whichever agent-seat of
 MERGE_LANE_PULL_REQUEST_REVIEW_ASSIGNEE_AGENT_SEATS_IN_TIE_ORDER has fewer
 pull requests waiting, ties to the first, leaving out the agent-seat named as
@@ -705,10 +712,37 @@ def pull_request_stack_bottom(pull_request, open_pull_requests_by_head_branch):
     return current
 
 
-def merge_lane_pull_request_review_assignments_for_unassigned_pull_requests(pull_requests, assignments):
+def replaced_pull_request_lane(pull_request, assignments, open_pull_requests, repo):
+    """The merge-lane agent-seat of the newest pull request that pull_request's #replaces lines name,
+    directly or through an open replaced pull request's own lines, that has an assignment; None when
+    none has. Raises replaces_reader.ReplacedPullRequestChainUnreadable for a line it cannot read."""
+    replaced_newest_first = fix_round.replaces_reader.replaced_pull_request_numbers_on_replaces_lines(
+        pull_request["body"], repo, pull_request["number"])[::-1]
+    seen = {pull_request["number"]}
+    while replaced_newest_first:
+        replaced = replaced_newest_first.pop(0)
+        if replaced in seen:
+            continue
+        seen.add(replaced)
+        if replaced in assignments:
+            return assignments[replaced]
+        # A closed pull request's description is not in the poll; one replaced while still a draft,
+        # and so never assigned, is not followed past.
+        if replaced in open_pull_requests:
+            replaced_newest_first += fix_round.replaces_reader.replaced_pull_request_numbers_on_replaces_lines(
+                open_pull_requests[replaced]["body"], repo, replaced)[::-1]
+    return None
+
+
+def merge_lane_pull_request_review_assignments_for_unassigned_pull_requests(pull_requests, assignments,
+                                                                           repo=DEFAULT_REPO,
+                                                                           report=None):
     """Return [(pull request, merge-lane agent-seat)] for the open pull requests that are not drafts
     and have no assignment, oldest first, with each stacked one's bottom before it when the bottom
-    has none. Does not change assignments."""
+    has none. A pull request whose #replaces line names an assigned pull request takes that one's
+    agent-seat, so a replacement continues its original's review rounds in the same lane; one whose
+    line cannot be read is dealt as new, and report, when given, is called with a WATCH line saying
+    so. Does not change assignments."""
     unassigned = sorted((pull_request for pull_request in pull_requests
                          if not pull_request["is_draft"] and pull_request["number"] not in assignments),
                         key=lambda each: (each["created_at"], each["number"]))
@@ -734,16 +768,30 @@ def merge_lane_pull_request_review_assignments_for_unassigned_pull_requests(pull
                  if lane != pull_request.get("first_commit_author_name")]
         return min(lanes, key=lambda lane: counts[lane])
 
+    open_pull_requests = pull_requests_by_number(pull_requests)
+
+    def replaced_lane(pull_request):
+        try:
+            return replaced_pull_request_lane(pull_request, assignments, open_pull_requests, repo)
+        except fix_round.replaces_reader.ReplacedPullRequestChainUnreadable as error:
+            if report is not None:
+                report(f"WATCH: pull request #{pull_request['number']} is dealt as a new pull request, "
+                       f"because its #replaces line cannot be read: {error}\n"
+                       f"  Once the line is repaired, if the agent-seat dealt is not the one that "
+                       f"reviewed the replaced pull request, tell both merge-lane agent-seats which "
+                       f"one reviews it.")
+            return None
+
     for pull_request in unassigned:
         # The bottom of an earlier one's stack is assigned already.
         if pull_request["number"] in assignments:
             continue
         bottom = pull_request_stack_bottom(pull_request, open_pull_requests_by_head_branch)
         if bottom is None:
-            assign(pull_request, fewest_waiting(pull_request))
+            assign(pull_request, replaced_lane(pull_request) or fewest_waiting(pull_request))
             continue
         if bottom["number"] not in assignments:
-            assign(bottom, fewest_waiting(bottom))
+            assign(bottom, replaced_lane(bottom) or fewest_waiting(bottom))
         assign(pull_request, assignments[bottom["number"]])
     return dealt
 
@@ -763,7 +811,8 @@ def merge_lane_pull_request_review_assignments_file_lock(path):
 
 
 def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, options_in_use=(),
-                                                    report_stop=emit, record_assigned_lines=None):
+                                                    report_stop=emit, record_assigned_lines=None,
+                                                    repo=DEFAULT_REPO):
     """Deal the pull requests with no assignment, write them to the assignment file, and return
     a REVIEW-ASSIGNED event line for each one the file holds afterwards. A failure passes a WATCH
     line to report_stop each time its case differs from the last poll's, as state records.
@@ -801,7 +850,7 @@ def merge_lane_pull_request_review_assignment_lines(path, pull_requests, state, 
                  f"  The watcher assigns again at the first poll that reads the whole file.")
             return []
         dealt = merge_lane_pull_request_review_assignments_for_unassigned_pull_requests(
-            pull_requests, assignments)
+            pull_requests, assignments, repo, report=report_stop)
         if not dealt:
             state["stopped"] = None
             return []
@@ -1684,7 +1733,7 @@ def poll_once(arguments, assignments_file, options_in_use):
                     merge_lane_pull_request_review_assignment_lines(
                         assignments_file, pull_requests, state.setdefault("review_assignment", {}),
                         options_in_use, report_stop=lines.append,
-                        record_assigned_lines=record_with_this_polls_events)
+                        record_assigned_lines=record_with_this_polls_events, repo=arguments.repo)
                 state["pull_requests"] = {
                     number: {"head_sha": seen["head_sha"], "is_draft": seen["is_draft"]}
                     for number, seen in pull_requests_by_number(pull_requests).items()}
@@ -2025,7 +2074,7 @@ def main(argv=None):
         event_lines = events_for_poll(known_pull_requests, pull_requests)
         if assignments_file is not None:
             event_lines += merge_lane_pull_request_review_assignment_lines(
-                assignments_file, pull_requests, assignment_state, options_in_use)
+                assignments_file, pull_requests, assignment_state, options_in_use, repo=arguments.repo)
         report(event_lines)
         if poll_ends_the_watch(notice_lines + event_lines):
             return 0
