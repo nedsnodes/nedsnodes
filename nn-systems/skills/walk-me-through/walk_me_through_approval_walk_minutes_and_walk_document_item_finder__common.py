@@ -90,7 +90,10 @@ falls in; in a unit that names several items it ends only the item it falls
 in, and the unit's next opening starts the next item. A heading deeper than a
 Withdrawn heading, before the next heading as high or higher, starts no unit,
 so a sub-step heading under `## Withdrawn: Item 4 of 9` is part of the
-withdrawn version. So a version the walk-document keeps after replacing it is never
+withdrawn version; nor does a bold running count there that names only items
+the section's Withdrawn headings name, or their sub-steps, such as
+`**Item 4.1 of 9:**` under `### Withdrawn: Item 4.1 of 9` or under
+`## Withdrawn: Item 4 of 9`. So a version the walk-document keeps after replacing it is never
 read for the item's recommendation, its `#new` lines or its parts. Every search of a walk file for its
 structure, here and in the programs that load this module, reads the lines
 prose_lines returns, in which fenced and indented code is empty and HTML comments
@@ -780,10 +783,13 @@ def heading_ends_unit(level, labelled, unit_level, unit_numbers):
 def item_unit_starts(tokens, lines):
     """Return [(token index, item numbers, M, problem, revised, first line)] for each running count that
     starts a unit, as item_unit_spans' docstring says, before it leaves out the units a later revised heading
-    replaces; a Withdrawn heading starts none, and neither does a heading below it in its section, one deeper than it
-    before the next heading as high or higher, so a `### Item 3.1 of 9` under `## Withdrawn: Item 3 of 9` is the
-    withdrawn version's own and no live item's sub-step. item_opening_lines reads the same starts, so a Withdrawn
-    version's labels stop being dropped exactly where a unit starts. tokens are
+    replaces; a Withdrawn heading starts none, and in its section, before the next heading as high or higher,
+    neither does a heading deeper than it, so a `### Item 3.1 of 9` under `## Withdrawn: Item 3 of 9` is the
+    withdrawn version's own and no live item's sub-step, nor a bold running-count paragraph that names only items
+    the section's Withdrawn headings name, or their sub-steps, such as `**Item 4.1 of 9:**` under
+    `### Withdrawn: Item 4.1 of 9` or under `## Withdrawn: Item 4 of 9`. A bold count that names another item
+    starts its unit and ends the section. item_opening_lines reads the same starts, so a
+    Withdrawn version's labels stop being dropped exactly where a unit starts. tokens are
     approval_walk_structure_tokens_with_new_text_pairs_hidden's parse of lines."""
     starts = []
     group = None
@@ -797,17 +803,21 @@ def item_unit_starts(tokens, lines):
             if count and "." not in count[1]:
                 count_heading_markups.add(token.markup)
     unnumbered_items_possible = count_heading_markups <= {UNNUMBERED_ITEM_HEADING_MARKUP}
-    # The level of the Withdrawn heading whose section the headings read now sit in, or None.
-    withdrawn_level = None
+    # The level of the Withdrawn heading whose section the headings read now sit in, or None, and the items it names.
+    withdrawn_level, withdrawn_items = None, set()
     for index, token in enumerate(tokens):
         if token.map is None or token.level != 0 or token.type not in ("heading_open", "paragraph_open"):
             continue
         if token.type == "heading_open":
+            withdrawn = WITHDRAWN_HEADING.match(tokens[index + 1].content)
             if withdrawn_level is not None and heading_level(token) > withdrawn_level:
+                if withdrawn:
+                    withdrawn_items |= withdrawn_heading_items(tokens[index + 1].content)
                 continue
             withdrawn_level = None
-            if WITHDRAWN_HEADING.match(tokens[index + 1].content):
+            if withdrawn:
                 withdrawn_level = heading_level(token)
+                withdrawn_items = withdrawn_heading_items(tokens[index + 1].content)
                 continue
         if token.type == "paragraph_open" and not lines[token.map[0]].lstrip().startswith("**"):
             continue
@@ -831,12 +841,19 @@ def item_unit_starts(tokens, lines):
             numbers, problem = expand_numbers(match[1]), None
         except UnusableRange as error:
             numbers, problem = [], f"its walk-document's heading `{content.strip()}` names no item: {error}"
+        # A walk-document whose items open with bold counts may have no heading to end the section, so only a
+        # count naming the withdrawn items or their sub-steps is the withdrawn version's own.
+        if token.type == "paragraph_open" and withdrawn_level is not None and numbers and all(
+                any(number == item or number.startswith(item + ".") for item in withdrawn_items)
+                for number in numbers):
+            continue
         if token.type == "heading_open":
             group = (set(numbers), match[2], heading_level(token))
         elif group and numbers and set(numbers) <= group[0] and match[2] == group[1]:
             continue
         else:
             group = None
+        withdrawn_level = None
         revised = bool(REVISED.match(content[match.end():]))
         starts.append((index, numbers, match[2], problem, revised, token.map[0]))
     return starts
