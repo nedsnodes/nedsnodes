@@ -817,7 +817,8 @@ def read_walk(cwd):
     # Parsed as unseen_item_lines parses the item and the transcript, so a file: definition is kept here too.
     references = {}
     shown_text_parser(walk_finder).parse(text, references)
-    spans = walk_finder.item_unit_spans(text, parser)
+    structure_tokens = walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser, tokens)
+    spans = walk_finder.item_unit_spans(text, parser, structure_tokens)
     units, shown_texts, shown_text_problem, no_decision_numbers = [], {}, None, set()
     try:
         _, units = walk_finder.waiting_item_units(document, value, numbers, total, parser, spans)
@@ -829,9 +830,13 @@ def read_walk(cwd):
     except walk_finder.UnusableRange as problem:
         shown_text_problem = f"the `#next_to_present` line, `{value}`, {problem}"
     stated = item_numbers_each_unit_states(spans, units, numbers)
+    # A recommendation or a `Part N.` paragraph inside a numbered pair belongs to the proposed text, not the item.
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+        text, parser, tokens)
     recommendations, problems, parts = recommendations_in(
-        walk_finder.prose_lines(text, parser, tokens), walk_finder.item_opening_lines(text, parser),
-        spans, walk_finder, part_starts(tokens), stated)
+        ["" if number in inside_pairs else line for number, line in enumerate(walk_finder.prose_lines(text, parser, tokens))],
+        walk_finder.item_opening_lines(text, parser, structure_tokens), spans, walk_finder,
+        part_starts(structure_tokens), stated)
     if total is None:
         total = walk_finder.approval_walk_item_total_shown_and_waiting_counted_from_walk_document(spans)
     return WalkState(name, count[0], numbers, total, recommendations, None, problems, parts, pages,

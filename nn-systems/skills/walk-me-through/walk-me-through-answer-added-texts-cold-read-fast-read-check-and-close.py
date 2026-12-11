@@ -2477,56 +2477,14 @@ def code_lines_and_fenced_lines(tokens):
     return code, fenced
 
 
-@functools.cache
-def code_span_recording_parser():
-    """Return (a Markdown parser, the list it adds the (text parsed, start, end) of each code span to)."""
-    from markdown_it.rules_inline import backtick
-    parser, spans = load_walk_finder().markdown_parser(), []
-
-    def backtick_recording_code_spans(state, silent):
-        start, token_count = state.pos, len(state.tokens)
-        matched = backtick(state, silent)
-        if len(state.tokens) > token_count and state.tokens[-1].type == "code_inline":
-            spans.append((state.src, start, state.pos))
-        return matched
-
-    parser.inline.ruler.at("backticks", backtick_recording_code_spans)
-    return parser, spans
-
-
-def text_with_code_spans_masked(text, tokens):
-    """Return text with each character of the code spans the Markdown parser reads in it, line breaks left out, made
-    a space, so that a span over several lines is masked on each and the words around a span stay apart. A line the
-    parser does not give as written, such as a table row with an escaped pipe, has its code spans masked line by
-    line."""
-    walk_finder = load_walk_finder()
-    parser, spans = code_span_recording_parser()
-    lines = text.split("\n")
-    for token in tokens:
-        if token.type != "inline" or token.map is None or "`" not in token.content:
-            continue
-        spans.clear()
-        parser.parseInline(token.content)
-        content = list(token.content)
-        for source, start, end in spans:
-            # An image's alternative text is parsed as a text of its own, whose positions are not the paragraph's.
-            if source == token.content:
-                content[start:end] = ["\n" if character == "\n" else " " for character in content[start:end]]
-        for number, (written, hidden) in enumerate(zip(token.content.split("\n"), "".join(content).split("\n")),
-                                                   start=token.map[0]):
-            column = lines[number].find(written)
-            if column >= 0:
-                lines[number] = lines[number][:column] + hidden + lines[number][column + len(written):]
-            else:
-                lines[number] = walk_finder.CODE_SPAN.sub(" ", lines[number])
-    return "\n".join(lines)
-
-
-def withdrawn_version_line_ranges(walk_finder, headings, units, line_count):
+def withdrawn_version_line_ranges(walk_finder, headings, units, line_count, openings):
     """Return the (first line, end) of each Withdrawn section, headings being top_level_headings' and units
-    item_unit_spans'. A version kept below a unit under a `####` Withdrawn heading ends where
-    versions_kept_below_live_version_and_their_end says; any other, such as one under
-    `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own."""
+    item_unit_spans', both read from the structure parse, so a heading in a pair's proposed text ends no section, and
+    openings the lines item_opening_lines gives an item opening that names items. A version kept below a unit under a
+    `####` Withdrawn heading ends where versions_kept_below_live_version_and_their_end says; any other, such as one
+    under `### Withdrawn: Item 2.1 of 4: <point>`, ends at the next heading as high as its own, or at the next live
+    item's opening, such as a bold `**Item 3 of 9: <point>**` paragraph or a shared heading's `**Item 4:**` label,
+    whichever comes first."""
     ranges = []
     for unit in units:
         for number in unit[0]:
@@ -2534,21 +2492,29 @@ def withdrawn_version_line_ranges(walk_finder, headings, units, line_count):
                 walk_finder, headings, units, unit[3], number, line_count)
             ranges += [(line, kept_end) for line, _, _, _, markup in kept
                        if markup == WITHDRAWN_VERSION_HEADING_MARKUP]
+    starts = [unit[3] for unit in units] + list(openings)
     return ranges + [(line, min([later[0] for later in headings if later[0] > line and later[2] <= level]
-                                + [line_count]))
+                                + [start for start in starts if start > line] + [line_count]))
                      for line, _, level, content, _ in headings if walk_finder.WITHDRAWN_HEADING.match(content)]
 
 
-def live_line_numbers(text, tokens, numbers):
-    """Return those of the 0-based line numbers that stand in no Withdrawn section of the walk-document's text."""
+def item_opening_lines_naming_items(walk_finder, text, parser, structure_tokens):
+    """The lines of text's item openings, as item_opening_lines reads them, that name at least one item."""
+    return [line for line, (numbers, _) in walk_finder.item_opening_lines(text, parser, structure_tokens).items()
+            if numbers]
+
+
+def withdrawn_line_ranges_of_walk_document(text):
+    """Return withdrawn_version_line_ranges for the walk-document's text, read once from its structure parse."""
     walk_finder = load_walk_finder()
-    withdrawn = withdrawn_version_line_ranges(
-        walk_finder, top_level_headings(walk_finder, tokens),
-        walk_finder.item_unit_spans(text, walk_finder.markdown_parser()), len(text.split("\n")))
-    return [number for number in numbers if not any(first <= number < end for first, end in withdrawn)]
+    parser = walk_finder.markdown_parser()
+    structure = walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser)
+    return withdrawn_version_line_ranges(
+        walk_finder, top_level_headings(walk_finder, structure), walk_finder.item_unit_spans(text, parser, structure),
+        len(text.split("\n")), item_opening_lines_naming_items(walk_finder, text, parser, structure))
 
 
-def new_text_pairs(text, tokens, ranges, shown):
+def new_text_pairs(text, tokens, ranges):
     """Return (the NewMark of each numbered pair or refused pair mark in the ranges, in order, the 0-based numbers
     of the lines inside the ranges' pairs, which hold text and no marks). A number used by two start marks
     in the walk-document outside its Withdrawn versions is refused at each one in the ranges. Indented code is an
@@ -2556,10 +2522,11 @@ def new_text_pairs(text, tokens, ranges, shown):
     walk_finder = load_walk_finder()
     lines = text.split("\n")
     code, fenced = code_lines_and_fenced_lines(tokens)
-    outside_spans = walk_finder.prose_lines(text_with_code_spans_masked(text, tokens), None, tokens)
+    outside_spans = walk_finder.prose_lines(walk_finder.text_with_code_spans_masked(text, tokens), None, tokens)
+    pair_marks = walk_finder.approval_walk_document_new_text_pair_mark_line_matches(text, None, tokens)
 
     def pair_mark(number):
-        return None if number in code else NEW_TEXT_PAIR_MARK_LINE.match(shown[number])
+        return None if number in code else pair_marks[number]
 
     def refused_mark_word(number):
         """The pair mark word on the line that makes check refuse it, or None."""
@@ -2576,9 +2543,12 @@ def new_text_pairs(text, tokens, ranges, shown):
         match = pair_mark(number)
         if match and match[2] == "start":
             starts_by_number[int(match[3])].append(number)
-    for pair, starts in starts_by_number.items():
-        if len(starts) > 1:
-            starts_by_number[pair] = live_line_numbers(text, tokens, starts)
+    if any(len(starts) > 1 for starts in starts_by_number.values()):
+        withdrawn = withdrawn_line_ranges_of_walk_document(text)
+        for pair, starts in starts_by_number.items():
+            if len(starts) > 1:
+                starts_by_number[pair] = [number for number in starts
+                                          if not any(first <= number < end for first, end in withdrawn)]
     found, inside = [], set()
 
     def refuse(mark, number, problem, /, **values):
@@ -2654,7 +2624,7 @@ def new_marks(text, tokens, ranges, shown):
         elif token.type == "heading_open" and token.markup in ("=", "-"):
             # A setext heading's lines above its underline read as one paragraph, which the item copy shows them as.
             paragraphs.append([token.map[0], token.map[1] - 1])
-    marks, inside_pairs = new_text_pairs(text, tokens, ranges, shown)
+    marks, inside_pairs = new_text_pairs(text, tokens, ranges)
     new_text_mark_line = load_walk_finder().APPROVAL_WALK_ITEM_NEW_TEXT_MARK_LINE_PATTERN
     for first, end in ranges:
         for number in range(first, end):
@@ -3174,12 +3144,16 @@ def now_over_later_problems(walk_finder, minutes, value, numbers, total, parser)
     `Part N.` paragraphs, `Option N` lines and `#new_if_d` marks, each with its 1-based line numbers)."""
     document, text, tokens, ranges, _ = item_line_ranges(walk_finder, minutes, value, numbers, total, parser)
     lines = walk_finder.prose_lines(text, parser, tokens)
+    # A `Part N.` paragraph or an `Option N` line inside a numbered pair belongs to the proposed text, not the item.
+    inside_pairs = walk_finder.approval_walk_document_line_numbers_inside_new_text_pairs_with_no_item_heading_between_marks(
+        text, parser, tokens)
     hook = load_module("walk_me_through_user_short_answer_hook", SHORT_ANSWER_HOOK_FILE)
     found = {
-        NOW_OVER_LATER_PARTS: [line for line, _ in hook.part_starts(tokens)
+        NOW_OVER_LATER_PARTS: [line for line, _ in hook.part_starts(
+                                   walk_finder.approval_walk_structure_tokens_with_new_text_pairs_hidden(text, parser, tokens))
                                if any(first <= line < end for first, end in ranges)],
         NOW_OVER_LATER_OPTIONS: [number for first, end in ranges for number in range(first, end)
-                                 if OPTION_LINE.match(lines[number])],
+                                 if number not in inside_pairs and OPTION_LINE.match(lines[number])],
         NOW_OVER_LATER_NEW_IF_D: [mark.number for mark in new_marks(text, tokens, ranges, lines)
                                   if mark.mark == NEW_IF_D_MARK],
     }
@@ -4134,7 +4108,8 @@ def approval_walk_item_unnumbered_sub_step_headings_numbered(walk_finder, minute
                     key=lambda each: each[3])
         return above in others and unit[0][0] not in {number.split(".")[0] for number in above[0]}
 
-    withdrawn = withdrawn_version_line_ranges(walk_finder, headings, all_units, len(lines))
+    withdrawn = withdrawn_version_line_ranges(walk_finder, headings, all_units, len(lines),
+                                              item_opening_lines_naming_items(walk_finder, text, parser, tokens))
     owned = [(line, content) for line, _, _, content, markup in headings
              if unit[3] < line < end and markup == APPROVAL_WALK_ITEM_SUB_STEP_HEADING_MARKUP
              and not any(each[3] == line for each in readable)
