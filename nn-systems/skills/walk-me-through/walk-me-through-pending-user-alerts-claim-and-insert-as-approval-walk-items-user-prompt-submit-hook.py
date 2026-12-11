@@ -13,8 +13,9 @@ nn-systems/general-tools/agent_session_unattended_by_user_check__common.py decid
 tell: on a session's first prompt Claude Code may not have written the prompt's record when this hook runs.
 In an attended agent-session Claude Code also starts this hook for a background-task notice and for another
 agent-session's message. The transcript's newest record carrying `turnOrigin` decides, `human` for his own, when
-that record's text is the payload's prompt; Claude Code may not have written the prompt's record yet when this
-hook runs, and the newest record is then the previous turn's, or there is none. Otherwise the prompt itself
+that record is this prompt's: its `promptId` is the payload's `prompt_id` when both are given, else its text is the
+payload's prompt, so an earlier prompt of the same text cannot decide. Claude Code may not have written the
+prompt's record yet when this hook runs, and the newest record is then the previous turn's, or there is none. Otherwise the prompt itself
 decides: one that opens as NOT_TYPED_PROMPT_OPENINGS lists is not his. Before either, a prompt the handoff-supervisor
 or crash recovery starts or resumes an agent-session with is not his, though Claude Code marks it `human`: the
 speaker test in SPEAKER_TEST_FILE recognizes it by those programs' own constants.
@@ -204,7 +205,11 @@ def prompt_typed_by_user_and_transcript_read_error(payload):
             return by_opening, None
         for record in reader.records_newest_first(Path(transcript).expanduser()):
             if "turnOrigin" in record:
-                if record_text(record) == prompt:
+                if payload.get("prompt_id") and record.get("promptId"):
+                    this_prompt = record["promptId"] == payload["prompt_id"]
+                else:
+                    this_prompt = record_text(record) == prompt
+                if this_prompt:
                     return record["turnOrigin"] == USER_TURN_ORIGIN, None
                 break
     # AttributeError: a record record_text cannot read, such as a message that is not an object.

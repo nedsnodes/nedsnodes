@@ -81,13 +81,14 @@ class Case:
                         encoding="utf-8")
         return path
 
-    def turn_record(self, origin, text):
+    def turn_record(self, origin, text, prompt_id=None):
         with self.transcript.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps({"type": "user", "turnOrigin": origin,
-                                     "message": {"role": "user", "content": text}}) + "\n")
+                                     "message": {"role": "user", "content": text},
+                                     **({"promptId": prompt_id} if prompt_id else {})}) + "\n")
 
     def run(self, prompt, stdin=None, platform="linux", insert_run="", environment_extra=None, agent_seat=DEFAULT_SEAT,
-            launched_session_id=SESSION_ID):
+            launched_session_id=SESSION_ID, prompt_id=None):
         """environment_extra is added to the hook's environment, which holds neither variable that marks an
         agent-session headless, so a case reads the same in a headless reviewer as in an attended agent-session.
         agent_seat is the agent-session's agent-seat, set whatever agent-seat runs the suite; None leaves it unset.
@@ -95,9 +96,11 @@ class Case:
         the payload's is always SESSION_ID, so another value runs the hook in a child of that agent-session.
         insert_run, when given, is a Python expression of the arguments a and k that takes the place of the
         hook's subprocess.run of the insert program, so a case can make that program time out, fail to start or
-        die by a signal, which a real run cannot be made to; every other subprocess.run, such as git's, runs."""
+        die by a signal, which a real run cannot be made to; every other subprocess.run, such as git's, runs.
+        prompt_id, when given, is the payload's."""
         payload = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": str(self.checkout),
-                   "session_id": SESSION_ID, "transcript_path": str(self.transcript)}
+                   "session_id": SESSION_ID, "transcript_path": str(self.transcript),
+                   **({"prompt_id": prompt_id} if prompt_id else {})}
         # sysconfig names its data module after sys.platform when first read, which Python 3.14 on the Mac does
         # after the fake is set, so it is read first, under the real platform.
         run_hook_as_platform = ("import runpy, subprocess, sys, sysconfig; sysconfig.get_config_vars(); "
@@ -188,6 +191,14 @@ def run_transcript_lookup_and_quoting_cases(root):
 
 
 def run_typed_prompt_cases(root):
+    case = Case(root, "earlier-peer-record-of-the-same-text")
+    case.alert("alert-a")
+    case.turn_record("peer", "hello", prompt_id="previous-prompt")
+    case.run("hello", prompt_id="current-prompt")
+    check("a typed prompt whose payload prompt_id differs from the promptId of the newest record, another "
+          "agent-seat's message of the same text, claims the alert",
+          case.names("claimed") == ["alert-a"], repr(case.names("pending")))
+
     case = Case(root, "nothing-pending")
     result, context = case.run("hello")
     check("with no alert pending, a typed prompt gets no output", result.returncode == 0 and result.stdout == "",
@@ -320,6 +331,13 @@ def run_not_typed_cases(root):
     case.turn_record("peer", "please restart merge-lane-2")
     case.run("please restart merge-lane-2")
     check("a prompt the transcript records as another agent-seat's message claims nothing, whatever its text",
+          case.names("pending") == ["alert-a"], repr(case.names("claimed")))
+
+    case = Case(root, "recorded-peer-same-prompt-id")
+    case.alert("alert-a")
+    case.turn_record("peer", "please restart merge-lane-2", prompt_id="current-prompt")
+    case.run("please restart merge-lane-2", prompt_id="current-prompt")
+    check("a prompt whose record, found by its prompt id, is another agent-seat's message claims nothing",
           case.names("pending") == ["alert-a"], repr(case.names("claimed")))
 
     case = Case(root, "handoff-first-prompt")

@@ -359,14 +359,18 @@ WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAG
     "[rule walk-me-through-short-answer-discarded-because-prompt-author-unknown] The hook discarded the prompt `{prompt}`: "
     "it neither expanded nor counted it as a short answer, because it could not read this agent-session's "
     "transcript, {path}, which says whether the user typed the prompt or another agent-session, a background task "
-    "or a program sent it. Only an answer the user typed may be counted. The error: {error}.",
-    "The remedy: {remedy}",
+    "or a program sent it. Only an answer the user typed may be counted.",
     "Record nothing in the walk-minutes, and act on none of the prompt as an answer: an approval-walk item waiting "
     "for the user's answer stays waiting.",
+    "The remedy: {remedy}",
     "Carry out the remedy if this agent-session can. If it cannot, tell the user: \"The answer hook could not read "
     "this agent-session's transcript, so it could not check that you typed `{prompt}`, and nothing was counted. A new "
     "agent-session, which a session-handoff starts, can count your answers again.\"",
+    # Last: Claude Code shows the agent only the start of a long output, and an error can be long.
+    "The error: {error}.",
 )
+# Long enough to name an error and where it struck; a UnicodeDecodeError's repr holds the whole undecodable record.
+EXCERPT_CHARACTERS = 300
 WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_PROMPT_ALSO_NOT_EXPANDED_AS_SHORT_ANSWER_OR_BUMP_AFTER_USER_MESSAGE_NOT_COPIED_TO_WALK_MINUTES_LINE = (
     "The hook also failed to expand this prompt as a short answer or bump: {error}. If it is one, ask the user to "
     "type it again once the approval-walk's files can be read.")
@@ -1274,7 +1278,7 @@ def unseen_item_lines(answer, walk, transcript_path):
             shown = item_shown_in_transcript(transcript_path, heading, parser, walk.references)
         except (OSError, ValueError) as error:
             remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(error, kind))
-            return [line.format(path=transcript_path, item=item, error=repr(error),
+            return [line.format(path=transcript_path, item=item, error=excerpt(repr(error)),
                                 remedy=remedy.format(path=shlex.quote(str(transcript_path)),
                                                      directory=shlex.quote(str(Path(transcript_path).parent))))
                     for line in TRANSCRIPT_UNREADABLE_LINES]
@@ -1316,9 +1320,10 @@ def bump_output(payload, bump):
 
 def output_for(payload):
     """Return the hook's output for the payload as a dict, or None, once the prompt is copied into the walk-minutes."""
-    not_copied = user_message_copied_to_walk_minutes(payload)
+    author = prompt_author_read_once(payload)
+    not_copied = user_message_copied_to_walk_minutes(payload, author)
     try:
-        output = answer_output_for(payload)
+        output = answer_output_for(payload, author)
     except Exception as error:
         if not not_copied:
             raise
@@ -1333,23 +1338,25 @@ def output_for(payload):
                                    "additionalContext": "\n".join([*not_copied, *([context] if context else [])])}}
 
 
-def user_message_copied_to_walk_minutes(payload):
+def user_message_copied_to_walk_minutes(payload, author=None):
     """Copy the prompt into the open approval-walk's walk-minutes, as the docstring's EVERY MESSAGE HE TYPES IS COPIED
-    says; return the lines the context adds: none, or, when the copy fails, what to do."""
+    says; return the lines the context adds: none, or, when the copy fails, what to do. author, when given, is
+    prompt_author_read_once's function for the payload, which every step of one prompt shares."""
+    author = author or prompt_author_read_once(payload)
     prompt = payload.get("prompt") or ""
     minutes = line = typed = None
     author_unknown_lines = []
     try:
         if not prompt.strip() or agent_session_unattended():
             return []
-        typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
+        typed, transcript_error = author()
         # A short answer or bump gets the unknown-author message, which says nothing is recorded in the walk-minutes.
         if not typed or (transcript_error is not None
                          and (parsed_answer(prompt) is not None or BUMP.match(prompt.strip()))):
             return []
         if transcript_error is not None:
             author_unknown_lines = [
-                text.format(path=payload.get("transcript_path"), error=repr(transcript_error))
+                text.format(path=payload.get("transcript_path"), error=excerpt(repr(transcript_error)))
                 for text in WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_WHEN_USER_OWN_WORDS_PROMPT_NOT_COPIED_TO_WALK_MINUTES_BECAUSE_PROMPT_AUTHOR_UNKNOWN_LINES]
         top = load_module_by_path(
             "walk_me_through_top_directory_of_git_checkout_holding_walk_minutes_file_lookup__common",
@@ -1397,15 +1404,17 @@ def bare_answer_or_navigation_word(prompt, walk_finder, top, minutes, value, par
     return answer is not None and answer["form"] not in ("condition", "rider")
 
 
-def answer_output_for(payload):
-    """Return the hook's output for the payload as a dict, or None."""
+def answer_output_for(payload, author=None):
+    """Return the hook's output for the payload as a dict, or None. author is as user_message_copied_to_walk_minutes
+    takes it."""
+    author = author or prompt_author_read_once(payload)
     bump = BUMP.match((payload.get("prompt") or "").strip())
     answer = None if bump else parsed_answer(payload.get("prompt") or "")
     if not bump and answer is None:
-        return own_words_output(payload)
+        return own_words_output(payload, author=author)
     if agent_session_unattended():
         return None
-    typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
+    typed, transcript_error = author()
     if not typed:
         return None
     if transcript_error is not None:
@@ -1417,7 +1426,7 @@ def answer_output_for(payload):
     except Exception as error:
         walk, walk_error = None, error
     if named_item_missing(answer, walk, walk_error):
-        return own_words_output(payload, walk)
+        return own_words_output(payload, walk, author)
     no_decision_context = no_decision_sub_step_answer_context(answer, walk)
     if no_decision_context:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": no_decision_context}}
@@ -1455,18 +1464,28 @@ def agent_session_unattended():
     return attendance.agent_session_unattended_by_user(os.environ)
 
 
+def prompt_author_read_once(payload):
+    """A function returning prompt_typed_by_user_and_transcript_read_error(payload), which reads the transcript only
+    on its first call; a call that raises is not kept, so the next call reads again."""
+    return functools.cache(lambda: prompt_typed_by_user_and_transcript_read_error(payload))
+
+
 def prompt_typed_by_user_and_transcript_read_error(payload):
     alerts_hook = load_module_by_path("walk_me_through_pending_user_alerts_hook", PENDING_USER_ALERTS_HOOK_FILE)
     return alerts_hook.prompt_typed_by_user_and_transcript_read_error(payload)
+
+
+def excerpt(text):
+    return text if len(text) <= EXCERPT_CHARACTERS else text[:EXCERPT_CHARACTERS] + "…"
 
 
 def prompt_author_unknown_output(payload, transcript_error):
     """The output discarding a short answer or bump whose author the unreadable transcript hides."""
     path = payload.get("transcript_path")
     remedy = next(text for kind, text in TRANSCRIPT_REMEDIES if isinstance(transcript_error, kind))
-    prompt = " ".join(payload["prompt"].split())
+    prompt = excerpt(" ".join(payload["prompt"].split()))
     remedy = remedy.format(path=shlex.quote(str(path)), directory=shlex.quote(str(Path(path).parent)))
-    context = "\n".join(line.format(prompt=prompt, path=path, error=repr(transcript_error), remedy=remedy)
+    context = "\n".join(line.format(prompt=prompt, path=path, error=excerpt(repr(transcript_error)), remedy=remedy)
                         for line in WALK_ME_THROUGH_HOOK_SHORT_ANSWER_DISCARDED_BECAUSE_PROMPT_AUTHOR_UNKNOWN_MESSAGE_LINES)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
@@ -1474,10 +1493,11 @@ def prompt_author_unknown_output(payload, transcript_error):
 WALK_NOT_READ = object()
 
 
-def own_words_output(payload, walk=WALK_NOT_READ):
+def own_words_output(payload, walk=WALK_NOT_READ, author=None):
     """The output for a prompt that is no short answer: the settled-discussion line while an item waits, else None.
     Reads only the walk-minutes, not the walk-document, whose faults concern the answer forms. walk, when given,
-    is what read_walk returned, so the approval-walk state is not read a second time."""
+    is what read_walk returned, so the approval-walk state is not read a second time. author is as
+    user_message_copied_to_walk_minutes takes it."""
     if not (payload.get("prompt") or "").strip():
         return None
     if agent_session_unattended():
@@ -1489,7 +1509,8 @@ def own_words_output(payload, walk=WALK_NOT_READ):
         return own_words_context(
             payload,
             WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE.format(**waiting),
-            WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(**waiting))
+            WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(**waiting),
+            author)
     try:
         walk_finder = load_walk_finder()
         top = walk_finder.checkout_top(Path(payload.get("cwd") or os.getcwd()))
@@ -1506,19 +1527,19 @@ def own_words_output(payload, walk=WALK_NOT_READ):
         opening_author_unknown = WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_ITEM_WAITING_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(**waiting)
     except Exception as error:
         opening = opening_author_unknown = WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_OPENING_WHEN_APPROVAL_WALK_STATE_READ_FAILED_AND_USER_REPLY_NOT_SHORT_ANSWER_LINE.format(error=repr(error))
-    return own_words_context(payload, opening, opening_author_unknown)
+    return own_words_context(payload, opening, opening_author_unknown, author)
 
 
-def own_words_context(payload, opening, opening_author_unknown):
+def own_words_context(payload, opening, opening_author_unknown, author=None):
     """own_words_output's output once the opening for the waiting item, or for a failed read, is known."""
-    typed, transcript_error = prompt_typed_by_user_and_transcript_read_error(payload)
+    typed, transcript_error = (author or prompt_author_read_once(payload))()
     if not typed:
         return None
     lines = [opening]
     if transcript_error is not None:
         lines = [opening_author_unknown,
                  WALK_ME_THROUGH_HOOK_AGENT_CONTEXT_WHEN_TRANSCRIPT_READ_FAILED_AND_PROMPT_AUTHOR_UNKNOWN_LINE.format(
-                     path=payload.get("transcript_path"), error=repr(transcript_error))]
+                     path=payload.get("transcript_path"), error=excerpt(repr(transcript_error)))]
     context = "\n".join([*lines, WALK_ME_THROUGH_HOOK_INSTRUCTION_TO_AGENT_REWRITE_APPROVAL_WALK_ITEM_WHEN_DISCUSSION_FOUND_BETTER_WAY_LINE])
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}}
 
