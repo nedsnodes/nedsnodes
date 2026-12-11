@@ -150,6 +150,9 @@ other open pull request that is not a draft, at a new nn-head-commit of either. 
 the nn-head-commits the checkout lacks, and writes only unreferenced commit objects there. It sends:
 - to the author of a waiting pull request that conflicts with main, the conflict-with-main message,
   which says to run scripts/branch-conflict-check.py --pull-request <number> and do what it prints;
+- to the author of a pull request that is not a draft and waits for no review, and whose last line in
+  the merge queue file is a HELD line for a conflict with main, the held-for-conflict-with-main message, which
+  says the same; it is sent only when the merge queue is in use, as above;
 - to both authors of two pull requests, one of them waiting, that conflict once either merges first,
   that are stacked one on the other, that share a commit main lacks, or one of which names the other in
   a #replaces line of its description, the message about two pull requests, each naming the other pull
@@ -1439,11 +1442,19 @@ def waiting_pull_request_author_name(pull_request):
     return seat if seat is not None else f"GitHub account {pull_request['author']}"
 
 
-def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_requests, cache):
+def branch_conflict_check_run_instruction(number):
+    return (f"Run `python3 scripts/branch-conflict-check.py --pull-request {number}` on ned-box in a "
+            f"topic-worktree cut from origin/main, not in your agent-home, and do what it prints.")
+
+
+def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_requests, cache,
+                                               held_for_conflict_with_main_pull_request_numbers=frozenset()):
     """Check the waiting pull requests against main and against the other open pull requests that are
-    not drafts; return [(key, recipient pull request, subject, text)] for every message the check
-    calls for, sent before or not. cache keeps the results by nn-head-commit, so a pair is checked
-    again only at a new nn-head-commit of either, and the check against main also when main moves."""
+    not drafts, and find those of held_for_conflict_with_main_pull_request_numbers, the merge queue's
+    holds, that are open, not drafts and wait for no review; return [(key, recipient pull request,
+    subject, text)] for every message the check calls for, sent before or not. cache keeps the results
+    by nn-head-commit, so a pair is checked again only at a new nn-head-commit of either, and the
+    check against main also when main moves."""
     ready = {pull_request["number"]: pull_request for pull_request in pull_requests
              if not pull_request["is_draft"]}
     waiting = {number for number, pull_request in ready.items()
@@ -1481,14 +1492,31 @@ def waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_re
             f"{', '.join(files[:WAITING_PULL_REQUEST_CONFLICT_FILES_NAMED])}. It is marked ready for review "
             f"and waits for a merge-lane agent-seat's review, so its nn-head-commit is a frozen-head: a new "
             f"commit cannot fix it, and a review of it as it stands would be wasted, since it could not merge.\n"
-            f"Run `python3 scripts/branch-conflict-check.py --pull-request {number}` on ned-box in a "
-            f"topic-worktree cut from origin/main, not in your agent-home, and do what it prints. When it "
-            f"finds a conflict, it says to carry the work onto a new nn-topic-branch from current main, open a "
+            f"{branch_conflict_check_run_instruction(number)} When it finds a conflict, it says to carry the "
+            f"work onto a new nn-topic-branch from current main, open a "
             f"new pull request whose description has the line `#replaces` followed by #{number}'s URL, and "
             f"close #{number}.\n"
             f"If it prints REFUSED or FAILED, or gives no answer: do what that message says.\n"
             f"If it finds no conflict, because main moved since this check: nothing more is needed.\n"
             f"Complete this task once #{number} is closed and replaced, or the check found no conflict."))
+    # A new nn-head-commit waits for review, and so gets the conflict-with-main message instead.
+    for number in sorted(held_for_conflict_with_main_pull_request_numbers & (set(ready) - waiting)):
+        pull_request = ready[number]
+        head = pull_request["head_sha"]
+        messages.append((
+            f"held {number} {head}", pull_request,
+            f"Pull request #{number} (nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}) is held in the merge "
+            f"queue for a conflict with main: run scripts/branch-conflict-check.py",
+            f"Your pull request #{number}, \"{one_line_snippet(pull_request['title'], TITLE_SNIPPET_CHARS)}\", "
+            f"at its nn-head-commit {head[:HEAD_SHA_PREFIX_CHARS]}, has a merge-lane verdict, and the merge "
+            f"queue, scripts/merge-lane-merge-queue-approved-lines-merge-in-order-until-none-left.py, held it "
+            f"because GitHub found it conflicts with main (mergeStateStatus DIRTY). It cannot merge until "
+            f"that conflict is cleared.\n"
+            f"{branch_conflict_check_run_instruction(number)}\n"
+            f"If it prints REFUSED or FAILED, or gives no answer: do what that message says.\n"
+            f"If it finds no conflict, because main moved since the hold: tell merge-lane-2 that #{number} "
+            f"no longer conflicts with main, so that its lane appends a new approved line for it.\n"
+            f"Complete this task once you have done what it printed."))
     replaced = {number: waiting_pull_request_replaced_numbers(pull_request, repo)
                 for number, pull_request in ready.items()}
     for first, second in sorted((a, b) for a in ready for b in ready
@@ -1591,7 +1619,8 @@ def waiting_pull_request_conflict_message_deliver(repo, token, pull_request, sub
 
 
 def waiting_pull_request_conflict_messages_sent(checkout, repo, token, pull_requests, state,
-                                                deliver=waiting_pull_request_conflict_message_deliver):
+                                                deliver=waiting_pull_request_conflict_message_deliver,
+                                                held_for_conflict_with_main_pull_request_numbers=frozenset()):
     """Check, and send each conflict message not sent before, recording it in state. Return the
     failures, each a sentence naming what could not be checked or sent; none when all went."""
     cache = state.get("waiting_pull_request_conflicts")
@@ -1611,7 +1640,8 @@ def waiting_pull_request_conflict_messages_sent(checkout, repo, token, pull_requ
             # By commit and without FETCH_HEAD, so no ref that another checkout's fetch updates moves.
             waiting_pull_request_conflict_check_git_output(
                 checkout, ["fetch", "--quiet", "--no-write-fetch-head", "origin", *missing])
-        messages = waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_requests, cache)
+        messages = waiting_pull_request_conflict_messages_due(checkout, repo, main_sha, pull_requests, cache,
+                                                              held_for_conflict_with_main_pull_request_numbers)
     except WaitingPullRequestConflictCheckFailed as error:
         return [str(error)]
     due = {key for key, *_ in messages}
@@ -1715,7 +1745,8 @@ def poll_once(arguments, assignments_file, options_in_use):
                 merge_queue_in_use)
             # After the merge batch start, so that the slower conflict check never delays it.
             return max(merge_code, waiting_pull_request_conflict_messages_reported(
-                arguments, task_list_directory, state, state_path, pull_requests, token))
+                arguments, task_list_directory, state, state_path, pull_requests, token,
+                merge_queue_in_use))
         snippet = one_line_snippet(reason, FAILURE_REASON_SNIPPET_CHARS)
         if state["failed_polls"] == WATCH_OPEN_PULL_REQUESTS_FAILED_GITHUB_POLLS_IN_A_ROW_BEFORE_FAILURE_TASK:
             return failure_reported(
@@ -1727,14 +1758,32 @@ def poll_once(arguments, assignments_file, options_in_use):
         return 1
 
 
+def merge_queue_held_for_conflict_with_main_pull_request_numbers(arguments):
+    """The numbers of the pull requests the merge queue holds for a conflict with main."""
+    queue = merge_queue_program_module()
+    runner = queue.MergeQueuePullRequestMergeBatchRunner(queue.parse_arguments(
+        ["--merge-queue-file", str(arguments.merge_queue_file or queue.DEFAULT_MERGE_QUEUE_FILE),
+         "merge-batch-list-waiting"]))
+    return runner.held_for_conflict_with_main_pull_request_numbers(runner.queue_lines())
+
+
 def waiting_pull_request_conflict_messages_reported(arguments, task_list_directory, state, state_path,
-                                                    pull_requests, token):
+                                                    pull_requests, token, merge_queue_in_use=False):
     """Run the conflict check when --waiting-pull-request-conflict-messages is given, write its
     record to the state file, and report its failures in one task; return the exit status."""
     if not arguments.waiting_pull_request_conflict_messages:
         return 0
-    failures = waiting_pull_request_conflict_messages_sent(
-        WATCHER_CHECKOUT, arguments.repo, token, pull_requests, state)
+    failures = []
+    held = frozenset()
+    if merge_queue_in_use:
+        try:
+            held = frozenset(merge_queue_held_for_conflict_with_main_pull_request_numbers(arguments))
+        except Exception as error:
+            failures.append(f"the merge queue's holds for a conflict with main could not be read, so their "
+                            f"authors are not told: {type(error).__name__}: {error}")
+    failures += waiting_pull_request_conflict_messages_sent(
+        WATCHER_CHECKOUT, arguments.repo, token, pull_requests, state,
+        held_for_conflict_with_main_pull_request_numbers=held)
     try:
         poll_state_write(state_path, state)
     except OSError as error:
@@ -1747,8 +1796,9 @@ def waiting_pull_request_conflict_messages_reported(arguments, task_list_directo
         "The open-pull-request watcher, scripts/merge-lane-open-prs-watch-and-reviewer-assign.py, which cron "
         "runs every minute on ned-box, checks each pull request marked ready that waits for a merge-lane "
         "agent-seat's review against main and against the other open pull requests, and tells the authors "
-        "of those that conflict or overlap. This run stopped at the first of these, or sent the other "
-        "messages and failed only on these:\n- " + "\n- ".join(failures)
+        "of those that conflict or overlap, and of those the merge queue holds for a conflict with main. "
+        "This run stopped at the first of these, or sent the other messages and failed only on these:\n- "
+        + "\n- ".join(failures)
         + "\nUntil it is repaired, those authors are not told; reviews, merges and review assignment go on.\n"
           "Repair the cause each line names, on ned-box, where every path above is. Each run checks again "
           "from the pull requests open then, and sends every message it still calls for that was not sent, "
