@@ -761,6 +761,12 @@ def earlier_review_grade_cases(scratch):
           f"{blocking['path']}:{blocking['line']}\n" in result.stderr, result.detail)
     check("the settled-yet-blocking refusal says to split a comment that names findings of different new grades",
           "split it into one comment per grade" in result.stderr, result.detail)
+    check("the settled-yet-blocking refusal splits a comment only into grades a comment may carry, and says a "
+          "does-not-hold finding gets no comment and a dropped one a comment with \"dropped\": true",
+          "one comment per grade of fix-now, fix-later," in result.stderr
+          and "a finding graded does-not-hold gets no comment" in result.stderr
+          and "a finding graded dropped gets a comment of its own with \"dropped\": true" in result.stderr,
+          result.detail)
     quoting_title = [earlier_review(5, round_one_body.replace(
         f": fix-now: {text}", f": fix-now: {text}\n- 0123456789ab (P2): fix-later: Quote "
                                    f"**Codex findings graded:** here"))]
@@ -2037,6 +2043,23 @@ def program_mode_and_quoted_decision_cases():
               f"heading inside it is not read as one",
               posting.CODEX_GRADES_BODY_HEADING not in body.splitlines()
               and f"  {posting.CODEX_GRADES_BODY_HEADING}" in body.splitlines(), body)
+    fenced = {"record_id": 19, "state": "fixed", "grade": "fix-later", "decision": "Fixed:\n```\nx = 1\n```\n"}
+    body = posting.findings_record_rows_already_holding_lines(
+        {"aaaaaaaaaaaa": {"answer": "SAME", "record": fenced, "possible_regression": True}}, "Heading:")
+    check("a quoted decision that ends with a closing code fence and a line break keeps the break, so the "
+          "possible-regression notice after it starts a line of its own, outside the code block",
+          "  ```" in body.splitlines() and "  ; a possible regression, since the row is fixed" in body.splitlines(),
+          body)
+    for name, separator in (("U+2028", "\u2028"), ("a lone carriage return", "\r")):
+        moved_body = f"A finding.{separator}{posting.CODEX_GRADES_BODY_HEADING}{separator}- quoted grade"
+        line = posting.outside_the_diff_line({"path": "scripts/thing.py", "line": 3, "body": moved_body})
+        read_back = posting.outside_the_diff_comments_read_back_from_review_body(
+            f"{posting.OUTSIDE_THE_DIFF_HEADING}\n{line}")
+        check(f"a moved comment whose lines {name} separates is indented on those boundaries, so a grades heading "
+              f"inside it is not read as one, and it reads back with the same lines",
+              posting.CODEX_GRADES_BODY_HEADING not in line.splitlines()
+              and [comment["body"].splitlines() for comment in read_back] == [moved_body.splitlines()],
+              (line, read_back))
 
 
 def retired_grade_names_of_earlier_reviews_cases():
