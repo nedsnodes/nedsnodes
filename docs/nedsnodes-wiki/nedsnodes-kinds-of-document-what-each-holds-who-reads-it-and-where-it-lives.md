@@ -73,7 +73,7 @@ A document is split when it has parts that each, on their own, fit a different k
 
 ## Kinds this page leaves out
 
-Settings and data files, such as `.claude/settings.json` or `nn-systems/general-tools/scheduled-jobs-on-each-machine.json`, are machine-readable and are not documents, so this page gives them no kind. Prose that a program reads as data, such as the word table of `docs/nedsnodes-wiki/nedsnodes-style-guide.md`, is part of the kind of the document it sits in, and is machine-readable as well; the naming standards' entry "Prose a program reads as its data" says where such a file lives.
+Settings and data files, such as `.claude/settings.json` or `nn-systems/general-tools/scheduled-jobs-on-each-machine.json`, are machine-readable and are not documents, so this page gives them no kind. Prose that a program reads as data, such as the word table of `docs/nedsnodes-wiki/nedsnodes-words-to-avoid.md`, is part of the kind of the document it sits in, and is machine-readable as well; the naming standards' entry "Prose a program reads as its data" says where such a file lives.
 
 ## A document that fits no kind, or two or more
 

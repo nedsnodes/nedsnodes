@@ -45,7 +45,7 @@ A file in a queue directory is named as it will be in its final location, apart 
 - **Program, in Python or shell**
   - **Location:** `nn-systems/<system-name>/` for a system's own, its subsystem's subdirectory for a subsystem's; `nn-systems/general-tools/` for one that belongs to no system
   - **Naming:** `<multi-part-name>.py` or `<multi-part-name>.sh`; a launcher people type as a command, such as `launch-claude-mac`, has no extension
-- **Prose a program reads as its data**: a fixed file whose content a program parses, such as the style guide's word table; a prompt, agent-instructions and a GHI-MD keep their own entries above
+- **Prose a program reads as its data**: a fixed file whose content a program parses, such as the word table of the Words to Avoid page; a prompt, agent-instructions and a GHI-MD keep their own entries above
   - **Location:** where the agents who should read it look: `docs/nedsnodes-wiki/` when every agent should read it; otherwise the `docs/` directory of the system whose program reads it, or `nn-systems/general-tools/docs/` when that program belongs to no one system
   - **Naming:** by that location's rule
   - **Pairing:** each program that reads the file names the file in one constant, and the file names, before its data, each program that reads it
