@@ -1,0 +1,79 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["work", "side_a", "side_b", "points"],
+  "properties": {
+    "work": {
+      "description": "The one piece of work the points belong to, such as one document or one pull request, named so that an agent with no other context can find it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "side_a": {
+      "description": "The agent or agents that gave each point's side_a_answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_families", "files"],
+      "properties": {
+        "model_families": {
+          "description": "Every model family an agent of this side ran on, at least one; other for a model of none of the three named families. The agent-arbitrator runs on none of them.",
+          "type": "array",
+          "items": {"type": "string", "enum": ["astra", "opus", "fable", "other"]}
+        },
+        "files": {
+          "description": "The files this side's answers rest on, the answers themselves and the files they cite among them, each an absolute path or a path from the top of the repository. An empty list when there are none.",
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "side_b": {
+      "description": "The agent or agents that gave each point's side_b_answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_families", "files"],
+      "properties": {
+        "model_families": {
+          "description": "As in side_a, for this side.",
+          "type": "array",
+          "items": {"type": "string", "enum": ["astra", "opus", "fable", "other"]}
+        },
+        "files": {
+          "description": "As in side_a, for this side.",
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "points": {
+      "description": "Every open disagreement of the work, one entry each, at least one.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "question", "side_a_answer", "side_b_answer"],
+        "properties": {
+          "id": {
+            "description": "The point's name, unique in the conflict: letters, digits, '.', '_' and '-', starting with a letter or digit. The same point keeps the same id in every package of the conflict.",
+            "type": "string",
+            "minLength": 1
+          },
+          "question": {
+            "description": "What the agents disagree on, as a question that an agent with no other context can answer from the files.",
+            "type": "string",
+            "minLength": 1
+          },
+          "side_a_answer": {
+            "description": "Side a's answer to the question, with its reason.",
+            "type": "string",
+            "minLength": 1
+          },
+          "side_b_answer": {
+            "description": "Side b's answer to the question, with its reason.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}
