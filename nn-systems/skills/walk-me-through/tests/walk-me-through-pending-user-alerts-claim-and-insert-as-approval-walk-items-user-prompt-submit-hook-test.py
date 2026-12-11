@@ -427,6 +427,18 @@ def run_not_typed_cases(root):
               and f"ls -ld {shlex.quote(str(case.transcript.parent))} {shlex.quote(str(case.transcript))}" in context,
               result.stderr + result.stdout)
 
+    # A record whose text blocks look like a peer's message but hold a null: a failed read, so the prompt decides.
+    case = Case(root, "null-text-block-record")
+    case.alert("alert-a")
+    with case.transcript.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"type": "user", "turnOrigin": "peer", "message": {"role": "user", "content": [
+            {"type": "text", "text": "hello"}, {"type": "text", "text": None}]}}) + "\n")
+    result, context = case.run("hello")
+    check("a transcript record with a null text block is a failed read, so a prompt that opens as no "
+          "program's message counts as typed: exits 0 and claims the alert",
+          result.returncode == 0 and case.names("claimed") == ["alert-a"],
+          result.stderr + repr(case.names("claimed")))
+
 
 def run_headless_cases(root):
     commission = "You are the independent reviewer for the nedschorus project. Review pull request 2891."
