@@ -2909,6 +2909,10 @@ fi
 if [ "$STAND_IN_SSH_MODE" = hangs ]; then
     exec sleep 30
 fi
+if [ "$STAND_IN_SSH_MODE" = prints-without-newline-then-hangs ]; then
+    printf 'remote progress without newline' >&2
+    exec sleep 30
+fi
 if [ "$STAND_IN_SSH_MODE" = waits-for-a-slot-then-hangs ]; then
     echo "cold-read-agy-cell: 12 agy runs; waiting for one to end in $STAND_IN_SSH_WAIT_LINE_PATH" >&2
     exec sleep 30
@@ -3129,6 +3133,13 @@ with tempfile.TemporaryDirectory() as over_ssh_scratch:
                   in stderr
               and stderr.find("waiting for one to end") < stderr.find("did not finish within"),
               f"exit {exit_code}; {stdout!r}; {stderr!r}")
+        # Red: the relayed text's unfinished last line runs on into this program's own line.
+        exit_code, stdout, stderr_unfinished = read_from_mac(
+            mac_draft, ssh_mode="prints-without-newline-then-hangs", timeout_seconds=0.5)
+        check("when the read on ned-box outlasts the time limit after printing an unfinished line, "
+              "the relayed text ends its line before this program's own lines",
+              exit_code == 1 and "remote progress without newline\n" in stderr_unfinished,
+              f"exit {exit_code}; {stdout!r}; {stderr_unfinished!r}")
         rerun_command = shlex.join(["python3", str(Path(warning_module.__file__).resolve()),
                                     "--target", str(mac_draft)])
         check("when the read on ned-box outlasts the time limit, the message gives the "
