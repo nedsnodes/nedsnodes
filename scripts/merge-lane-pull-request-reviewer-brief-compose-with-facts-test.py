@@ -552,8 +552,8 @@ def main():
             check(f"a fix-round whose reviewed_before is {json.dumps(reviewed_before)} exits 1 naming the entry's "
                   "field, writing no brief",
                   completed.returncode == 1
-                  and ("brief not composed: StepFailed: field `reviewed_before` (the nn-head-commit reviewed in the earlier "
-                       "round) of entry `7r6`") in completed.stderr
+                  and ("brief not composed: StepFailed: field `reviewed_before` (the nn-head-commit reviewed in the round just "
+                       "before this one) of entry `7r6`") in completed.stderr
                   and said in completed.stderr
                   and not (helpers / "briefs" / "brief-7r6-mac-claude.md").exists(),
                   f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}")

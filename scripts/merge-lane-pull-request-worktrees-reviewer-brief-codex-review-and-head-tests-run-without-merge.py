@@ -231,7 +231,8 @@ def resolved_commit(checkout, commit, entry_field=None, expected=None, instructi
         raise RefusedBeforeAnyStep(
             f"git could not check whether {what} is a commit: {failure}",
             instruction=f"If git's error says the value is not a commit, {not_a_commit}\n"
-                        "If it says anything else, tell the user this message.") from None
+                        "If it says anything else, tell the user this whole refusal, git's error "
+                        "included; a subagent tells the agent that dispatched it.") from None
 
 
 def review_tools_worktree_at_main_step_script_missing_refusal_message(step, checkout,
