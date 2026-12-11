@@ -322,7 +322,7 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
              merge_commit_new_to_the_clone=False,
              another_fetch_races_the_after_merge_fetch=False,
              go_ahead_answer=GO_AHEAD_COUNT_ONLY, in_a_process_of_its_own=False,
-             extra_arguments=()):
+             extra_arguments=(), merge_queue=None, first_wait_appends_to_merge_queue=()):
     """Run main() once; return (exit code, output, gh calls, gate calls, waits).
 
     Each "MERGE_COMMIT" in routes becomes origin's commit, and each "ORIGIN"
@@ -353,6 +353,10 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
     MERGE_PROGRAM_IN_A_PROCESS_OF_ITS_OWN, its output going to the case's merge-program.out,
     and the waits are not listed.
     extra_arguments: given to the program after the directory options.
+    merge_queue: None, or (lines, line number, line): the lines are written to the case's
+    merge-queue.txt, and the program is given that file, the line number and the line.
+    first_wait_appends_to_merge_queue: lines appended to merge-queue.txt at the program's first
+    wait, whether between gate runs or between merge tries.
 
     review_tools_state: "at-main", "behind-main" (origin/main moved on after the
     clone, by a commit that adds new-on-main.txt), "no-origin" (the clone's
@@ -465,6 +469,21 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
         (home / ".config" / "nedsnodes" / "ned-review-merge.token").write_text(token + "\n")
 
     waits = []
+    merge_queue_file = directory / "merge-queue.txt"
+    merge_queue_arguments = []
+    if merge_queue is not None:
+        queue_lines, line_number, line = merge_queue
+        merge_queue_file.write_text("".join(text + "\n" for text in queue_lines))
+        merge_queue_arguments = ["--merge-queue-file", str(merge_queue_file),
+                                 "--merge-queue-line-number", str(line_number),
+                                 "--merge-queue-line", line]
+
+    def wait(seconds):
+        if not waits and first_wait_appends_to_merge_queue:
+            with open(merge_queue_file, "ab") as queue:
+                queue.writelines(text if isinstance(text, bytes) else (text + "\n").encode()
+                                 for text in first_wait_appends_to_merge_queue)
+        waits.append(seconds)
     saved_path, saved_home = os.environ["PATH"], os.environ.get("HOME")
     os.environ["PATH"] = f"{bin_directory}{os.pathsep}{saved_path}"
     os.environ["HOME"] = str(home)
@@ -480,14 +499,15 @@ def run_case(scratch, name, gate_answers, routes, token=TOKEN, review_tools_stat
         before_the_program_runs(directory)
     argv = [PULL_REQUEST, HEAD, *extra_arguments, "--review-tools-worktree-at-main",
             str(review_tools), "--merge-lane-review-worktrees-directory", str(review_worktrees),
-            "--merge-lane-worktrees-and-outputs-directory", str(directory / "outputs")]
+            "--merge-lane-worktrees-and-outputs-directory", str(directory / "outputs"),
+            *merge_queue_arguments]
     try:
         if in_a_process_of_its_own:
             exit_code = merge_program_process_run(directory, argv)
             output.write((directory / "merge-program.out").read_text())
         else:
             with contextlib.redirect_stdout(output):
-                exit_code = program.main(argv, wait=waits.append)
+                exit_code = program.main(argv, wait=wait)
     finally:
         runner.DEFAULT_RECORDED_INPUTS_DIRECTORY = saved_default
         program.SURVIVING_MUTANT_TEST_PRS_GO_AHEAD_PROGRAM = saved_go_ahead
@@ -2909,6 +2929,118 @@ def gh_reads_and_writes_failing_with_a_gateway_error_cases(scratch):
               and gateway_errors[0]["stderr"].strip() in output, f"exit {exit_code}\n{output}")
 
 
+QUEUED_LINE = f"10 {HEAD} 2026-11-25T10:00:00Z author-seat"
+HOLD_LINE_APPENDED = f"HOLD-user-change {QUEUED_LINE}"
+MERGE_QUEUE_LINE_CHANGED_STOP = ("\nNothing needs doing: the merge queue program reads the merge "
+                                 "queue file again and chooses again.")
+
+
+def merge_queue_line_cases(scratch):
+    queued = (["# merge queue", QUEUED_LINE], 2, QUEUED_LINE)
+    exit_code, output, gh_calls, _, _ = run_case(
+        scratch, "merge-queue-line-unchanged", [(GATE_PASSED, 0)],
+        default_routes(STACKED_AND_NOT), merge_queue=queued)
+    check("with the merge queue options, a pull request whose line is still its last line "
+          "merges, exit 0",
+          exit_code == 0 and ["pr", "merge"] in [argv[:2] for argv in argvs(gh_calls)],
+          f"exit {exit_code}\n{output}")
+
+    exit_code, output, gh_calls, gate_calls, _ = run_case(
+        scratch, "merge-queue-hold-appended-during-the-gate", [(GATE_UNKNOWN, 1), (GATE_PASSED, 0)],
+        default_routes(STACKED_AND_NOT), merge_queue=queued,
+        first_wait_appends_to_merge_queue=[HOLD_LINE_APPENDED])
+    calls = [argv[:2] for argv in argvs(gh_calls)]
+    queue_file = scratch / "merge-queue-hold-appended-during-the-gate" / "merge-queue.txt"
+    check("a HOLD- line appended while the gate is run again stops the program before the "
+          "retarget: nothing is retargeted or merged, exit 6",
+          exit_code == program.EXIT_NOT_MERGED_MERGE_QUEUE_LINE_CHANGED_OR_UNREADABLE == 6
+          and len(gate_calls) == 2 and ["pr", "edit"] not in calls and ["pr", "merge"] not in calls
+          and f"STOP: not merged: pull request 10's last line in {queue_file} is now line 3, "
+              f"{HOLD_LINE_APPENDED!r}, not line 2, {QUEUED_LINE!r}, so a lane changed its "
+              f"state, as with a HOLD- line, after the merge queue program chose it."
+              + MERGE_QUEUE_LINE_CHANGED_STOP in output,
+          f"exit {exit_code}\n{json.dumps(calls)}\n{output}")
+
+    base_modified = {"exit": 1, "stderr": "GraphQL: Base branch was modified. Review and "
+                                          "try the merge again. (mergePullRequest)\n"}
+    routes = default_routes(STACKED_AND_NOT)
+    routes["pr merge"] = [base_modified, {}]
+    exit_code, output, gh_calls, _, _ = run_case(
+        scratch, "merge-queue-hold-appended-during-a-merge-retry", [(GATE_PASSED, 0)], routes,
+        merge_queue=queued, first_wait_appends_to_merge_queue=[HOLD_LINE_APPENDED])
+    calls = argvs(gh_calls)
+    edits = [argv for argv in calls if argv[:2] == ["pr", "edit"]]
+    check("a HOLD- line appended while the program waits to try the merge again stops the "
+          "next try and sets the retargeted pull request back onto the branch, exit 6",
+          exit_code == 6 and [argv[:2] for argv in calls].count(["pr", "merge"]) == 1
+          and edits == [["pr", "edit", "20", "--repo", "nedsnodes/nedsnodes", "--base", "main"],
+                        ["pr", "edit", "20", "--repo", "nedsnodes/nedsnodes", "--base", BRANCH]]
+          and f"set pull request #20 back onto {BRANCH}, since this merge did not happen" in output
+          and MERGE_QUEUE_LINE_CHANGED_STOP in output and "merge exit" not in output,
+          f"exit {exit_code}\n{json.dumps(calls)}\n{output}")
+
+    routes = default_routes(STACKED_AND_NOT)
+    routes["pr merge"] = [base_modified, {}]
+    routes["pr edit"] = [{}, {"exit": 1, "stderr": "edit refused\n"}]
+    exit_code, output, _, _, _ = run_case(
+        scratch, "merge-queue-hold-and-set-back-fails", [(GATE_PASSED, 0)], routes,
+        merge_queue=queued, first_wait_appends_to_merge_queue=[HOLD_LINE_APPENDED])
+    check("a retargeted pull request that cannot be set back is printed with gh's error and the "
+          "command to set it back by hand, exit 2, so the merge queue stops",
+          exit_code == 2
+          and f"STOP: could not set pull request #20 back onto {BRANCH}: edit refused" in output
+          and f"Set it back by hand: gh pr edit 20 --repo nedsnodes/nedsnodes --base {BRANCH}\n"
+              f"Then resume the merge queue as its STOPPED notice for pull request 10 says."
+              in output and "Nothing needs doing" not in output, f"exit {exit_code}\n{output}")
+
+    routes = default_routes(STACKED_AND_NOT)
+    routes["pr merge"] = [base_modified, {}]
+    exit_code, output, gh_calls, _, _ = run_case(
+        scratch, "merge-queue-not-utf-8-after-the-retarget", [(GATE_PASSED, 0)], routes,
+        merge_queue=queued, first_wait_appends_to_merge_queue=[b"\xff\n"])
+    calls = argvs(gh_calls)
+    edits = [argv for argv in calls if argv[:2] == ["pr", "edit"]]
+    check("a merge queue file that is not UTF-8 when read after the retarget is unreadable: the "
+          "retargeted pull request is set back onto the branch, exit 6",
+          exit_code == 6 and [argv[:2] for argv in calls].count(["pr", "merge"]) == 1
+          and edits == [["pr", "edit", "20", "--repo", "nedsnodes/nedsnodes", "--base", "main"],
+                        ["pr", "edit", "20", "--repo", "nedsnodes/nedsnodes", "--base", BRANCH]]
+          and "merge-queue.txt could not be read, so whether a lane held the pull request after "
+              "the merge queue program chose it is unknown: " in output
+          and "is not UTF-8" in output and MERGE_QUEUE_LINE_CHANGED_STOP in output,
+          f"exit {exit_code}\n{json.dumps(calls)}\n{output}")
+
+    exit_code, output, gh_calls, _, _ = run_case(
+        scratch, "merge-queue-line-gone", [(GATE_PASSED, 0)], default_routes(STACKED_AND_NOT),
+        merge_queue=(["# merge queue", "DROPPED-other 11"], 2, QUEUED_LINE))
+    check("a pull request with no line left in the merge queue file is not merged, exit 6",
+          exit_code == 6 and ["pr", "merge"] not in [argv[:2] for argv in argvs(gh_calls)]
+          and "pull request 10 no longer has a line in " in output
+          and MERGE_QUEUE_LINE_CHANGED_STOP in output, f"exit {exit_code}\n{output}")
+
+    def merge_queue_file_removed(directory):
+        (directory / "merge-queue.txt").unlink()
+    exit_code, output, gh_calls, _, _ = run_case(
+        scratch, "merge-queue-file-unreadable", [(GATE_PASSED, 0)],
+        default_routes(STACKED_AND_NOT), merge_queue=queued,
+        before_the_program_runs=merge_queue_file_removed)
+    check("a merge queue file that cannot be read merges nothing, exit 6",
+          exit_code == 6 and ["pr", "merge"] not in [argv[:2] for argv in argvs(gh_calls)]
+          and "merge-queue.txt could not be read, so whether a lane held the pull request after "
+              "the merge queue program chose it is unknown: [Errno 2] No such file or directory"
+              in output and MERGE_QUEUE_LINE_CHANGED_STOP in output,
+          f"exit {exit_code}\n{output}")
+
+    exit_code, output, gh_calls, gate_calls, _ = run_case(
+        scratch, "merge-queue-options-not-all-given", [(GATE_PASSED, 0)],
+        default_routes(STACKED_AND_NOT), extra_arguments=("--merge-queue-line", QUEUED_LINE))
+    check("merge queue options given without the others run nothing, exit 2",
+          exit_code == 2 and gate_calls == [] and gh_calls == []
+          and "STOP: not merged: --merge-queue-file, --merge-queue-line-number and "
+              "--merge-queue-line are given together or not at all" in output,
+          f"exit {exit_code}\n{output}")
+
+
 def main():
     # Every other case runs a fake go-ahead program in its place.
     check("the go-ahead program the merge script runs after a merge is a file",
@@ -4142,6 +4274,7 @@ def main():
         merges = [argv for argv in argvs(gh_calls) if argv[:2] == ["pr", "merge"]]
         check("a merge GitHub refuses for any other reason is not run again, exit 1",
               exit_code == 1 and len(merges) == 1 and waits == [], f"exit {exit_code}\n{output}")
+        merge_queue_line_cases(scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
