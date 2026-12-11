@@ -3152,21 +3152,38 @@ def run_resumed_create_title_follows_landed_heading_cases(scratch: Path):
         design.name[:-len(".md")], REPO,
         tool.RulingConflict(None, "the ruling may not hold"), EDIT_TITLE,
         tool.pairing_key(FILE_TEXT), Recorder({}), quiet, "edited")
-    design_lines = []
-    try:
-        tool.create(design, REPO, scratch, Recorder({}), design_lines.append)
-        design_outcome = None
-    except tool.Refused as raised:
-        design_outcome = raised
-    check("create on a landed design whose name carries no number, refused "
-          "by validate for its issue: line, ends with the open question an "
-          "earlier edit saved, and, with no lookup of the issue's body, does "
-          "not call the filing finished",
-          design_outcome is not None and design_outcome.code == 64
-          and bool(design_lines)
-          and design_lines[-1].startswith("GHI 571 was not fully filed")
-          and f"The question is entry E1 of {resumed_store / design_question}"
-          in design_lines[-1], (design_outcome, design_lines[-1:]))
+
+    def design_run(body_view):
+        lines = []
+        try:
+            tool.create(design, REPO, scratch,
+                        Recorder({"gh issue view 571": body_view}),
+                        lines.append)
+            return None, lines
+        except tool.Refused as raised:
+            return raised, lines
+
+    for case, body_view, opening in (
+            ("whose body is linked, says the issue is filed",
+             Completed(json.dumps({"body": "- [the design](link)"})),
+             "Filed GHI 571. "),
+            ("whose body is still the placeholder, says the filing is "
+             "unfinished",
+             Completed(json.dumps(
+                 {"body": f"{tool.PAIRING_KEY_PREFIX}0123456789abcdef"})),
+             "GHI 571 was not fully filed"),
+            ("whose body lookup fails, does not call the filing finished",
+             Completed("", returncode=1, stderr="network down"),
+             "GHI 571 was not fully filed")):
+        design_outcome, design_lines = design_run(body_view)
+        check("create on a landed design whose name carries no number, "
+              "refused by validate for its issue: line, ends with the open "
+              "question an earlier edit saved, and, for an issue " + case,
+              design_outcome is not None and design_outcome.code == 64
+              and bool(design_lines)
+              and design_lines[-1].startswith(opening)
+              and f"The question is entry E1 of {resumed_store / design_question}"
+              in design_lines[-1], (design_outcome, design_lines[-1:]))
     headless = scratch / "headless-landed-design.feature.design.md"
     headless.write_text(tool.with_issue_frontmatter(
         "Body text whose heading a local edit removed.\n", REPO, 572,
