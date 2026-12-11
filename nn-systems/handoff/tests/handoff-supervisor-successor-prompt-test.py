@@ -18,6 +18,7 @@ Prints one line per case and exits non-zero if any case fails.
 import contextlib
 import dataclasses
 import functools
+import importlib.machinery
 import importlib.util
 import inspect
 import io
@@ -32,6 +33,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 # Before anything runs git: a run started with GIT_DIR set, or with another
 # variable that redirects git, must keep this suite's git, and the git of every
@@ -2847,7 +2849,7 @@ def run_conversation_tail_last_lines_cases(workspace: Path):
 
     def extract_dialog_writing(line_count):
         def writing_extract_dialog(session_id, working_directory, output_path):
-            extractor = supervisor.handoff_extract_conversation
+            extractor = supervisor.load_module_from_path("handoff_extract_conversation", supervisor.EXTRACTOR_PATH)
             report = extractor.ExtractionReport(
                 session_id=session_id, transcript_path=Path("/stub/transcript.jsonl"), boundary_note="stub",
                 turns_left_behind=0, total_turns=1, skip_counts={}, companion_path=Path("/stub/complete-dialog.md"))
@@ -2967,6 +2969,39 @@ def run_conversation_tail_last_lines_cases(workspace: Path):
           raised is None and f"because reading the conversation-tail {missing_tail} failed"
           in reported.getvalue() and "stays whole" not in reported.getvalue()
           and not display_file(unreadable_directory, "unreadablesession").exists(),
+          repr((raised, reported.getvalue())))
+
+
+def run_extractor_cannot_be_loaded_cases(workspace: Path):
+    """An extractor that is missing or cannot be loaded neither stops the supervisor from starting nor
+    raises where the preview is written: the failure is reported and no display file is left."""
+    directory = workspace / "unloadable-extractor"
+    directory.mkdir()
+    conversation_tail = directory / "dialog.md"
+    conversation_tail.write_text("turn 1\n", encoding="utf-8")
+    original_exec_module = importlib.machinery.SourceFileLoader.exec_module
+
+    def exec_module_failing_for_extractor(loader, module):
+        if module.__name__ == "handoff_extract_conversation":
+            raise FileNotFoundError(f"injected: {loader.path}")
+        return original_exec_module(loader, module)
+
+    reported = io.StringIO()
+    raised = None
+    with mock.patch.object(importlib.machinery.SourceFileLoader, "exec_module", exec_module_failing_for_extractor), \
+            contextlib.redirect_stderr(reported):
+        try:
+            started = supervisor.load_module_from_path("handoff_supervisor_without_extractor", SCRIPT_PATH)
+            started.conversation_tail_last_lines_display_file_write(directory, "noextractorsession", conversation_tail)
+        except Exception as error:
+            raised = error
+    display_path = supervisor.successor_conversation_tail_display_hook.conversation_tail_last_lines_display_file_path_for_session_id(
+        directory, "noextractorsession")
+    check("EXTRACTOR NOT LOADABLE: the supervisor still starts, and the preview's write reports the extractor "
+          "instead of raising, and leaves no display file",
+          raised is None and f"because loading the extractor {supervisor.EXTRACTOR_PATH}" in reported.getvalue()
+          and "FileNotFoundError: injected" in reported.getvalue()
+          and f"stays whole at {conversation_tail}" in reported.getvalue() and not display_path.exists(),
           repr((raised, reported.getvalue())))
 
 
@@ -3313,6 +3348,7 @@ with fixture.handoff_supervisor_suite_workspace() as workspace:
     run_boot_ignition_without_a_conversation_tail_cases(workspace)
     run_generation_continues_past_numbered_files_on_disk_cases(workspace)
     run_conversation_tail_last_lines_cases(workspace)
+    run_extractor_cannot_be_loaded_cases(workspace)
     run_first_prompt_file_cases(workspace)
     run_multi_line_next_step_cases(workspace, recent_timestamp)
     run_launch_and_retention_cases(workspace, recent_timestamp)

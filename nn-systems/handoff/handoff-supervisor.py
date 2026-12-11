@@ -344,10 +344,6 @@ claude_code_session_transcript_lookup_and_text_search__common = importlib.util.m
 _claude_code_session_transcript_lookup_and_text_search_common_spec.loader.exec_module(claude_code_session_transcript_lookup_and_text_search__common)
 # Live supervisors resolve this path at import; moving the extractor would break those processes.
 EXTRACTOR_PATH = SCRIPTS_DIRECTORY / "handoff-extract-conversation.py"
-_handoff_extract_conversation_spec = importlib.util.spec_from_file_location(
-    "handoff_extract_conversation", EXTRACTOR_PATH)
-handoff_extract_conversation = importlib.util.module_from_spec(_handoff_extract_conversation_spec)
-_handoff_extract_conversation_spec.loader.exec_module(handoff_extract_conversation)
 CLEAN_WORKTREES_PATH = SCRIPTS_DIRECTORY / "clean-worktrees.py"
 FINISHED_WORKTREE_REMOVAL_TIMEOUT_SECONDS = 180
 WORKTREE_CLEANER_STOP_GRACE_SECONDS = 5
@@ -1436,8 +1432,8 @@ def conversation_tail_last_lines_display_file_write(
     pointers are for the agent, is left out.
 
     The display is optional, and the caller runs after the handoff's counter is saved, where a
-    raise would stop the successor's launch: a read or write failure is reported on stderr and
-    the successor launches without the display. The report gives no instruction: it goes to the
+    raise would stop the successor's launch: a read or write failure, or an extractor that cannot
+    be loaded, is reported on stderr and the successor launches without the display. The report gives no instruction: it goes to the
     supervisor's stderr, normally the agent-seat's tmux pane and that pane's terminal-capture log,
     which no agent reads and no program parses, and a missing display costs no work."""
     display_path = successor_conversation_tail_display_hook.conversation_tail_last_lines_display_file_path_for_session_id(
@@ -1454,7 +1450,19 @@ def conversation_tail_last_lines_display_file_write(
               f"No work is lost.",
               file=sys.stderr)
         return
-    dialog = text.split(handoff_extract_conversation.CONVERSATION_TAIL_HEADER_END, 1)[-1]
+    try:
+        # Loaded here, not at import, so a missing or broken extractor still lets the supervisor start.
+        header_end = load_module_from_path(
+            "handoff_extract_conversation", EXTRACTOR_PATH).CONVERSATION_TAIL_HEADER_END
+    except Exception as error:
+        print(f"handoff-supervisor: the user is not shown the last session's last lines above "
+              f"the successor's first message, because loading the extractor {EXTRACTOR_PATH}, which "
+              f"defines the text that ends the conversation-tail's header, failed: {type(error).__name__}: {error}. "
+              f"The successor launches as usual, and the conversation-tail stays whole at "
+              f"{conversation_tail_path}, so no work is lost.",
+              file=sys.stderr)
+        return
+    dialog = text.split(header_end, 1)[-1]
     lines = dialog.removesuffix("\n").split("\n")[-CONVERSATION_TAIL_LAST_LINE_COUNT_SHOWN_ABOVE_FIRST_MESSAGE:]
     try:
         display_path.write_text(
