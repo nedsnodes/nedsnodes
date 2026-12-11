@@ -923,7 +923,6 @@ def case_merge_account_draft_review_open_in_both_reads_passes(gate):
     return passed_pinned_to(run, BASE_PR, BASE_APPROVAL["commit_id"]), run.summary()
 
 
-REVIEW_CHANNEL_FILTER = '[.[][] | select(.state != "PENDING")]'
 REVIEWS_UNCHANGED_FILTER = "map([.[] | [.id, .state, .submitted_at, .body]] | sort) | .[0] == .[1]"
 REVIEW_CHANNEL_UNPARSABLE = "GATE COULD NOT RUN: could not parse the review channel\n"
 
@@ -935,12 +934,6 @@ def case_review_channel_page_jq_cannot_filter_followed_by_one_it_can_could_not_r
     paginated = Path(routes["reviews:paginated"]["stdout_file"])
     routes["reviews:paginated"]["stdout_file"] = str(scratch_file("-channel.json", "[false]\n" + paginated.read_text()))
     run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], routes)
-    return could_not_run_after_gh(run, BASE_PR, REVIEW_CHANNEL_UNPARSABLE, JQ_ERROR_ABOVE,
-                                  f"\n{RERUN_ONCE_JQ}\n"), run.summary()
-
-
-def case_review_channel_filter_failing_could_not_run(gate):
-    run = run_gate(gate, BASE_PR, BASE_APPROVAL["commit_id"], base_routes(), jq_failing_filter=REVIEW_CHANNEL_FILTER)
     return could_not_run_after_gh(run, BASE_PR, REVIEW_CHANNEL_UNPARSABLE, JQ_ERROR_ABOVE,
                                   f"\n{RERUN_ONCE_JQ}\n"), run.summary()
 
@@ -2247,7 +2240,6 @@ CASES = [
      case_merge_account_draft_review_open_in_both_reads_passes),
     ("E8 a review page jq cannot filter, followed by one it can, could not run",
      case_review_channel_page_jq_cannot_filter_followed_by_one_it_can_could_not_run),
-    ("E8 the review channel's filter failing could not run", case_review_channel_filter_failing_could_not_run),
     ("E8 the comparison of the two review reads failing could not run, and claims no review changed",
      case_review_reads_comparison_failing_could_not_run),
     ("E6 mergeStateStatus DIRTY refuses", case_e6_dirty),
@@ -2584,7 +2576,7 @@ MUTATIONS = [
     ("without the review channel filter's check",
      [("""select(.state != "PENDING")]' <<<"$reviews_raw")\n[ $? -eq 0 ] || cannot""",
        """select(.state != "PENDING")]' <<<"$reviews_raw")\n: || cannot""")],
-     [case_review_channel_filter_failing_could_not_run]),
+     [case_review_channel_page_jq_cannot_filter_followed_by_one_it_can_could_not_run]),
     ("without the review reads comparison's check",
      [("""<<<"$reviews_raw_read_before_state"$'\\n'"$reviews_raw")\n[ $? -eq 0 ] || cannot""",
        """<<<"$reviews_raw_read_before_state"$'\\n'"$reviews_raw")\n: || cannot""")],
