@@ -5448,6 +5448,34 @@ def approval_walk_item_number_unit_within_presented_hierarchy(walk_finder, units
     return None
 
 
+def approval_walk_items_an_approval_went_into(walk_finder, minutes_text, parser, items, sub_steps_of, unresolved):
+    """Return the item numbers whose ruling holds an approval: each item whose last line this program wrote to decide
+    it, as minutes_ruling_words reads them, approves it or one of its parts, and each item that
+    items_decided_through_sub_steps decides with one such item among its direct sub-steps in sub_steps_of."""
+    approving = set()
+    for line in walk_finder.prose_lines(minutes_text, parser):
+        match = PROGRAM_LINE_ITEMS.match(line)
+        rest = line[match.end():] if match else ""
+        decides = [index for index, pattern in enumerate(DECIDING_LINES) if pattern.match(rest)]
+        if not decides:
+            continue
+        try:
+            numbers, _ = walk_finder.parse_items(match[1])
+        except walk_finder.UnusableRange:
+            continue
+        word = DECIDING_LINE_WORDS[decides[0]] or RULING_GIVEN_WORDS[rest.rsplit(" ", 1)[-1]]
+        approved = word == APPROVED or (word == RULING_GIVEN_PART_ANSWERS and any(
+            part_word == APPROVED for _, part_word in PART_IN_ANSWER.findall(rest)))
+        (approving.update if approved else approving.difference_update)(numbers)
+    words, _ = minutes_ruling_words(walk_finder, minutes_text, parser)
+    inferred = items_decided_through_sub_steps(items, words, sub_steps_of, unresolved)
+    # Deepest first, as items_decided_through_sub_steps decides them, so 5.2's approval reaches 5 through it.
+    for number in sorted(inferred, key=lambda each: -each.count(".")):
+        if any(sub_step in approving for sub_step in sub_steps_of.get(number, [])):
+            approving.add(number)
+    return approving
+
+
 def items_decided_through_sub_steps(items, words, sub_steps_of, unresolved=frozenset()):
     """Return {item: its `#ruling_given` word} for each item of items, such as 3, not in words, the decided items
     with their words, nor in unresolved, the items whose held answer is unresolved, that has direct sub-steps in
@@ -5976,9 +6004,10 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
             problem.args = (sub_step_headings_numbered_before_refusal(problem.args[0], *numbered),) + problem.args[1:]
         raise
     # Again, for the sub-steps numbered after a released held one.
+    presented = approval_walk_minutes_unit_each_item_number_was_last_presented_in(walk_finder, units or [], before,
+                                                                                    parser)
     sub_steps_of = approval_walk_map_each_item_number_to_direct_sub_steps_found_by_walk_document_item_finder(
-        walk_finder, units or [], approval_walk_minutes_unit_each_item_number_was_last_presented_in(
-            walk_finder, units or [], before, parser))
+        walk_finder, units or [], presented)
     append_to_minutes(minutes, [recorded])
     word = RULING_GIVEN_WORDS[held_outcome] if held_outcome else word
     rulings = [(number, word) for number in answered_numbers]
@@ -6000,8 +6029,11 @@ def close_answer_in_walk_files(arguments, walk_finder, top, minutes, value, pars
                 in items_decided_through_sub_steps(order, words, sub_steps_of, unresolved).items()
                 if number not in inferred_before]
     rulings += inferred
-    accepted += [items_named([number], count) for number, inferred_word in inferred
-                 if inferred_word in (APPROVED, RULING_GIVEN_PART_ANSWERS)]
+    approving = approval_walk_items_an_approval_went_into(walk_finder, after, parser, order, sub_steps_of, unresolved)
+    for number in [number for number, _ in inferred if number in approving]:
+        # Named by the heading its sub-steps were found under, as a number can head both `3 of 9` and `3 of 12`.
+        unit = approval_walk_item_number_unit_within_presented_hierarchy(walk_finder, units or [], presented, number)
+        accepted.append(items_named([number], unit[1] if unit is not None and unit[1] is not None else count))
     # The walk order alone can put another unshown item before the item a bump suspended, as when that item was
     # deferred once, so the bump's own record names the item that comes back.
     numbers = (item_a_bump_suspended(walk_finder, minutes, parser,

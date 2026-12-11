@@ -10468,6 +10468,41 @@ def test_close_refuses_a_parent_its_last_sub_step_accepts_over_an_open_message_a
           and case.minutes.read_text() == minutes, described(checked) + described(refused))
 
 
+def test_close_accepts_a_parent_its_sub_steps_decide_only_when_one_of_them_approved_a_part():
+    results = {}
+    for second_part in ("disapproved <rejected>", "approved <accepted>"):
+        case = Case(next_to_present="item 2.2 of 2", document=SUB_STEPS_THEN_ITEMS_WAITING_ON_THEIR_ITEM_DOCUMENT)
+        case.minutes.write_text("# Minutes\n\n" + approved_line("item 1 of 2")
+                                + f"item 2.1 of 2: part 1 disapproved <rejected>, part 2 {second_part}; every text "
+                                "the change adds has had a fast read.\n#next_to_present item 2.2 of 2\n")
+        case.run("check", "--moved-on-no-decision", reply="next")
+        minutes_appended(case, copied_message_line(1, "item 2 of 2"), "#user_message_outcome 1 open")
+        results[second_part.split()[0]] = case.run("close")
+    check("close on the last sub-step 2.2, which asks no decision, after 2.1 disapproved every part, accepts no "
+          "parent 2 and closes over the open message about it; after 2.1 approved a part it refuses over that message",
+          results["disapproved"].returncode == 0 and results["approved"].returncode == 1
+          and "- id 1, item 2 of 2" in results["approved"].stderr,
+          "".join(described(result) for result in results.values()))
+
+
+def test_close_accepts_a_reused_parent_under_the_total_of_the_heading_its_sub_steps_decide():
+    results = {}
+    for message_total in ("9", "12"):
+        case = Case(next_to_present="item 3.2 of 12", document=REUSED_ITEM_NUMBER_WITH_SUB_STEPS_DOCUMENT)
+        case.minutes.write_text("# Minutes\n\n#next_to_present item 3.1 of 9\n\n#next_to_present item 3 of 12\n\n"
+                                "#next_to_present item 3.1.1 of 12\n" + approved_line("item 3.1.1 of 12")
+                                + "#next_to_present item 3.1.2 of 12\n" + approved_line("item 3.1.2 of 12")
+                                + "#next_to_present item 3.2 of 12\n")
+        case.run("check")
+        minutes_appended(case, copied_message_line(1, f"item 3 of {message_total}"), "#user_message_outcome 1 open")
+        results[message_total] = case.run("close")
+    check("approving 3.2 of 12, the last sub-step of `3 of 12`, accepts the parent `3 of 12`: close closes over an "
+          "open message about the older `3 of 9` and refuses over one about `3 of 12`",
+          results["9"].returncode == 0 and results["12"].returncode == 1
+          and "- id 1, item 3 of 12" in results["12"].stderr,
+          "".join(described(result) for result in results.values()))
+
+
 def test_close_accepts_no_parent_whose_sub_step_it_numbers_after_the_answered_one_over_an_open_message_about_it():
     document = ITEMS_1_AND_2_WITH_TWO_SUB_STEPS + "### Added\n\nMore.\n\n## Item 3 of 3: three\n\nRecommendation: approve.\n"
     case = Case(next_to_present="item 2.2 of 3", document=document)
