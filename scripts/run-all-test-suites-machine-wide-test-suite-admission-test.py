@@ -1936,6 +1936,17 @@ with tempfile.TemporaryDirectory() as scratch_name:
                       for line in printed.splitlines())
               and "whatever the machine's CPU use" not in printed, (code, printed[-800:]))
 
+        for flags in ((), ("--merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight",)):
+            _, printed, _ = main_given(
+                f"start-line-no-cgroup-scopes-{len(flags)}-flags", run_repository, *flags,
+                run_one_suite=suite_passes,
+                why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none=cgroup_scopes_unavailable,
+                **as_if_bwrap)
+            check(f"where suites cannot run in cgroup scopes, the start line names no slice or CPU "
+                  f"weight, with flags {flags}",
+                  f"at nice {runner.TEST_SUITE_NICE_INCREMENT}; readings every" in printed
+                  and "at CPU weight" not in printed, printed[-800:])
+
         slices_given.clear()
         slice_weights_set.clear()
         code, printed, _ = main_given(
@@ -1944,10 +1955,12 @@ with tempfile.TemporaryDirectory() as scratch_name:
             why_test_suites_cannot_run_in_cgroup_scopes_on_this_machine_or_none=cgroup_scopes_available,
             **as_if_bwrap)
         check("without --merge-lane-after-merge-test-run-suites-skip-admission-cpu-threshold-and-run-at-higher-cpu-weight, a suite runs in the suites' slice at its "
-              "CPU weight",
+              "CPU weight, and the start line names both",
               code == runner.EXIT_ALL_PASSED and slices_given == [runner.TEST_SUITE_CGROUP_SLICE]
               and slice_weights_set == [(runner.TEST_SUITE_CGROUP_SLICE,
-                                         runner.TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT)],
+                                         runner.TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT)]
+              and f"in {runner.TEST_SUITE_CGROUP_SLICE} at CPU weight "
+                  f"{runner.TEST_SUITE_CGROUP_SLICE_CPU_WEIGHT}; readings every" in printed,
               (code, slices_given, slice_weights_set, printed[-800:]))
 
         def suite_passes_after_two_seconds(*arguments, **options):
