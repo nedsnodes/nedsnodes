@@ -3685,13 +3685,21 @@ with tempfile.TemporaryDirectory() as two_stops_scratch_name:
     two_stops_finished = two_stops_scratch / "shutdown-finished"
     two_stops_child = two_stops_scratch / "child.py"
     two_stops_child.write_text(f"""
-import importlib.util, os, signal, subprocess, sys
+import importlib.util, os, signal, subprocess, sys, time
 spec = importlib.util.spec_from_file_location("cell_common", {str(SYSTEM_DIRECTORY / "cold_read_cell__common.py")!r})
 cell_common = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cell_common)
 cell_common.PROCESS_TREE_STOP_DEFAULT_GRACE_SECONDS = 1.0
-ignoring = "import signal, time\\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\\ntime.sleep(120)\\n"
-groups = [subprocess.Popen([sys.executable, "-c", ignoring], start_new_session=True) for _ in range(2)]
+# Each group says it is ready only once it ignores SIGTERM, so that no SIGTERM ends it early.
+ignoring = ("import signal, sys, time\\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\\n"
+            "open(sys.argv[1], 'w').close()\\ntime.sleep(120)\\n")
+group_ready = [{str(two_stops_scratch)!r} + f"/group-{{number}}-ignores-sigterm" for number in range(2)]
+groups = [subprocess.Popen([sys.executable, "-c", ignoring, path], start_new_session=True) for path in group_ready]
+deadline = time.monotonic() + 20
+while not all(os.path.exists(path) for path in group_ready):
+    if time.monotonic() > deadline:
+        sys.exit("a process group did not say it ignores SIGTERM")
+    time.sleep(0.05)
 def shut_down(_number, _frame):
     for group in groups:
         cell_common.stop_process_tree(group)
