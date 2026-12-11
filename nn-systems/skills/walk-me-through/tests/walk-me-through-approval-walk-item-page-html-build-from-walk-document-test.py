@@ -3,7 +3,7 @@
 
 Each case runs the program as a subprocess on a scratch walk-document, except three that load modules: the
 missing-parser case, which makes the program's parser module raise, the `#item_page` reader case, and the
-walk_item_page_previous_next_chain_links_in_number_order case. Prints one line per case and exits non-zero if any case fails.
+approval_walk_item_numbers_and_own_page_links_in_number_order case. Prints one line per case and exits non-zero if any case fails.
 """
 import importlib.util
 import shlex
@@ -630,6 +630,28 @@ def run_page_link_cases(scratch):
           "5's Previous link opens item 4's new page, not the superseded one",
           page_links(page) == '<nav class="pages"><a href="https://claude.ai/artifact/Item4New">Previous: item 4</a>'
           '</nav>' and "Item 4's page, https://claude.ai/artifact/Item4New" in result.stdout, (page_links(page), result))
+    result, page = built(scratch, "4.1", "--version", "2")
+    check("republishing a sub-step whose newest line records its item's older page, superseded since, is refused "
+          "without telling the agent to build the item, whose build would publish to its new page instead",
+          result.returncode == 1 and page == "" and "records https://claude.ai/artifact/Item4, an older page of item 4, "
+          "whose newest `#item_page` line now records https://claude.ai/artifact/Item4New" in result.stderr
+          and "in place of 4.1" not in result.stderr and "build it without --version" in result.stderr, result)
+    minutes.write_text("#item_page item 6 of 9 https://claude.ai/artifact/Item6\n"
+                       "#item_page item 8 of 9 https://claude.ai/artifact/Item8\n", encoding="utf-8")
+    result, page = built(scratch, "9")
+    check("a first page whose page before has two live headings prints those headings and says to withdraw one "
+          "before running the rebuild command, which would be refused until then",
+          result.returncode == 0 and "Item 8's page, https://claude.ai/artifact/Item8, needs rebuilding to link to this "
+          "one, but" in result.stdout and "has more than one heading for item 8" in result.stdout
+          and "## Item 8 of 9: a heading written twice, again" in result.stdout
+          and "Put `Withdrawn: ` just before `Item`" in result.stdout
+          and "has no Next link to this page yet" not in result.stdout, result.stdout)
+    later = WALK_DOCUMENT.replace("## Item 8 of 9: a heading written twice\n",
+                                  "### Item 6.1 of 9: a sub-step\n\nIts text.\n\n## Item 8 of 9: a heading written twice\n")
+    result, page = built(scratch, "6.1", document=later)
+    check("a first page whose page after has two live headings says the same of that later page",
+          result.returncode == 0 and "Item 8's page, https://claude.ai/artifact/Item8, needs rebuilding" in result.stdout
+          and "was published before this one" not in result.stdout, result.stdout)
     result, page = built(scratch, "x")
     check("an item number no heading can name is refused with exit 1 when walk-minutes exist, not a crash",
           result.returncode == 1 and "has no heading for item x" in result.stderr and page == "", result)
@@ -658,7 +680,7 @@ def run_item_page_line_reader_cases():
                     ("63", walk_finder.ITEM_PAGE_PUBLISH_FAILED, None)], lines)
 
 
-def run_walk_item_page_previous_next_chain_links_in_number_order_case():
+def run_approval_walk_item_numbers_and_own_page_links_in_number_order_case():
     specification = importlib.util.spec_from_file_location("item_page_builder", PROGRAM)
     builder = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(builder)
@@ -672,8 +694,8 @@ def run_walk_item_page_previous_next_chain_links_in_number_order_case():
         "#item_page item 5.1 of 9 https://claude.ai/artifact/SubStep51\n"
         "#item_page item 5.2 of 9 www.example.com/item5\n"
         "#item_page item 7 of 9 publish failed: the Artifact tool timed out\n", parser_module.markdown_parser())
-    links = builder.walk_item_page_previous_next_chain_links_in_number_order(lines, walk_finder, {"2", "3", "5", "5.1", "5.2", "7"})
-    check("walk_item_page_previous_next_chain_links_in_number_order keeps each page of its own, one sorting above `publish failed` included, "
+    links = builder.approval_walk_item_numbers_and_own_page_links_in_number_order(lines, walk_finder, {"2", "3", "5", "5.1", "5.2", "7"})
+    check("approval_walk_item_numbers_and_own_page_links_in_number_order keeps each page of its own, one sorting above `publish failed` included, "
           "and drops failed publishes and a sub-step whose line records its item's page",
           links == [("2", "https://claude.ai/artifact/Item2"), ("5", "www.example.com/item5"),
                     ("5.1", "https://claude.ai/artifact/SubStep51")], links)
@@ -689,7 +711,7 @@ with tempfile.TemporaryDirectory() as temporary_directory:
     run_parser_missing_case(scratch)
     run_page_link_cases(scratch)
     run_item_page_line_reader_cases()
-    run_walk_item_page_previous_next_chain_links_in_number_order_case()
+    run_approval_walk_item_numbers_and_own_page_links_in_number_order_case()
 
 if failures:
     print(f"\n{len(failures)} case(s) failed")
