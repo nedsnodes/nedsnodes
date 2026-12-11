@@ -2344,7 +2344,7 @@ def item_line_ranges(walk_finder, minutes, value, numbers, total, parser, named_
             # lines included.
             ranges += [(unit[3], unit[3] + 1)] if own_first == unit[3] else []
             ranges += walk_finder.approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line(
-                text, parser, lines, unit, [openings], [numbers[0]])[1]
+                text, parser, lines, unit, {"item_opening_lines": openings}, [numbers[0]])[1]
         else:
             ranges.append(unit[3:])
     return document, text, tokens, ranges, spans
@@ -3875,11 +3875,11 @@ def approval_walk_item_and_sub_steps_live_versions_texts(walk_finder, parser, do
     text, units = approval_walk_item_and_sub_steps_live_units(walk_finder, parser, document, whole_number, total,
                                                               waiting_unit)
     lines = text.split("\n")
-    openings = []
+    parses = {}
     texts = []
     for unit in units:
         own = [number for number in unit[0] if number == whole_number or number.startswith(whole_number + ".")]
-        body = walk_finder.own_lines_of_unit(text, parser, lines, unit, openings,
+        body = walk_finder.own_lines_of_unit(text, parser, lines, unit, parses,
                                              own if len(own) < len(unit[0]) else None, keep_setext_underline=True)
         texts.append((unit, "\n".join([lines[unit[3]], *body])))
     return lines, texts
@@ -4025,7 +4025,7 @@ def approval_walk_item_text_replace_with_fresh_agent_rewrite_file(
     if len(unit[0]) > 1:
         raise refused(FRESH_AGENT_REWRITE_SHARED_HEADING.format(heading=lines[unit[3]].strip(), item=item))
     heading_end, _ = walk_finder.approval_walk_unit_heading_end_and_item_line_ranges_below_heading_line(
-        text, parser, lines, unit, [])
+        text, parser, lines, unit, {})
     kept_end = heading_end
     while kept_end < unit[4] and (not lines[kept_end].strip()
                                   or walk_finder.APPROVAL_WALK_ITEM_TAG_LINE.match(lines[kept_end])):
