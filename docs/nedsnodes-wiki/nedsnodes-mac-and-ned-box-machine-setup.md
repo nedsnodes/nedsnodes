@@ -35,7 +35,15 @@ Verified 2026-11-28, every row checked on the box itself.
 | Handoff files | `/home/nedlern/.claude/handoffs/<agent>-handoff.md` | — |
 | User-level instructions | `/home/nedlern/.claude/CLAUDE.md` | — |
 | Auto-memory | `/home/nedlern/.claude/projects/-home-nedlern-Projects-nedsnodes/memory/` | — |
+| Session transcripts | `/home/nedlern/.claude/projects/<checkout folder>/<session id>.jsonl` | — |
+| Task lists | `/home/nedlern/.claude/tasks/<task list name>/` | — |
+| Session scratchpads | `/home/nedlern/.cache/claude-code-tmp/claude-1000/<checkout folder>/<session id>/scratchpad/` | — |
+| Merge-lane review worktrees | `/home/nedlern/.cache/merge-lane-review-worktrees/<name>` | per review |
 | Legacy reference system | `/home/nedlern/Projects/nedlern` | **absent on this box** |
+
+In these rows, `<checkout folder>` is the checkout's path with each `/` and `.` replaced by a hyphen, as in `-home-nedlern-agents-cold-read-improvement`.
+
+This table lists every place on ned-box, outside the repository and the log-store, that a Markdown file may cite; a program or an agent keeps a file that a later reader needs only in one of these places, and a change that makes a new place adds its row here in the same change.
 
 The legacy checkout's absence is expected and safe: the main-gatekeeper's `--import` machinery refuses `import-invalid` ("not a readable git repository") until one exists, which is a named refusal rather than a failure. Clone it only when an import is actually needed.
 
