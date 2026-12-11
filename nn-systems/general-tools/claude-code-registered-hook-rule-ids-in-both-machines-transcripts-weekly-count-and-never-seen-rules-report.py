@@ -54,7 +54,7 @@ that commit:
   from that merge's subject `Merge pull request #<number> from ...`, and the agent-seat is the commit's
   author name, the name that agent-seat commits under.
 
-The report goes to <report directory>/<job name>-<YYYY-MM-DD>-report.md, the job name being this
+The report goes to <report directory>/<job name>-<YYYY-MM-DD>__report.md, the job name being this
 file's name without .py and the date UTC, replacing a report written earlier the same day; the default
 report directory is the directory the environment variable NEDSNODES_MAINTENANCE_JOB_REPORTS_DIRECTORY
 names when it is set, as the test sets it, and otherwise the log-store's
@@ -535,7 +535,7 @@ def unknown_origin_next_steps(repository, rules, machine, rerun_command):
 
 def write_report(report_directory, today, text):
     report_directory.mkdir(parents=True, exist_ok=True)
-    path = report_directory / f"{JOB_NAME}-{today}-report.md"
+    path = report_directory / f"{JOB_NAME}-{today}__report.md"
     temporary = path.with_name(path.name + ".partial")
     temporary.write_text(text, encoding="utf-8")
     os.replace(temporary, path)

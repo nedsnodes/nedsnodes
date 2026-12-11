@@ -134,7 +134,7 @@ WHAT IS PINNED HERE.
     COLD_READ_RECORD_CLOCK_OVERRIDE, so no case reads the wall clock.
 
   - An unreviewable target is refused before anything is created. Documents
-    whose stem ends in `-log`, `-report` or `-capture` only record what
+    whose stem ends in `__log`, `__report` or `__capture`, or the older `-log`, `-report` or `-capture`, only record what
     happened, and nedschorus#152 takes them out of the review path; the same
     issue rules that the skip be announced rather than silent — "A suffix
     list can miss a genre nobody anticipated; announcing the skip is what
@@ -1904,13 +1904,13 @@ try:
           f"logs left in {grid_record_directories}")
 
     # --- The target this instrument will not review ------------------------
-    # nedschorus#152 takes a `-log`, `-report` or `-capture` out of the review
+    # nedschorus#152 takes a `__log`, `__report` or `__capture`, or its older hyphen form, out of the review
     # path: those documents only record what happened, and the rulings they
     # carry are content rather than defects. The refusal comes before the
     # record directory is created and before any reviewer is launched, so
     # these cases never wait on the grid's polling loop.
     repository = build_scratch_repository(scratch, "checkout-genre-suffix")
-    for genre_suffix in ("-log", "-report", "-capture"):
+    for genre_suffix in ("__log", "__report", "__capture", "-log", "-report", "-capture"):
         genre_relative_path = f"docs/drafts/the-thing-that-happened{genre_suffix}.md"
         write_target(repository, genre_relative_path)
         result = run_grid(repository, stubs,

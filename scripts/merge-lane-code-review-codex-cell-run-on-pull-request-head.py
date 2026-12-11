@@ -15,7 +15,7 @@ the worktrees and outputs directory, then runs
 pull request's, on pr<n>-head from the base commit, with
 --review-tools-worktree-at-main's docs/agents/pr-reviewer.prompt.md as
 the rules the review applies, so a pull request cannot change the rules its
-own review is held to. The report, codex-code-review-report.md, and stdout
+own review is held to. The report, codex-code-review__report.md, and stdout
 and stderr go to the same directory.
 The same directory also gets codex-review-run-record.json, holding
 "pull_request", "head_commit", "base_commit", "exit_code" and "report_file".
@@ -168,7 +168,7 @@ def main(argv=None):
         temporary.write_text(json.dumps({
             "pull_request": number, "head_commit": head.stdout.strip(), "base_commit": base,
             "exit_code": exit_code,
-            "report_file": str(outputs / "codex-code-review-report.md")}) + "\n")
+            "report_file": str(outputs / "codex-code-review__report.md")}) + "\n")
         os.replace(temporary, record)
     except OSError as error:
         temporary.unlink(missing_ok=True)
@@ -225,10 +225,10 @@ def codex_review_exit_code(arguments, outputs, environment):
              "--instructions-file",
              str(review_tools_worktree / PULL_REQUEST_REVIEWER_INSTRUCTIONS),
              "--pull-request-description-file", str(outputs / "pull-request-description.md"),
-             "--output", str(outputs / "codex-code-review-report.md")],
+             "--output", str(outputs / "codex-code-review__report.md")],
             env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
     print(f"PR {number} codex cell (base {base[:8]}) exit {review.returncode}; "
-          f"report {outputs / 'codex-code-review-report.md'}")
+          f"report {outputs / 'codex-code-review__report.md'}")
     if review.returncode == left_running_kill.CODEX_RESULT_VALID_BUT_LEFTOVER_PROCESS_SURVIVED_KILL_EXIT_STATUS:
         for line in (outputs / "stderr").read_text(encoding="utf-8", errors="replace").splitlines():
             if left_running_kill.CODEX_LEFTOVER_PROCESS_SURVIVED_KILL_LINE_PHRASE in line:

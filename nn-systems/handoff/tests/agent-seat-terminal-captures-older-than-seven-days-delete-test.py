@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as scratch_name:
 
     # -- what is deleted and what is kept ---------------------------------------------------------
     store = scratch / "store"
-    old = capture_file(store, "MD-skills", "20260801T000000Z-MD-skills-terminal-capture.log", 8)
+    old = capture_file(store, "MD-skills", "20260801T000000Z-MD-skills-terminal__capture.log", 8)
     # Named for a start long ago but written today: a supervisor still running.
     still_written = capture_file(store, "MD-skills", "20260901T000000Z-MD-skills-terminal-capture.log", 0.1)
     only_old = capture_file(store, "retired-seat", "20260901T000000Z-retired-seat-terminal-capture.log", 40)

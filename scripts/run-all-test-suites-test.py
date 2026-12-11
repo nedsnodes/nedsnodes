@@ -344,8 +344,8 @@ with tempfile.TemporaryDirectory() as scratch:
           out[0].startswith(f"scripts/run-all-test-suites.py: {repo.resolve()} at ")
           and "(tracked files match that commit); 6 suites listed by git;" in out[0],
           out[:1])
-    check("the whole report is also written to test-run-report.txt in the log directory",
-          (root / "logs" / "test-run-report.txt").read_text() == result.stdout)
+    check("the whole report is also written to test-run__report.txt in the log directory",
+          (root / "logs" / "test-run__report.txt").read_text() == result.stdout)
     nested_log = root / "logs" / "nested__deeper__b-test.py.log"
     check("each suite's log is named by its whole path, so no two can collide",
           nested_log.exists() and nested_log.read_text() == "ok\n",
@@ -488,7 +488,7 @@ with tempfile.TemporaryDirectory() as scratch:
     check("off Linux, with no --log-dir and TMPDIR unset, the report is written in the log "
           "directory the first line names, under the system temp directory, not ~/.cache",
           result.returncode == 0 and named is not None and named.parent == system_temp
-          and (named / "test-run-report.txt").is_file()
+          and (named / "test-run__report.txt").is_file()
           and not (home / ".cache" / "run-all-test-suites-temporary-log-directories").exists(),
           (result.returncode, first, result.stderr, system_temp))
     if named is not None and named.parent == system_temp:
@@ -508,7 +508,7 @@ if sys.platform.startswith("linux"):
         check("with no --log-dir and TMPDIR unset, the log directory is made under "
               "~/.cache/run-all-test-suites-temporary-log-directories, not the tmpfs /tmp",
               result.returncode == 0 and len(made) == 1
-              and (made[0] / "test-run-report.txt").is_file(),
+              and (made[0] / "test-run__report.txt").is_file(),
               (result.returncode, result.stderr, made))
         (home / ".cache").rename(home / "cache-moved-aside")
         (home / ".cache").write_text("a file where the directory should be\n")
@@ -5250,13 +5250,13 @@ with tempfile.TemporaryDirectory() as scratch:
     other = temp / "another-program-old"
     for directory in (old, recent, named, other):
         directory.mkdir(parents=True)
-        (directory / "test-run-report.txt").write_text("report\n")
+        (directory / "test-run__report.txt").write_text("report\n")
     (runs / "9-9.json").write_text(json.dumps({"log_dir": str(named)}))
     now = time.time() + module.FINISHED_RUN_LOG_RETENTION_SECONDS + 60
     for directory in (old, named, other):
-        for path in (directory, directory / "test-run-report.txt"):
+        for path in (directory, directory / "test-run__report.txt"):
             os.utime(path, (time.time(), time.time()))
-    for path in (recent, recent / "test-run-report.txt"):
+    for path in (recent, recent / "test-run__report.txt"):
         os.utime(path, (now, now))
     explicit = temp / "run-all-test-suites-explicit"
     deep = temp / "run-all-test-suites-deep"

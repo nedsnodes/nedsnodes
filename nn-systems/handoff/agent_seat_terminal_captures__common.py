@@ -4,7 +4,7 @@ handoff-supervisor.py calls agent_seat_terminal_capture_start_in_this_tmux_pane 
 inside the agent-seat's tmux pane. It runs `tmux pipe-pane` on that pane, so everything the pane
 shows from then on, terminal escape codes included, is appended to one new file:
 
-    <captures directory>/<agent-seat>/<UTC start>-<agent-seat>-terminal-capture.log
+    <captures directory>/<agent-seat>/<UTC start>-<agent-seat>-terminal__capture.log
 
 with the start time written like 20261105T140322Z, so a listing sorts by time. A pane keeps its
 pipe until the pane closes or another pipe-pane replaces it, so a terminal capture also holds what
@@ -85,9 +85,10 @@ def agent_seat_terminal_capture_file_path_build(agent_seat_name: str, started_at
     return directory / agent_seat_name / _agent_seat_terminal_capture_file_name_build(agent_seat_name, started_at)
 
 
-def _agent_seat_terminal_capture_file_name_build(agent_seat_name: str, started_at: time.struct_time) -> str:
+def _agent_seat_terminal_capture_file_name_build(agent_seat_name: str, started_at: time.struct_time,
+                                                 suffix: str = "__capture") -> str:
     started = time.strftime(AGENT_SEAT_TERMINAL_CAPTURE_START_TIME_FORMAT, started_at)
-    return f"{started}-{agent_seat_name}-terminal-capture.log"
+    return f"{started}-{agent_seat_name}-terminal{suffix}.log"
 
 
 def agent_seat_terminal_capture_file_name_matches_exact_format_for_agent_seat(file_name: str, agent_seat_name: str) -> bool:
@@ -96,8 +97,10 @@ def agent_seat_terminal_capture_file_name_matches_exact_format_for_agent_seat(fi
         started_at = time.strptime(file_name.partition("-")[0], AGENT_SEAT_TERMINAL_CAPTURE_START_TIME_FORMAT)
     except ValueError:
         return False
-    # Rebuilding rejects what strptime tolerates, such as an unpadded month.
-    return _agent_seat_terminal_capture_file_name_build(agent_seat_name, started_at) == file_name
+    # Rebuilding rejects what strptime tolerates, such as an unpadded month. Captures written before
+    # the naming page's double-underscore suffixes end -terminal-capture.log and are matched too.
+    return file_name in (_agent_seat_terminal_capture_file_name_build(agent_seat_name, started_at, suffix)
+                         for suffix in ("__capture", "-capture"))
 
 
 def agent_seat_terminal_capture_start_in_this_tmux_pane(agent_seat_name: str) -> str:

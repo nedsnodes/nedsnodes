@@ -197,10 +197,10 @@ def run_program(scratch, review_text, token=TOKEN, arguments=("--pull-request", 
             outputs = case / "helpers" / "cx" / f"pr7-base{index}"
             outputs.mkdir(parents=True)
             if report is not None:
-                (outputs / "codex-code-review-report.md").write_text(report)
+                (outputs / "codex-code-review__report.md").write_text(report)
             (outputs / "codex-review-run-record.json").write_text(json.dumps({
                 "pull_request": 7, "head_commit": run_head, "base_commit": f"base{index}",
-                "exit_code": exit_code, "report_file": str(outputs / "codex-code-review-report.md")}))
+                "exit_code": exit_code, "report_file": str(outputs / "codex-code-review__report.md")}))
     process = subprocess.Popen(
         [sys.executable, str(PROGRAM), *arguments, str(review_file)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -1159,7 +1159,7 @@ def codex_finding_grade_cases(scratch):
     result = run_program(scratch, graded(), arguments=MERGE_LANE_ARGUMENTS, codex_runs=((HEAD, 0, unconvertible),))
     check("a successful run whose report is a review object the conversion refuses is refused before GitHub, "
           "naming the report, printing its text and the rerun command that names the head commit",
-          result.code == 2 and not result.calls and "codex-code-review-report.md" in result.stderr
+          result.code == 2 and not result.calls and "codex-code-review__report.md" in result.stderr
           and "cannot turn into finding lines" in result.stderr and '"findings": ["x"]' in result.stderr
           and "merge-lane-code-review-codex-cell-run-on-pull-request-head.py 7 base0 "
               f"--expected-head-commit {HEAD} --merge-lane-worktrees-and-outputs-directory " in result.stderr

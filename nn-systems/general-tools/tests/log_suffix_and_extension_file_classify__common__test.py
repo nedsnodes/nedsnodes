@@ -61,9 +61,17 @@ if log_list and not_a_log_list:
           (classify.LOG_SUFFIX_IGNORED_CODE_SETTINGS_AND_PICTURE_EXTENSIONS, page_not_a_log_extensions))
 check("the suffixes match the page, in its order",
       classify.FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG == tuple(page_suffixes), (classify.FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG, page_suffixes))
+older_forms_sentence = re.search(r"Older log-store files keep the hyphen forms (.*?), and are not renamed\.", section)
+check("the page's sentence on the older hyphen forms is found", older_forms_sentence is not None)
+if older_forms_sentence:
+    page_older_forms = tuple(re.findall(r"`(-[a-z]+)`", older_forms_sentence.group(1)))
+    check("the older hyphen forms match the page, in its order",
+          classify.FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG_OLDER_HYPHEN_FORMS == page_older_forms,
+          (classify.FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG_OLDER_HYPHEN_FORMS, page_older_forms))
 
-# Each suffix with each listed extension.
-for suffix in classify.FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG:
+# Each suffix, in either form, with each listed extension.
+for suffix in (classify.FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG
+               + classify.FILENAME_STEM_SUFFIXES_THAT_MARK_A_LOG_OLDER_HYPHEN_FORMS):
     for extension in classify.LOG_SUFFIX_LOG_EXTENSIONS:
         name = f"docs/x/run{suffix}{extension}"
         check(f"log: {name}", kind(name) == classify.LOG, kind(name))
@@ -79,6 +87,8 @@ CASES = {
     "run-draft.md": classify.NOT_A_LOG,
     "run-candidate.md": classify.NOT_A_LOG,
     "run__draft.json": classify.LOG,
+    "run__report.md": classify.LOG,
+    "run__log-notes.md": classify.NOT_A_LOG,
     "docs/issues/142-draft-md-prompt-research-report.md": classify.LOG,
     "a.b-log.json": classify.LOG,
     "run-report.csv": classify.UNLISTED,

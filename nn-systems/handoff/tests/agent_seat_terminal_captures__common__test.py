@@ -76,17 +76,21 @@ with tempfile.TemporaryDirectory() as scratch_name:
     # -- how a terminal capture is named----------------------------------------------------------
     named = captures.agent_seat_terminal_capture_file_path_build(
         "merge-lane-2", time.strptime("2026-11-05 14:03:22", "%Y-%m-%d %H:%M:%S"), Path("/r"))
-    check("a terminal capture is <directory>/<agent-seat>/<UTC start>-<agent-seat>-terminal-capture.log",
-          named == Path("/r/merge-lane-2/20261105T140322Z-merge-lane-2-terminal-capture.log"), str(named))
+    check("a terminal capture is <directory>/<agent-seat>/<UTC start>-<agent-seat>-terminal__capture.log",
+          named == Path("/r/merge-lane-2/20261105T140322Z-merge-lane-2-terminal__capture.log"), str(named))
     check("the name the writer builds is accepted as that agent-seat's terminal capture",
           captures.agent_seat_terminal_capture_file_name_matches_exact_format_for_agent_seat(named.name, "merge-lane-2"))
+    check("a capture named with the older -terminal-capture.log ending is accepted too",
+          captures.agent_seat_terminal_capture_file_name_matches_exact_format_for_agent_seat(
+              "20261105T140322Z-merge-lane-2-terminal-capture.log", "merge-lane-2"))
     for rejected_name, why in (
             ("README.txt", "it has no start time"),
             ("00-notes.txt", "its first part is not a start time"),
-            ("20261105T140322Z-merge-lane-3-terminal-capture.log", "it names another agent-seat"),
-            ("20261399T140322Z-merge-lane-2-terminal-capture.log", "its start time is not a real date"),
-            ("2026115T140322Z-merge-lane-2-terminal-capture.log", "its start time is not zero-padded"),
-            ("20261105T140322Z-merge-lane-2-terminal-capture.log.bak", "it has text after the format")):
+            ("20261105T140322Z-merge-lane-3-terminal__capture.log", "it names another agent-seat"),
+            ("20261399T140322Z-merge-lane-2-terminal__capture.log", "its start time is not a real date"),
+            ("2026115T140322Z-merge-lane-2-terminal__capture.log", "its start time is not zero-padded"),
+            ("20261105T140322Z-merge-lane-2-terminal__capture.log.bak", "it has text after the format"),
+            ("20261105T140322Z-merge-lane-2-terminal_capture.log", "its ending is neither form")):
         check(f"{rejected_name} is not a terminal capture of merge-lane-2: {why}",
               not captures.agent_seat_terminal_capture_file_name_matches_exact_format_for_agent_seat(rejected_name, "merge-lane-2"))
 
@@ -124,11 +128,11 @@ with tempfile.TemporaryDirectory() as scratch_name:
           "terminal capture's path, quoted for the shell tmux runs it in",
           argv[:3] == ["pipe-pane", "-t", "%7"] and "-o" not in argv and len(argv) == 4
           and argv[3].startswith("exec cat >> '") and str(captures_directory) in argv[3]
-          and "/MD-skills/" in argv[3] and argv[3].endswith("-MD-skills-terminal-capture.log'"), str(argv))
+          and "/MD-skills/" in argv[3] and argv[3].endswith("-MD-skills-terminal__capture.log'"), str(argv))
     check("the start makes the agent-seat's directory, sees the capture file appear, and says where "
           "the terminal output is captured",
           line.startswith(f"this agent-seat's terminal output is captured to {captures_directory}/MD-skills/")
-          and line.endswith("-MD-skills-terminal-capture.log")
+          and line.endswith("-MD-skills-terminal__capture.log")
           and [str(path) for path in captured_files] == [line.split(" captured to ", 1)[1]], line)
 
     unwritable_captures_directory = scratch / "unwritable captures"

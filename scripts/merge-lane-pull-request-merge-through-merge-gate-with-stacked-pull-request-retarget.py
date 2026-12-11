@@ -79,7 +79,7 @@ pull request's own change adds, changes, renames or deletes a file the
 runner's EVERY_SUITE_RUNS_WHEN_THESE_CHANGE names; when the runner at the
 merge commit predates that option, it leaves it out and says so. The page
 docs/nedsnodes-wiki/nedsnodes-how-the-test-runner-selects-which-nn-test-suites-a-test-run-runs.md
-says why both comparisons are made. The run's suite logs and test-run-report.txt go in
+says why both comparisons are made. The run's suite logs and test-run__report.txt go in
 <merge-lane-worktrees-and-outputs-directory>/pr<n>-after-merge-test-run-logs-<the
 merge commit's first 12 characters>. The program prints the run's SUMMARY line,
 each failed suite's line, and that directory, then removes the worktree.
@@ -1612,7 +1612,7 @@ def after_merge_test_run(arguments, merge_commit, base_branch, steps_before_the_
     print(summaries[-1] if summaries
           else f"the test run printed no {runner.SUMMARY_LINE_PREFIX} line; its output was:\n"
                f"{run_all.stdout.rstrip()}")
-    print(f"the test run's logs and test-run-report.txt: {log_dir}")
+    print(f"the test run's logs and test-run__report.txt: {log_dir}")
     failed_suites_were_the_only_problem = (
         runner.run_all_test_suites_output_parse_whether_failed_suites_were_the_runs_only_problem(
             run_all.returncode, run_all.stdout))

@@ -146,7 +146,7 @@ def main():
         check("a finished run records the pull request, head, base, exit code and report",
               record.exists() and json.loads(record.read_text()) == {
                   "pull_request": 7, "head_commit": head, "base_commit": BASE, "exit_code": 0,
-                  "report_file": str(outputs / "codex-code-review-report.md")}, detail)
+                  "report_file": str(outputs / "codex-code-review__report.md")}, detail)
         check("the description is read from GitHub with the merge account's token",
               gh_calls == [{"argv": ["pr", "view", "7", "--repo", "nedsnodes/nedsnodes",
                                      "--json", "body", "--jq", ".body"], "gh_token": TOKEN}],
@@ -159,17 +159,17 @@ def main():
                   "--base", BASE, "--repo", str(review_worktrees_directory(helpers) / "pr7-head"),
                   "--instructions-file", str(instructions),
                   "--pull-request-description-file", str(outputs / "pull-request-description.md"),
-                  "--output", str(outputs / "codex-code-review-report.md")], json.dumps(cell_calls))
+                  "--output", str(outputs / "codex-code-review__report.md")], json.dumps(cell_calls))
         check("neither GIT_DIR nor the token reaches the review",
               cell_calls and cell_calls[0]["git_dir"] is None
               and cell_calls[0]["gh_token"] is None, json.dumps(cell_calls))
         check("the review's stdout, stderr and report are kept under cx/pr<n>-<base>",
               (outputs / "stdout").read_text() == "cell stdout\n"
               and (outputs / "stderr").read_text() == "cell stderr\n"
-              and (outputs / "codex-code-review-report.md").read_text() == "the report\n", detail)
+              and (outputs / "codex-code-review__report.md").read_text() == "the report\n", detail)
         check("one line names the exit code and the report, and the program exits 0",
               completed.returncode == 0 and completed.stdout ==
-              f"PR 7 codex cell (base 01234567) exit 0; report {outputs / 'codex-code-review-report.md'}\n",
+              f"PR 7 codex cell (base 01234567) exit 0; report {outputs / 'codex-code-review__report.md'}\n",
               detail)
 
         completed, _, _ = run_program(scratch, helpers, {"MERGE_LANE_CODEX_TEST_CELL_EXIT": "3"})

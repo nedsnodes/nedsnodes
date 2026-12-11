@@ -288,7 +288,7 @@ GRID_CELLS = tuple(
 ) + (GEMINI_NEON_DEFECT_HUNT_CELL,)
 
 # Logs, reports and captures record observations; cold reads must not revise that evidence.
-UNREVIEWABLE_TARGET_GENRE_SUFFIXES = ("-log", "-report", "-capture")
+UNREVIEWABLE_TARGET_GENRE_SUFFIXES = ("__log", "__report", "__capture", "-log", "-report", "-capture")
 
 FROZEN_COPY_CHANGED_HASHTAG = "#frozen_copy_changed_during_run"
 COLD_READ_TARGET_CHANGED_HASHTAG = "#cold_read_target_changed_during_run"
