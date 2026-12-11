@@ -235,7 +235,9 @@ def record_written(home, suites, earliest_failed_commit=None, written_before_ear
     return path
 
 
-VERDICT_LINE = program.test_suite_runner.test_suite_verdict_line_module()
+verdict_line_with_counts = (
+    program.test_suite_runner.load_nn_test_suite_verdict_line_print_and_exit_common_module()
+    .nn_test_suite_verdict_line_build_from_passed_and_failed_counts)
 
 
 LOG_DIRECTORIES_MADE = []
@@ -257,7 +259,7 @@ def run_completed_naming_log_directory(command, status, log_dir):
 
 def suites_failing(cases, report_extra="", write_junit=True,
                    verdict_line=True, footer="", fail_line_extra="",
-                   verdict_line_text=VERDICT_LINE.test_suite_verdict_line(1, 1), suite_exit=1,
+                   verdict_line_text=verdict_line_with_counts(1, 1), suite_exit=1,
                    output_complete=True, passing_case="a passing case"):
     """A test suite run that exits 1 with each (suite, case) failing, writing its report, each
     suite's log, ending with footer, then the failed verdict line when verdict_line, and
@@ -330,12 +332,12 @@ def sh_e_suite_cut_short_at_recorded_case_by_the_runner(after_fail_line=""):
     return real_suite_run_by_the_runners_own_code(
         ["sh", "-ec", f'echo "PASS: a passing case"; echo "FAIL: {RECORDED_CASE}"; '
                       f'{after_fail_line}false; echo "FAIL: a later case"; '
-                      f'echo "{VERDICT_LINE.test_suite_verdict_line(1, 2)}"'])
+                      f'echo "{verdict_line_with_counts(1, 2)}"'])
 
 
 def python_suite_ending_with_the_shared_verdict_line(after_verdict_line=""):
     """A test suite run of one Python suite that fails its recorded case, then ends by calling
-    test_suite_verdict_line_print_and_exit, which prints its verdict line; after_verdict_line is
+    nn_test_suite_verdict_line_print_and_exit, which prints its verdict line; after_verdict_line is
     Python run at exit, after the verdict line."""
     common = (Path(__file__).resolve().parents[1] / "nn-systems" / "general-tools"
               / "nn_test_suite_verdict_line_print_and_exit__common.py")
@@ -348,7 +350,7 @@ def python_suite_ending_with_the_shared_verdict_line(after_verdict_line=""):
          f"atexit.register(lambda: {after_verdict_line or 'None'})\n"
          "print('PASS: a passing case')\n"
          f"print('FAIL: {RECORDED_CASE}')\n"
-         "verdict.test_suite_verdict_line_print_and_exit(1, 1)\n"])
+         "verdict.nn_test_suite_verdict_line_print_and_exit(1, 1)\n"])
 
 
 NO_VERDICT_LINE_REFUSAL = (f"the log of {SUITE} (log ", ") does not end with a whole failed verdict line")
@@ -447,7 +449,7 @@ def main():
                         ancestor=ancestors((RECORDED_COMMIT, HEAD)))
     status, output, errors = run(runner)
     check("a recorded failing test case in a real Python suite ending with the shared "
-          "test_suite_verdict_line_print_and_exit is waived, and the log is removed once it is "
+          "nn_test_suite_verdict_line_print_and_exit is waived, and the log is removed once it is "
           "marked ready",
           status == program.EXIT_MARKED_READY and f"  {SUITE}: {RECORDED_CASE}\n" in output
           and not LOG_DIRECTORIES_MADE[-1].exists(),
@@ -455,7 +457,7 @@ def main():
 
     runner = FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}",
                                         "Traceback (most recent call last):",
-                                        VERDICT_LINE.test_suite_verdict_line(0, 1)),
+                                        verdict_line_with_counts(0, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD)))
     status, output, errors = run(runner)
     check("a recorded failing test case in a real suite that prints a traceback as its detail, "
@@ -1027,20 +1029,20 @@ def main():
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              [f"main commit the nn-head-commit holds: {SUITE}: {RECORDED_CASE} (log ", f"{SUITE}.log)."]),
             ("a real suite with no case line the runner reads, the suite's own name on the record",
-             FakeRunner(suites=sh_suite("not a case line", VERDICT_LINE.test_suite_verdict_line(0, 1)),
+             FakeRunner(suites=sh_suite("not a case line", verdict_line_with_counts(0, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, SUITE, RECORDED_COMMIT)],
              [f"{SUITE} failed with no FAIL line the runner reads naming the failing test case"]),
             ("a real suite with a PASS line and no FAIL line, the suite's exit on the record",
              FakeRunner(suites=sh_suite("PASS: a passing case",
-                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                                        verdict_line_with_counts(1, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, f"{SUITE} exit", RECORDED_COMMIT)],
              [f"{SUITE} failed with no FAIL line the runner reads naming the failing test case"]),
             ("a failing test case in a real suite whose recorded name starts with a passing case's "
              "name",
              FakeRunner(suites=sh_suite("PASS: timeout", "FAIL: timeout: fast",
-                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                                        verdict_line_with_counts(1, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, "timeout: fast", RECORDED_COMMIT)],
              [f"{SUITE}: timeout: fast. So which of the cases main's",
@@ -1096,21 +1098,21 @@ def main():
             ("a recorded failing test case in a real suite whose verdict line counts one more "
              "failure than it names",
              FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}",
-                                        VERDICT_LINE.test_suite_verdict_line(0, 2)),
+                                        verdict_line_with_counts(0, 2)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              list(NO_VERDICT_LINE_REFUSAL)),
             ("a recorded failing test case in a real suite that prints a blank line after its "
              "verdict line",
              FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}",
-                                        VERDICT_LINE.test_suite_verdict_line(0, 1), ""),
+                                        verdict_line_with_counts(0, 1), ""),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              list(NO_VERDICT_LINE_REFUSAL)),
             ("a recorded failing test case in a real suite that exits 2 after its failed verdict "
              "line",
              FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}",
-                                        VERDICT_LINE.test_suite_verdict_line(0, 1), suite_exit=2),
+                                        verdict_line_with_counts(0, 1), suite_exit=2),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              [f"{SUITE} (exit 2) did not exit with status 1"]),
@@ -1122,20 +1124,20 @@ def main():
              [f"the runner could not tell that {SUITE} had stopped writing its log"]),
             ("a failing test case in a real suite where a passing case shares its recorded name",
              FakeRunner(suites=sh_suite(f"PASS: {RECORDED_CASE}", f"FAIL: {RECORDED_CASE}",
-                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                                        verdict_line_with_counts(1, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              [f"{SUITE}: {RECORDED_CASE}. So which of the cases main's"]),
             ("a failing test case in a real suite, its recorded name a passing case's name and a "
              "detail",
              FakeRunner(suites=sh_suite("PASS: a shared case", "FAIL: a shared case: ''",
-                                        VERDICT_LINE.test_suite_verdict_line(1, 1)),
+                                        verdict_line_with_counts(1, 1)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, "a shared case: ''", RECORDED_COMMIT)],
              [f"{SUITE}: a shared case: ''. So which of the cases main's"]),
             ("two failing test cases of a real suite that share one recorded name",
              FakeRunner(suites=sh_suite(f"FAIL: {RECORDED_CASE}", f"FAIL: {RECORDED_CASE}",
-                                        VERDICT_LINE.test_suite_verdict_line(0, 2)),
+                                        verdict_line_with_counts(0, 2)),
                         ancestor=ancestors((RECORDED_COMMIT, HEAD))),
              [(SUITE, RECORDED_CASE, RECORDED_COMMIT)],
              [f"{SUITE}: {RECORDED_CASE}. So which of the cases main's"]),
@@ -1668,4 +1670,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    verdict_line.test_suite_verdict_line_print_and_exit(len(passes), len(failures))
+    verdict_line.nn_test_suite_verdict_line_print_and_exit(len(passes), len(failures))

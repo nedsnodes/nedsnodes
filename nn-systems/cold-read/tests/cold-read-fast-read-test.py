@@ -3734,4 +3734,4 @@ sys.exit(many_inputs.each_input_run_at_once_as_own_process_output_under_input_na
 print()
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")
-verdict_line.test_suite_verdict_line_print_and_exit(len(passes), len(failures))
+verdict_line.nn_test_suite_verdict_line_print_and_exit(len(passes), len(failures))
