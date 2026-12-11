@@ -1448,9 +1448,10 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
                 if restates[index] is None:
                     restates[index] = next((found for found in earlier
                                             if same_finding(comment, found) and not chosen(found)), None)
-            # A moved line range gives a restatement a new Codex finding id, and then nothing tells it from a new
-            # finding worded alike: every pairing is taken. Only a comment or an earlier finding with no Codex
-            # finding id pairs by its text, when one earlier finding and one finding of this review are left with it.
+            # Matching wording under different Codex finding ids may be a restatement whose priority or heading
+            # changed or a new finding worded alike, and nothing tells which: every pairing is taken. Only a
+            # comment or an earlier finding with no Codex finding id pairs by its text, when one earlier finding
+            # and one finding of this review are left with it.
             for compared in dict.fromkeys(comment["compared"] for index, comment in enumerate(parsed)
                                           if restates[index] is None):
                 free = [found for found in earlier if compared in found["wordings"] and not chosen(found)]
