@@ -68,7 +68,7 @@ def run_program_with_signal_before_second_runner_read(signal_number, program, ar
     runpy.run_path(program, run_name="__main__")
 
 
-USAGE = ("Usage: stop_signal_sent_just_before_the_second_test_runner_output_read_driver__common.py "
+USAGE = ("Usage: stop-signal-sent-just-before-the-second-test-runner-output-read-test-driver.py "
          "<signal number> <program path> [<program argument> ...]\n")
 
 if __name__ == "__main__":
