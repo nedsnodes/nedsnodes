@@ -522,22 +522,12 @@ def line_span_intersects_hunk_side(start, end, hunk_start, hunk_count):
 
 
 def fenced_code_block_line_numbers_in_markdown(source):
-    inside_lines = set()
-    fence_character = None
-    fence_length = 0
-    for line_number, line in enumerate((source or "").splitlines(), 1):
-        if fence_character is None:
-            opener = re.match(r"(`{3,}|~{3,})", line.lstrip())
-            if opener:
-                fence_character = opener[0][0]
-                fence_length = len(opener[0])
-                inside_lines.add(line_number)
-        else:
-            inside_lines.add(line_number)
-            stripped = line.strip()
-            if len(stripped) >= fence_length and set(stripped) == {fence_character}:
-                fence_character = None
-    return inside_lines
+    """The 1-based numbers of the lines inside fenced code blocks, their fence lines included, as CommonMark
+    reads them: a fence in a list item or a block quote counts, and backquotes in an indented code block open none."""
+    return {line_number
+            for token in markdown_parser_or_refusal().parse(source or "")
+            if token.type == "fence" and token.map
+            for line_number in range(token.map[0] + 1, token.map[1] + 1)}
 
 
 def source_position(node):
@@ -743,8 +733,8 @@ def markdown_parser_or_refusal():
         return module.markdown_parser()
     except module.MarkdownParserMissing as error:
         raise ReviewPlanRefusal(
-            "the Markdown parser could not be loaded to read the description's review requests, so which Markdown "
-            f"files ask for a review of their code is not known:\n{error.install_output}\n"
+            "the Markdown parser could not be loaded, so neither the description's review requests nor the "
+            f"fenced code in changed Markdown files can be read:\n{error.install_output}\n"
             "Install nn-systems/general-tools/python-libraries-pinned-requirements.txt for this python3, "
             "then run this again.") from error
 

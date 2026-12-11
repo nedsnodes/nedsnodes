@@ -334,6 +334,16 @@ def run_unit_cases():
           review_plan_module.fenced_code_block_line_numbers_in_markdown(fence_source) == {2, 3, 4, 5, 6, 8, 9})
     check("fence detection distinguishes tildes from backticks",
           review_plan_module.fenced_code_block_line_numbers_in_markdown("~~~\n```\n~~~~\nprose\n") == {1, 2, 3})
+    fence_lines = review_plan_module.fenced_code_block_line_numbers_in_markdown
+    container_fence_cases = [
+        ("a fence opened on a list item's marker line", "- item\n- ```python\n  code\n  ```\nprose\n", {2, 3, 4}),
+        ("a fence in a nested list item", "- outer\n\n    - inner\n\n      ```sh\n      run\n      ```\nprose\n", {5, 6, 7}),
+        ("a fence in a block quote", "prose\n> ```py\n> x = 1\n> ```\nprose\n", {2, 3, 4}),
+        ("backquotes in an indented code block, which open no fence", "prose\n\n    ```\n\nprose after\n", set()),
+    ]
+    for label, source, expected in container_fence_cases:
+        found = fence_lines(source)
+        check(f"fence detection reads {label} as CommonMark does", found == expected, found)
     normalized = review_plan_module.normalized_syntax_tree_dump_without_docstrings_or_tool_message_to_agent_strings
     old_source = '"""module old"""\nclass Example:\n    """class old"""\n    async def show(self, x):\n        """function old"""\n        print(f"old {x}", "old " + x)\n'
     new_source = old_source.replace("old", "new") + "# a comment\n"
