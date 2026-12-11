@@ -28,7 +28,7 @@ Each invocation, under a lock that keeps two from overlapping:
    rule 2 has unbacked promises and announced actions judged and named to it; rule 3 sends the
    handoff text; rule 4 ends a wait no rule 2 message was sent on; rule 5 has the judge
    decide whether to message it, and write the message, except that an open
-   pull-request events task on merge-lane-2's task list wakes it by code, with no judge, once per
+   pull-request events task on merge-lane's task list wakes it by code, with no judge, once per
    task, except while a running subagent's or background command's description opening, as
    nn-systems/general-tools/claude_code_subagent_or_background_command_description_prefix_naming_task_ids_and_approval_walk_item_numbers_parse__common.py
    reads it, names the task, which that work then holds; after that wake, the judge decides as for any other open task. The judge is not told of a background
@@ -992,8 +992,8 @@ def last_text_sent_to(outcome, refs, seat, text):
 
 
 def open_pull_request_events_task(seat, tasks_root):
-    """The open task asking merge-lane-2 to read pull-request events, or None. Reads the list itself
-    because a verdict names open tasks only when nothing runs, and merge-lane-2 often has a
+    """The open task asking merge-lane to read pull-request events, or None. Reads the list itself
+    because a verdict names open tasks only when nothing runs, and merge-lane often has a
     subagent running while events wait. Raises OSError."""
     list_directory = tasks_root / f"nedsnodes-{seat}-tasks"
     if seat != PULL_REQUEST_EVENTS_AGENT_SEAT:

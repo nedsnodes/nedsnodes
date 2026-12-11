@@ -172,8 +172,8 @@ VERDICT_CHANGED_MESSAGE = (
     "a finding.\n"
     "The answers go in the review of the nn-head-commit being merged; after a fix-round, that is the review of "
     "the fix-round's head; answers in a review of an earlier head do not count, so the review of the fix-round's head repeats them.\n"
-    "merge-lane-2 holds the merge until every difference that this check, run on the nn-head-commit being merged, "
-    "finds has its \"verdict change intended\" line. When no NEW GUARD REFUSES block follows, merge-lane-2 then "
+    "merge-lane holds the merge until every difference that this check, run on the nn-head-commit being merged, "
+    "finds has its \"verdict change intended\" line. When no NEW GUARD REFUSES block follows, merge-lane then "
     "merges despite the exit 1; when one follows, its refusal groups need their \"refusal right\" lines too, "
     "as that block says. A difference answered with a finding holds the merge until the author's fix makes this "
     "check no longer find it.")
@@ -205,13 +205,13 @@ NEW_GUARD_REFUSES_MESSAGE = (
     "The answers go in the review of the nn-head-commit being merged; after a fix-round, that is the review of "
     "the fix-round's head; answers in a review of an earlier head do not count, so the review of the fix-round's head repeats them.\n")
 NEW_GUARD_REFUSES_ONLY_ENDING = (
-    "merge-lane-2 holds the merge until every refusal group that this check, run on the nn-head-commit being "
+    "merge-lane holds the merge until every refusal group that this check, run on the nn-head-commit being "
     "merged, finds has its \"refusal right\" line, and then merges despite the exit 1. A group answered with a "
     "finding holds the merge until the author's narrowed guard no longer refuses the commands the finding names, "
     "so the check no longer lists them.")
 NEW_GUARD_REFUSES_AND_VERDICT_CHANGED_ENDING = (
     "The VERDICT CHANGED block above holds the merge on its own: \"refusal right\" lines do not clear it. "
-    "merge-lane-2 merges despite the exit 1 only once every refusal group has its \"refusal right\" line "
+    "merge-lane merges despite the exit 1 only once every refusal group has its \"refusal right\" line "
     "and every difference has its \"verdict change intended\" line.")
 
 # Copied from the parent, never inherited: a git variable would point the checkouts' git at
@@ -979,7 +979,7 @@ def head_merged_with_base_commit_make_or_raise_on_conflict(repository, base_comm
             f"this check, {this_check}, from the repository's top directory again with the same options, but with "
             "--head-ref set to the head of the pull request that report's steps leave open: this pull request's "
             "new head, or, when the report had you replace this pull request, the head of the new one.\n"
-            f"When you are not the author, such as merge-lane-2: the head's commit names {head_author} as its author. "
+            f"When you are not the author, such as merge-lane: the head's commit names {head_author} as its author. "
             f"When ListAgents lists {head_author}, use SendMessage to send {head_author} the head, the base and the "
             "conflicted files above, and ask it to run python3 scripts/branch-conflict-check.py in the checkout of the pull request "
             "whose head is that commit, and to do what its report says. Otherwise, tell the user the same head, base, "

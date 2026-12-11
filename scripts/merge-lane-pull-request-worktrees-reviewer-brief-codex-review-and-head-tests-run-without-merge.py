@@ -18,7 +18,7 @@ merged main, or whose head does not descend from it, is reviewed from the
 merge base, whole, as pull-request-review-plan.py reviews such a round, so
 Codex does not review main's changes as the pull request's.
 
-The brief specifications file holds merge-lane-2's judgments in exactly one
+The brief specifications file holds merge-lane's judgments in exactly one
 entry, for this pull request: tag, number, title, author, tests, hazards and
 claude_reviewer, true when the pull request's review tier calls for a Claude
 reviewer and false when it does not, and optionally overlaps. A fix-round entry also has reviewed_before,
@@ -182,7 +182,7 @@ def parse_arguments(argv):
                     "from makes that cell exit 64.")
     parser.add_argument("pull_request", type=int, help="the pull request's number")
     parser.add_argument("brief_specifications_file", type=Path,
-                        help="merge-lane-2's JSON brief specifications file for this pull "
+                        help="merge-lane's JSON brief specifications file for this pull "
                              "request; head and main may be left out, because this program "
                              "fills them in from origin; a head or main the file does name "
                              "must be origin's commit for that field")

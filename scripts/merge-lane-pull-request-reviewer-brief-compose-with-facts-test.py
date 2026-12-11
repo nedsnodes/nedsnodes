@@ -255,12 +255,12 @@ def main():
         expected = (
             "Review pull request 7.\nThe reviewing instructions.\nEnd of standing text.\n\n"
             "The ned-box addendum.\n\n"
-            "## This pull request (facts from merge-lane-2)\n\n"
+            "## This pull request (facts from merge-lane)\n\n"
             f"- Pull request: #7, \"A title\", author `an author`.\n"
             f"- nn-head-commit: `{first_head}`.\n"
             f"- Merge base: `{main_commit}`.\n"
             f"- Main's tip when commissioned: `{main_commit}`.\n"
-            f"- Merged tree (head merged onto main by merge-lane-2): `{merged_tree}`.\n"
+            f"- Merged tree (head merged onto main by merge-lane): `{merged_tree}`.\n"
             f"- Your scratch directory: `{scratch / 'reviewer-scratch' / 'rv7'}`. "
             "Use it as `<your scratchpad>`.\n"
             "- Files the change touches: `scripts/thing.py` (+2/-0).\n"
@@ -298,7 +298,7 @@ def main():
         check("a description that names no follow-up request runs no follow-up request program",
               not follow_up_calls(scratch), json.dumps(follow_up_calls(scratch)))
 
-        follow_up_description = ("Follow-up to PR #31, from merge-lane-2's `#follow_up_request pull request 31`.\n\n"
+        follow_up_description = ("Follow-up to PR #31, from merge-lane's `#follow_up_request pull request 31`.\n\n"
                                  "#follow_up_request pull request 4\n\n#no_defect_fixed\n")
         block_31 = "#follow_up_request pull request 31\n1. fix-later: `scripts/a.py:3`: It drops a line.\n"
         follow_up_gh_routes = {**QUIET_GH_ROUTES, "closing": closing_route(body=follow_up_description)}
@@ -307,12 +307,12 @@ def main():
         brief_file = helpers / "briefs" / "brief-12-mac-claude.md"
         brief = brief_file.read_text() if brief_file.exists() else ""
         program_line = ("`scripts/pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py {n} "
-                        "print-follow-up-request-block-from-merge-lane-2-reviews` prints it from merge-lane-2's reviews")
+                        "print-follow-up-request-block-from-merge-lane-2-reviews` prints it from merge-lane's reviews")
         expected_follow_up_facts = (
-            "- merge-lane-2's follow-up request for pull request #4, which the description names, as "
-            + program_line.format(n=4) + ": it printed no finding, so merge-lane-2's reviews of that pull "
+            "- merge-lane's follow-up request for pull request #4, which the description names, as "
+            + program_line.format(n=4) + ": it printed no finding, so merge-lane's reviews of that pull "
             "request hold no non-blocking finding.\n"
-            "- merge-lane-2's follow-up request for pull request #31, which the description names, as "
+            "- merge-lane's follow-up request for pull request #31, which the description names, as "
             + program_line.format(n=31) + ":\n\n"
             "> #follow_up_request pull request 31\n> 1. fix-later: `scripts/a.py:3`: It drops a line.\n\n"
             "- Hazards: Check the thing.\n")
@@ -348,14 +348,14 @@ def main():
         check("a follow-up request program that refuses to print a block puts its refusal in the brief in the "
               "block's place, and the brief is composed",
               completed.returncode == 0
-              and ("- merge-lane-2's follow-up request for pull request #31, which the description names: "
-                   + program_line.format(n=31).replace(" prints it from merge-lane-2's reviews", "")
-                   + " refused to print it from merge-lane-2's reviews, saying:\n\n"
+              and ("- merge-lane's follow-up request for pull request #31, which the description names: "
+                   + program_line.format(n=31).replace(" prints it from merge-lane's reviews", "")
+                   + " refused to print it from merge-lane's reviews, saying:\n\n"
                    "> REFUSED: ned-review-merge's review 2 of pull request 31 holds 2 fix-later finding(s) on "
                    "scripts/a.py worded as 1 earlier finding(s) but with new Codex finding ids.\n"
                    "> Write the block by hand.\n\n"
-                   f"No block merge-lane-2 wrote by hand is saved at `{saved_block_31}`, where the author's "
-                   "follow-up request hook saves the block merge-lane-2 sends it; an author on the Mac saves it on "
+                   f"No block merge-lane wrote by hand is saved at `{saved_block_31}`, where the author's "
+                   "follow-up request hook saves the block merge-lane sends it; an author on the Mac saves it on "
                    "the Mac.\n") in brief,
               f"exit {completed.returncode}\n{completed.stdout}{completed.stderr}\n--- brief ---\n{brief}")
 
@@ -367,11 +367,11 @@ def main():
                                 follow_up_routes={"4": {"stdout": ""}, "31": {"exit": 1, "stderr": refusal}})
         brief_file = helpers / "briefs" / "brief-14s-mac-claude.md"
         brief = brief_file.read_text() if brief_file.exists() else ""
-        check("a refused block is quoted with the block merge-lane-2 wrote by hand, as the author's hook saved it in "
+        check("a refused block is quoted with the block merge-lane wrote by hand, as the author's hook saved it in "
               "the review tools worktree's git common directory",
               completed.returncode == 0
               and ("> Write the block by hand.\n\n"
-                   "The block merge-lane-2 wrote by hand and sent the author instead, as the author's follow-up "
+                   "The block merge-lane wrote by hand and sent the author instead, as the author's follow-up "
                    f"request hook saved it at `{saved_block_31}`:\n\n"
                    "> #follow_up_request pull request 31\n> 1. fix-later: `scripts/a.py:3`: It drops a line.\n"
                    "> 2. fix-later: `scripts/a.py:9`: It drops a second line.\n") in brief,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print a pull request author's fix-round brief from merge-lane-2's graded findings, and check the round.
+"""Print a pull request author's fix-round brief from merge-lane's graded findings, and check the round.
 
 Usage:
   scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number>
@@ -8,12 +8,12 @@ Usage:
   scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number> --move-change-to-own-pull-request-cut-new-topic-branch NEW_TOPIC_BRANCH [PATH ...]
   scripts/pull-request-fix-round-author-brief-from-blocking-findings-and-one-commit-every-finding-answered-check.py <number> --move-change-to-own-pull-request-finish --title TITLE --body-file FILE
 
-The round is set by merge-lane-2's latest review that requests changes, as long as every later
-review of merge-lane-2's comments on the same commit, where merge-lane-2 can add or re-post
+The round is set by merge-lane's latest review that requests changes, as long as every later
+review of merge-lane's comments on the same commit, where merge-lane can add or re-post
 blockers. That commit is the frozen-head. The round's reviews are every review of the frozen-head,
 in the order GitHub returns them, whoever posted it and whatever its state, apart from PENDING and
 DISMISSED, and apart from those a round record names that does not name that latest review: the
-commissioned reviewer posts its review as a comment, before merge-lane-2's, and merge-lane-2 may
+commissioned reviewer posts its review as a comment, before merge-lane's, and merge-lane may
 split its own review of one head into several changes-requested reviews, or re-post an earlier
 one's blockers in a later one. The brief names that latest review first. A round record is a pull request comment whose first line matches
 ROUND_RECORD_PATTERN; --check posts one when a round ends, naming the frozen-head and the round's
@@ -23,23 +23,23 @@ of the findings the round settled, those whose answer opens with one of ANSWER_O
 pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py leaves exactly those comments out of
 its #follow_up_request block, by the records round_records_in_force() keeps, where a record supersedes every earlier record naming any of its reviews; a rerun of --check whose answers settle other findings than the record in force lists posts a corrected one. A finding answered with ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP is not named, so it
 stays in the block, and a finding moved into a review's body has no comment id, so it stays too. A record in
-the older wording, "answered without a commit", names no findings. The round's number counts merge-lane-2's changes-requested
+the older wording, "answered without a commit", names no findings. The round's number counts merge-lane's changes-requested
 reviews, taking as one those of the same commit that no round record tells apart. The blocking
 findings are the round's reviews' inline comments whose body starts with a match of
-BLOCKING_MARKER_PATTERN, and, in a review merge-lane-2's account posted, each such comment the
+BLOCKING_MARKER_PATTERN, and, in a review merge-lane's account posted, each such comment the
 posting program moved into the body under OUTSIDE_THE_DIFF_HEADING, briefed with the review's
 link; the bodies' other free text is never parsed for findings. A review states a
-**Blocking: N** count only when merge-lane-2's account posted it and its body starts with the
+**Blocking: N** count only when merge-lane's account posted it and its body starts with the
 lines merge-lane-pull-request-reviewer-review-post-and-read-back.py writes, matched by
 BLOCKING_COUNT_PATTERN: the verdict REQUEST_CHANGES, a blank line, and the count alone on its
 line; the same words anywhere else, or in another account's review, state nothing. When one of
-merge-lane-2's reviews of the round carries such a comment and states a count, only the marked comments of merge-lane-2's own reviews of the round block, a later addendum
+merge-lane's reviews of the round carries such a comment and states a count, only the marked comments of merge-lane's own reviews of the round block, a later addendum
 without a count included, since that review grades every finding of the round and the
 commissioned reviewer's marks it leaves out were graded lower. A blocker re-posted
 with the same path, line and body counts once. A review's stated **Blocking: N** is checked against
 its own marked comments, or, when it has none, against those of the round's other reviews, such as
 the commissioned reviewer's Blocks it grades or a later review that re-posts its blockers.
-The fix-later findings are the inline comments of merge-lane-2's own reviews of the round, and the
+The fix-later findings are the inline comments of merge-lane's own reviews of the round, and the
 comments the posting program moved into those reviews' bodies, that open with a fix-later mark, read by
 review_comment_text_after_its_fix_later_finding_mark(), nits included, a re-posted one counted once; a dropped
 finding opens with no such mark, so it is left out. A round with fix-later findings but no blocking
@@ -51,18 +51,19 @@ replaced pull request's round count, counted as above. The blocking and fix-late
 pull request's latest round are carried, after this pull request's own and marked with that round's
 review, only into this pull request's first round, and only when the replaced round was never answered:
 the replaced pull request's head is still that round's frozen-head and no round record names it. A
-round that was answered has its fix commit carried onto the replacing branch, and merge-lane-2's review
+round that was answered has its fix commit carried onto the replacing branch, and merge-lane's review
 of the replacement, which the brief still needs, grades it. Once this pull request's first round is
 answered, by a fix commit or a round record, that answer covers the carried findings, so its later
 rounds carry none. For the same reason, when C replaces B and B replaces A, A's findings are not carried
-into C when B's first round was answered, by a fix commit, a round record or merge-lane-2's later approval of B,
+into C when B's first round was answered, by a fix commit, a round record or merge-lane's later approval of B,
 even of the round's unchanged frozen-head, since they were carried into that round. A carried finding with the same path, line and body as one of this pull
 request's own counts once. A #replaces line the reader cannot follow is refused.
 
-Every merge-lane posts as one account, so the round's merge-lane, to which every message the brief and --check
-tell the author to send goes, is the one the round's latest changes-requested review names on the line
-REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN matches, which the posting program writes after the **Blocking: N** line. A review
-posted before the posting program wrote that line names none, and its round's messages go to merge-lane-2.
+merge-lane, reviewer-1 and reviewer-2 post as one account, so the round's merge-lane, to which every message the brief and --check
+tell the author to send goes, is the agent-seat the round's latest changes-requested review names on the line
+REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN matches, which the posting program writes after the **Blocking: N** line; the
+messages name it by its Remote Control name. A review posted before the posting program wrote that line names none, and its
+round's messages go to merge-lane.
 
 Without --check, run in the author's checkout: refuse when the pull request's head has moved past
 the frozen-head, adding the --check command to run when the topic-worktree is at that head, in case the
@@ -108,7 +109,7 @@ in any case, must go on with MOVED_TO_PULL_REQUEST_PATTERN naming a pull request
 applies cleanly to the checked commit's tree, since the moved change is then still on this branch. A file
 whose moved part was undone but whose patch context the kept part changed is not caught. By default it is ANSWERS_FILE_NAME_FORMAT at the root of
 the worktree --check runs in. Since that file outlives the round, --check refuses one last written before
-merge-lane-2's latest changes-requested review was submitted, as an earlier round's answers; a review
+merge-lane's latest changes-requested review was submitted, as an earlier round's answers; a review
 GitHub gives no submitted_at is not compared. --check refuses when the checked commit's tree holds
 an answers file the frozen-head's tree does not, since a branch cut before .gitignore named the file does not leave it out of
 commits. It prints the files the fix commit changes that no
@@ -217,14 +218,18 @@ replaces_reader = importlib.util.module_from_spec(_replaces_reader_spec)
 _replaces_reader_spec.loader.exec_module(replaces_reader)
 
 MERGE_LANE_2_REVIEWER_LOGIN = "ned-review-merge"
-# Every merge-lane posts as that one account, so only this line, which
+# merge-lane, reviewer-1 and reviewer-2 all post as that one account, so only this line, which
 # merge-lane-pull-request-reviewer-review-post-and-read-back.py writes after the **Blocking: N** line, tells them
-# apart; a merge-lane named anywhere else in the body, such as "merge-lane-2 merges", names nothing.
+# apart; an agent-seat named anywhere else in the body, such as "merge-lane merges", names nothing.
+# The line names the agent-seat by its agent-seat name, which is also its git author name.
 REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_FORMAT = "**Merge-lane: {merge_lane}**"
 REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN = re.compile(
     r"\AREQUEST_CHANGES\n\n\*\*Blocking: \d+\*\*\n\n\*\*Merge-lane: (merge-lane-\d+)\*\*(?:\n|\Z)")
-# merge-lane-2 reviewed every pull request before the posting program wrote the line.
+# merge-lane reviewed every pull request before the posting program wrote the line.
 MERGE_LANE_OF_REVIEW_WITHOUT_POSTED_BY_MERGE_LANE_LINE = "merge-lane-2"
+# SendMessage finds an agent-seat by its Remote Control name, which differs from its agent-seat name.
+MERGE_LANE_AGENT_SEAT_REMOTE_CONTROL_NAME_BY_AGENT_SEAT_NAME = {
+    "merge-lane-2": "merge-lane", "merge-lane-1": "reviewer-1", "merge-lane-3": "reviewer-2"}
 # Reviewers spell the mark several ways, such as "**Blocks.**", "**Blocks:**", "**Blocks**" or "**Blocks** (...)"; no instruction fixes one.
 BLOCKING_MARKER_PATTERN = re.compile(r"\*\*Blocks\b[^*\n]*\*\*")
 BLOCKING_MARKER_DESCRIPTION = "the bold word **Blocks**"
@@ -365,7 +370,7 @@ REPLACE_INSTEAD_OF_ROUND_INSTRUCTION = (
     "pull request's link and head, or the comment that closed this one.")
 ADVISOR_FIX_ROUND_NUMBER = 3
 ADVISOR_FIX_ROUND_INSTRUCTION = (
-    "This is the pull request's third fix-round, its last before merge-lane-2 brings it to the user: "
+    "This is the pull request's third fix-round, its last before merge-lane brings it to the user: "
     "before you change anything, call the advisor with the blocking findings and the fix you plan.")
 
 
@@ -499,7 +504,7 @@ def verdict_line(review):
 
 def merge_lane_review_verdict_from_review_state_or_comment_review_first_line(
         review, pull_request_author_login, reviewer_login):
-    """APPROVE, REQUEST_CHANGES, or None for a review by reviewer_login, merge-lane-2's account, that carries no
+    """APPROVE, REQUEST_CHANGES, or None for a review by reviewer_login, merge-lane's account, that carries no
     verdict. GitHub refuses an approving or changes-requesting review from a pull request's author, so on a pull
     request that account opened the posting program posts the verdict as a COMMENT review opening with the
     verdict line, and on any other pull request as the review's own state; the author alone decides which is read.
@@ -524,7 +529,7 @@ def does_merge_lane_review_ask_for_fix_round(review, pull_request_author_login, 
 
 
 def round_reviews(number, pull_request_author_login, reviewer_login):
-    """merge-lane-2's latest changes-requested review; the round's reviews, in the order GitHub
+    """merge-lane's latest changes-requested review; the round's reviews, in the order GitHub
     returns them; whether a round record already names that review; the round's number; and the id of every
     review on the frozen-head that no earlier round's record names, dismissed ones included."""
     reviews = gh_json_lines(["api", "--paginate", f"repos/{{owner}}/{{repo}}/pulls/{number}/reviews",
@@ -534,9 +539,9 @@ def round_reviews(number, pull_request_author_login, reviewer_login):
            if (review.get("user") or {}).get("login") == reviewer_login
            and review.get("state") != "PENDING"]
     if not own:
-        raise Refused(f"Pull request {number} has no review by {reviewer_login}, the account the merge-lanes "
-                      "post as, so there is no fix-round to brief.\n"
-                      "Wait for a merge-lane's review; run this again when it requests changes.")
+        raise Refused(f"Pull request {number} has no review by {reviewer_login}, the account merge-lane, "
+                      "reviewer-1 and reviewer-2 post as, so there is no fix-round to brief.\n"
+                      "Wait for their review; run this again when it requests changes.")
     requested = [index for index, (_, review) in enumerate(own)
                  if does_merge_lane_review_ask_for_fix_round(review, pull_request_author_login, reviewer_login)]
     if requested:
@@ -563,14 +568,15 @@ def round_reviews(number, pull_request_author_login, reviewer_login):
     raise Refused(f"The latest review of pull request {number} by {reviewer_login} ({latest.get('html_url')}) "
                   f"is {latest.get('state')}{on_commit}, not CHANGES_REQUESTED, so there is no fix-round to brief.\n"
                   "If that review lists follow-ups, answer them in a new pull request or tell "
-                  "merge-lane-2 why not, with SendMessage.")
+                  "merge-lane why not, with SendMessage.")
 
 
 def read_merge_lane_that_posted_changes_requested_review_from_body(review):
-    """The merge-lane, such as merge-lane-1, that the review's posted-by-merge-lane line names, or
-    MERGE_LANE_OF_REVIEW_WITHOUT_POSTED_BY_MERGE_LANE_LINE when it has none."""
+    """The Remote Control name, such as reviewer-1, of the agent-seat that the review's posted-by-merge-lane
+    line names by its agent-seat name, or of merge-lane when the review has no such line."""
     named = REVIEW_BODY_POSTED_BY_MERGE_LANE_LINE_PATTERN.match(review.get("body") or "")
-    return named.group(1) if named else MERGE_LANE_OF_REVIEW_WITHOUT_POSTED_BY_MERGE_LANE_LINE
+    git_author_name = named.group(1) if named else MERGE_LANE_OF_REVIEW_WITHOUT_POSTED_BY_MERGE_LANE_LINE
+    return MERGE_LANE_AGENT_SEAT_REMOTE_CONTROL_NAME_BY_AGENT_SEAT_NAME.get(git_author_name, git_author_name)
 
 
 def changes_requested_round_count(number, pull_request_author_login, reviewer_login):
@@ -670,7 +676,7 @@ def latest_first(anchor, reviews):
 
 
 def stated_blocking_count(review, reviewer_login):
-    """Return the **Blocking: N** count of a review merge-lane-2's account posted, or None."""
+    """Return the **Blocking: N** count of a review merge-lane's account posted, or None."""
     if (review.get("user") or {}).get("login") != reviewer_login:
         return None
     stated = BLOCKING_COUNT_PATTERN.match(review.get("body") or "")
@@ -698,7 +704,7 @@ def outside_the_diff_comments_read_back_from_review_body(body):
 
 
 def blocks_moved_into_review_body(review, reviewer_login):
-    """The blocking findings a merge-lane-2 review's body lists under OUTSIDE_THE_DIFF_HEADING, each
+    """The blocking findings a merge-lane review's body lists under OUTSIDE_THE_DIFF_HEADING, each
     shaped like an inline comment and linked to the review, since GitHub gives it no link of its own."""
     if (review.get("user") or {}).get("login") != reviewer_login:
         return []
@@ -713,9 +719,9 @@ def blocking_findings(number, anchor, reviews, reviewer_login=MERGE_LANE_2_REVIE
                                          "--jq", ".[]"]) for review in reviews]
     marked_by_review = [marked(comments) + blocks_moved_into_review_body(review, reviewer_login)
                         for review, comments in zip(reviews, comments_by_review)]
-    # A merge-lane-2 review with its own marks and a stated count was posted from categorized
+    # A merge-lane review with its own marks and a stated count was posted from categorized
     # findings, so it grades every finding of the round, and another reviewer's Blocks it graded
-    # below fix-now does not block. merge-lane-2's own marks in its other reviews of the
+    # below fix-now does not block. merge-lane's own marks in its other reviews of the
     # round, such as a later addendum posted without a count, still block. A round without such a
     # review may leave some blockers marked only in the commissioned reviewer's comments.
     lane_marks = [found for review, found in zip(reviews, marked_by_review)
@@ -766,7 +772,7 @@ def review_comment_text_after_its_fix_later_finding_mark(body):
 
 
 def fix_later_findings_of_merge_lane_2_reviews_in_round(number, reviews, reviewer_login=MERGE_LANE_2_REVIEWER_LOGIN):
-    """The comments of merge-lane-2's reviews of the round that open with a fix-later mark, inline or moved into the
+    """The comments of merge-lane's reviews of the round that open with a fix-later mark, inline or moved into the
     review's body, reposts dropped."""
     found = []
     for review in reviews:
@@ -1221,7 +1227,7 @@ def print_brief(number, reviewer_login):
             instruction_file_guard_walk_approved_marker_file_path_for_nearest_claude_parent_process()),
         "3. Change nothing else, apart from the tests, callers, documents and citations that "
         "keep the pull request atomic. Findings of other reviews, and dropped findings, are not part of this "
-        "round: merge-lane-2 sends the fix-later ones after the merge.",
+        "round: merge-lane sends the fix-later ones after the merge.",
         MOVE_CHANGE_TO_OWN_PULL_REQUEST_INSTRUCTION.format(program_command=program_command(number, reviewer_login),
                                                            worktree=shlex.quote(str(worktree)),
                                                            pull_request_branch=branch),
@@ -1234,7 +1240,7 @@ def print_brief(number, reviewer_login):
         f"\"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[0]}:\" and what you fixed, \"{ANSWER_OPENINGS_THAT_SETTLE_A_FINDING[1]}:\" "
         f"and why, \"{MOVED_TO_PULL_REQUEST_PREFIX}\" and the new pull request, for a change moved as step 3 says, "
         f"or, for a fix-later finding only, \"{ANSWER_OPENING_LEFT_FOR_THE_FOLLOW_UP}:\" and why, which keeps it in "
-        "merge-lane-2's follow-up after the merge; further lines of an entry may follow. "
+        "merge-lane's follow-up after the merge; further lines of an entry may follow. "
         "Never commit it: "
         "the branch's .gitignore may not leave it out, and the check in step 6 refuses a commit "
         "that holds it.",
@@ -1321,7 +1327,7 @@ def refuse_answer_without_its_opening(answers, path, blocking_count):
         opening = answer_opening(answer)
         if opening is None:
             raise Refused(f"The answers file {path} has entry {index}, which does not open with one of {openings}. "
-                          "The round record names the findings the round settled by that opening, and merge-lane-2's "
+                          "The round record names the findings the round settled by that opening, and merge-lane's "
                           "follow-up after the merge asks again for every other one.\n"
                           f"Make entry {index} start, after its number, with the opening that says what you did, "
                           "then run the check again.")
@@ -2045,7 +2051,7 @@ def move_finish(number, reviewer_login, title, body_file):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Print a pull request author's fix-round brief from merge-lane-2's blocking "
+        description="Print a pull request author's fix-round brief from merge-lane's blocking "
                     "findings, or with --check, check the round against it.")
     parser.add_argument("number", type=int, help="the pull request's number")
     parser.add_argument("--check", action="store_true",
@@ -2063,7 +2069,7 @@ def main(argv=None):
                         help="with --check: where the nn-architecture-overview claim-check reports are (default: "
                              f"{review_plan.overview_claim_check.OVERVIEW_WRITE_ARCHITECTURE_OVERVIEW_CLAIM_CHECK_REPORT_DIRECTORY})")
     parser.add_argument("--reviewer-login", default=MERGE_LANE_2_REVIEWER_LOGIN,
-                        help=f"merge-lane-2's GitHub account (default: {MERGE_LANE_2_REVIEWER_LOGIN})")
+                        help=f"merge-lane's GitHub account (default: {MERGE_LANE_2_REVIEWER_LOGIN})")
     parser.add_argument("--move-change-to-own-pull-request-cut-new-topic-branch", dest="move_start", nargs="+",
                         metavar=("NEW_TOPIC_BRANCH", "PATH"),
                         help="after the round's commit: cut NEW_TOPIC_BRANCH from origin/main and copy each "

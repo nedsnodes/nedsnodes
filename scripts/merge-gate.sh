@@ -9,7 +9,7 @@
 # while a suite that failed an after-merge test run has not passed since. Refusing instead would stop every merge
 # for one suite's failure on main, which a change being merged did not cause.
 # On a pass it also prints, after the merge command, each #follow_up link to an
-# open issue in this repository, which merge-lane-2 sends the author.
+# open issue in this repository, which merge-lane sends the author.
 #
 #   scripts/merge-gate.sh <pr-number> <expected-head-sha>
 #   scripts/merge-gate.sh --print-new-activity-count-after-reviewed-since-bound <pr-number>
@@ -182,7 +182,7 @@ else
   fi
   FAILED_SUITES_RECORD_PROGRAM="$(dirname "${BASH_SOURCE[0]}")/merge-lane-failed-after-merge-test-suites-on-main-record.py"
   if ! python3 "$FAILED_SUITES_RECORD_PROGRAM" --print-merge-gate-notice >&2; then
-    printf 'FAILED TEST SUITES ON MAIN: %s --print-merge-gate-notice failed; its error is just above this line. The gate goes on; tell merge-lane-2, which owns that program.\n' "$FAILED_SUITES_RECORD_PROGRAM" >&2
+    printf 'FAILED TEST SUITES ON MAIN: %s --print-merge-gate-notice failed; its error is just above this line. The gate goes on; tell merge-lane, which owns that program.\n' "$FAILED_SUITES_RECORD_PROGRAM" >&2
   fi
 fi
 
@@ -377,7 +377,7 @@ if [ -n "$verdict_review" ]; then
        fi
        marks_refused="$MERGE_ACCOUNT's latest review with a verdict, https://github.com/$REPO/pull/$PR#pullrequestreview-$verdict_review_id ($verdict_review_state), lacks the marks scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py writes: $marks_missing."
        marks_unread="It was posted some other way, such as by hand with gh pr review, so $unread."
-       marks_finding_category="Give each inline comment the finding_category merge-lane-2 judges it to have, fix-now or fix-later, or \"dropped\": true in its place for a finding merge-lane-2 drops: fix-now only for a finding that blocks the merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses an approval that has one."
+       marks_finding_category="Give each inline comment the finding_category merge-lane judges it to have, fix-now or fix-later, or \"dropped\": true in its place for a finding merge-lane drops: fix-now only for a finding that blocks the merge, since the posting program posts a review with a fix-now comment as a request for changes and refuses an approval that has one."
        marks_rerun="run the gate again: scripts/merge-gate.sh $PR $head"
        # The posting program records a review on the --head-commit it is given, so reposting an older
        # commit's verdict on the head would let the stale-approval check below pass unreviewed commits.
@@ -392,8 +392,8 @@ if [ -n "$verdict_review" ]; then
          fail "$marks_refused" "$marks_unread" \
            "That review covers $verdict_review_commit, and the nn-head-commit is now $head, so do not post its verdict again: a review posted now is recorded on $head, which no one has reviewed." \
            "Leave the unmarked review on GitHub as it is: the review of $head that you post becomes the one the gate reads." \
-           "merge-lane-2 commissions a new review of $head itself, as its seat-brief says for every pull request, starting with: scripts/pull-request-review-plan.py --pull-request $PR" \
-           "When that review is done, write merge-lane-2's verdict, body and the reviewers' findings into a review file for the posting program, in the form the docstring at the top of scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py describes for --github-account $MERGE_ACCOUNT." \
+           "merge-lane commissions a new review of $head itself, as its seat-brief says for every pull request, starting with: scripts/pull-request-review-plan.py --pull-request $PR" \
+           "When that review is done, write merge-lane's verdict, body and the reviewers' findings into a review file for the posting program, in the form the docstring at the top of scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py describes for --github-account $MERGE_ACCOUNT." \
            "$marks_finding_category" \
            "Post it with: python3 scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py --pull-request $PR --head-commit $head --github-account $MERGE_ACCOUNT <review file>" \
            "When that review requests changes, the author's fix-round comes next, so do not run the gate until a later review approves." \

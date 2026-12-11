@@ -36,7 +36,7 @@ ORDINARY_HYPHENATED_WORDS_LIST_PATH = "docs/nedsnodes-wiki/nedsnodes-ordinary-hy
 GLOSSARY_FILE_SUFFIX = "-glossary.md"
 # One token set per main commit, shared by every caller on this machine. None means the folder of
 # that name in the temporary directory, found when first used: a program that only imports this
-# one, such as merge-lane-2's watcher, must still start where no temporary directory is writable.
+# one, such as merge-lane's watcher, must still start where no temporary directory is writable.
 MAIN_TOKEN_CACHE_DIRECTORY = None
 # Files larger than this on main are data, not prose or code a name is defined in.
 MAIN_BLOB_SIZE_LIMIT_BYTES = 2_000_000

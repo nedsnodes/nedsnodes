@@ -76,7 +76,7 @@ out a live process in it, or git cannot list its files; its ignored files are
 named and discarded with it, as for any removal.
 
 MERGE-LANE REVIEW CHECKOUTS. A worktree with no owner file directly inside
-~/.cache/merge-lane-review-worktrees, where merge-lane-2 checks out each pull
+~/.cache/merge-lane-review-worktrees, where merge-lane checks out each pull
 request it reviews, is a merge-lane review checkout, judged by the pull
 request its directory name holds: the one part of the name, split at each
 hyphen, that is digits, optionally after `pr`, optionally followed by `r`
@@ -88,7 +88,7 @@ the reason, when its name holds no such part or more than one, as main and
 main-green-<commit> do, when the pull request is open, finished less than 24
 hours ago, or missing from gh's listing, or when gh fails or gives no closing
 time this program can read. The 24 hours are a margin, not a check: after a merge,
-merge-lane-2's merge program removes the pull request's checkouts and tests
+merge-lane's merge program removes the pull request's checkouts and tests
 main in pr<n>-merge-commit-on-main-worktree, and between its steps no process
 has a working directory there for the vacancy check to see. Its walks and its
 cold-read and sanity-check records ship to the log-store before removal, as
@@ -383,7 +383,7 @@ _task_file_rewrite = importlib.util.module_from_spec(_task_file_rewrite_spec)
 _task_file_rewrite_spec.loader.exec_module(_task_file_rewrite)
 agent_seat_task_list_task_file_rewrite = _task_file_rewrite.agent_seat_task_list_task_file_rewrite
 
-# After a merge, merge-lane-2's merge program removes pr<n>-head and pr<n>-merged and runs main's tests
+# After a merge, merge-lane's merge program removes pr<n>-head and pr<n>-merged and runs main's tests
 # in pr<n>-merge-commit-on-main-worktree; between its steps no process has a working directory
 # there, so the vacancy check alone could let a removal race it.
 MERGE_LANE_REVIEW_CHECKOUT_KEPT_AFTER_ITS_PULL_REQUEST_FINISHED_HOURS = 24
@@ -1431,7 +1431,7 @@ def merge_lane_review_checkout_verdict(worktree, pull_requests):
         return Verdict(False, f"it is a merge-lane review checkout of "
                               f"{pull_request_text(pull_request)}, finished less than "
                               f"{MERGE_LANE_REVIEW_CHECKOUT_KEPT_AFTER_ITS_PULL_REQUEST_FINISHED_HOURS} "
-                              f"hours ago; the cleaner waits that long because merge-lane-2's merge "
+                              f"hours ago; the cleaner waits that long because merge-lane's merge "
                               f"program may still be using it, unseen by the vacancy check",
                        KEPT_IN_USE)
     keep_reason = worktree_vacancy_keep_reason(worktree)

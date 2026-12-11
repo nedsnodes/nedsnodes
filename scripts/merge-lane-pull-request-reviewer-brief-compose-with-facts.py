@@ -30,11 +30,11 @@ not from a list of every merged pull request. GitHub makes no link of a URL
 inside a code span or fence, so a pull request that writes the URL only there is
 not found. A gh read that fails with HTTP 502 or 504 is run once more. For each pull request a
 "#follow_up_request pull request <number>" in the description names, anywhere
-in it, the facts give merge-lane-2's follow-up request block for that pull
+in it, the facts give merge-lane's follow-up request block for that pull
 request as --review-tools-worktree-at-main's FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME
 prints it, so the reviewer can check the answers against the findings' own
 text, or, when that program refuses to print it, its refusal and the block
-merge-lane-2 wrote by hand instead, as the author's follow-up request hook saved
+merge-lane wrote by hand instead, as the author's follow-up request hook saved
 it in the git common directory of --review-tools-worktree-at-main, where that
 program keeps its saved blocks; an author on the Mac saves it on the Mac, so the
 brief then says no block is saved. A saved block that cannot be read is a
@@ -252,7 +252,7 @@ def follow_up_pull_requests_text(number, closing_issues, merged_pull_requests):
 
 
 def hand_written_follow_up_request_block_text(review_tools_worktree, followed_up):
-    """The brief's sentence giving the block merge-lane-2 wrote by hand for pull request `followed_up`, as the
+    """The brief's sentence giving the block merge-lane wrote by hand for pull request `followed_up`, as the
     author's follow-up request hook saved it, or saying none is saved."""
     try:
         saved = follow_up_request_program.state_file(
@@ -263,34 +263,34 @@ def hand_written_follow_up_request_block_text(review_tools_worktree, followed_up
     except follow_up_request_program.StepFailed as failure:
         raise StepFailed(f"the saved follow-up request block for pull request {followed_up}: {failure}") from None
     if block is None or not block.strip():
-        return (f"No block merge-lane-2 wrote by hand is saved at `{saved}`, where the author's follow-up request "
-                "hook saves the block merge-lane-2 sends it; an author on the Mac saves it on the Mac.\n")
-    return (f"The block merge-lane-2 wrote by hand and sent the author instead, as the author's follow-up request "
+        return (f"No block merge-lane wrote by hand is saved at `{saved}`, where the author's follow-up request "
+                "hook saves the block merge-lane sends it; an author on the Mac saves it on the Mac.\n")
+    return (f"The block merge-lane wrote by hand and sent the author instead, as the author's follow-up request "
             f"hook saved it at `{saved}`:\n\n" + quoted(block.strip()) + "\n")
 
 
 def follow_up_request_blocks_text(description, review_tools_worktree, gh_token):
-    """The brief's facts giving merge-lane-2's follow-up request block for each pull request the description names
+    """The brief's facts giving merge-lane's follow-up request block for each pull request the description names
     in a "#follow_up_request pull request <number>", lowest number first."""
     texts = []
     for followed_up in sorted({int(number) for number in FOLLOW_UP_REQUEST_PULL_REQUEST_NUMBER.findall(description)}):
         program = f"`scripts/{FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME} {followed_up} " \
                   "print-follow-up-request-block-from-merge-lane-2-reviews`"
-        fact = f"- merge-lane-2's follow-up request for pull request #{followed_up}, which the description names"
+        fact = f"- merge-lane's follow-up request for pull request #{followed_up}, which the description names"
         try:
             block = run([sys.executable, str(review_tools_worktree / "scripts" / FOLLOW_UP_REQUEST_PROGRAM_FILE_NAME),
                          str(followed_up), "print-follow-up-request-block-from-merge-lane-2-reviews"], gh_token,
                         refusal_allowed=True).strip()
         except Refused as refusal:
-            # A refused block is one merge-lane-2 writes by hand, so the brief is still composed, with the refusal
+            # A refused block is one merge-lane writes by hand, so the brief is still composed, with the refusal
             # and the hand-written block in the printed block's place.
-            texts.append(f"{fact}: {program} refused to print it from merge-lane-2's reviews, saying:\n\n"
+            texts.append(f"{fact}: {program} refused to print it from merge-lane's reviews, saying:\n\n"
                          + quoted(str(refusal)) + "\n\n"
                          + hand_written_follow_up_request_block_text(review_tools_worktree, followed_up))
             continue
-        texts.append(f"{fact}, as {program} prints it from merge-lane-2's reviews"
+        texts.append(f"{fact}, as {program} prints it from merge-lane's reviews"
                      + (":\n\n" + quoted(block) + "\n" if block else
-                        ": it printed no finding, so merge-lane-2's reviews of that pull request hold no "
+                        ": it printed no finding, so merge-lane's reviews of that pull request hold no "
                         "non-blocking finding."))
     return texts
 
@@ -332,12 +332,12 @@ def compose(spec, arguments, review_tools_worktree, instructions_file, merged_pu
                     "--instructions-file", str(instructions_file)])
     scratch = arguments.merge_lane_pull_request_reviewer_scratch_directories_parent_directory / f"rv{tag}"
     scratch.mkdir(parents=True, exist_ok=True)
-    facts = ["## This pull request (facts from merge-lane-2)", "",
+    facts = ["## This pull request (facts from merge-lane)", "",
              f"- Pull request: #{number}, \"{spec['title']}\", author `{spec['author']}`.",
              f"- nn-head-commit: `{head}`.",
              f"- Merge base: `{merge_base}`.",
              f"- Main's tip when commissioned: `{main}`.",
-             f"- Merged tree (head merged onto main by merge-lane-2): `{merged_tree}`.",
+             f"- Merged tree (head merged onto main by merge-lane): `{merged_tree}`.",
              f"- Your scratch directory: `{scratch}`. Use it as `<your scratchpad>`."]
     if "reviewed_before" in spec:
         check_reviewed_before_names_a_commit(review_tools_worktree, tag, spec["reviewed_before"])

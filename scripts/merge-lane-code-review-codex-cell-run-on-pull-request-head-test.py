@@ -92,7 +92,7 @@ def no_command_printed_and_sent_to_merge_lane_2(completed):
             and "without-merge.py 7" not in completed.stdout
             and "was given no --main-commit" in completed.stdout
             and "so it prints no command to rebuild pr7-head and pr7-merged" in completed.stdout
-            and "Send merge-lane-2 this output, word for word" in completed.stdout)
+            and "Send merge-lane this output, word for word" in completed.stdout)
 
 
 def run_program(scratch, helpers, extra_environment=None, home=None, extra_arguments=()):

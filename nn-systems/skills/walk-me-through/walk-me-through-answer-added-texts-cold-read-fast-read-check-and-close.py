@@ -367,7 +367,7 @@ exactly. The word is `approved` for an answer recorded `<accepted>`, an
 option, an item already decided as it recommends and an item settled without asking included;
 `disapproved` for one recorded `<rejected>`; `deferred` for a deferral, a
 second one included; `moved_on` for either move on; and `part_answers` for
-answers to parts. merge-lane-2's pull request intake reads the comment. Each gh
+answers to parts. merge-lane's pull request intake reads the comment. Each gh
 call is stopped after GH_TIMEOUT_SECONDS. When the list cannot be had, or a
 comment cannot be posted, the minutes stay as written: CLOSE prints, after the
 rest, what failed and the gh command to run by hand, and exits 2. A held answer
@@ -1017,7 +1017,7 @@ NO_ANSWER_CASES = (
                  "touches and a rename line; the new name is the term of a glossary entry, and the old name is in no "
                  "file outside the touched ones and docs/walk/", None, NOT_ASKED_FLAG),
     NoAnswerCase(5, "kind 5", "carrying out a cited ruling by filing its GHI, handing an item to its owner or, for "
-                 "merge-lane-2, merging a pull request its review passed",
+                 "merge-lane, merging a pull request its review passed",
                  NOT_ASKED_ANY_RATING, (SOURCE,), (rating_and_needed_lines_problems,), "a source", None,
                  NOT_ASKED_FLAG),
     NoAnswerCase(6, "kind 6", "in prose, a word or phrase replaced by the term the project glossary or a system "
@@ -1804,7 +1804,7 @@ CLOSE_NOT_SHOWN_LINES = (
 CLOSE_ALREADY_DECIDED_CHANGE = "Its change may now be made."
 CLOSE_ALREADY_DECIDED_AGAINST_CHANGE = ("It is recorded as disapproved: the change its alternative describes may now "
                                         "be made, and the change its recommendation describes may not.")
-# Both line formats are agreed with merge-lane-2, whose hold command writes the first into its review and whose
+# Both line formats are agreed with merge-lane, whose hold command writes the first into its review and whose
 # pull request intake reads the second; change neither without changing those programs.
 HELD_ON_RULING_LINE = "#held_on_ruling {walk} item {number}"
 RULING_GIVEN_LINE = "#ruling_given {walk} item {number} {word}"
@@ -1819,19 +1819,19 @@ HELD_PULL_REQUESTS_BY_HAND_JQ = ('.[] | select(any(.reviews[].body | split("\\n"
                                  '. == {line} or . == {closed_form_line})) | .number')
 RULING_GIVEN_POSTED = "The ruling on item {number} is posted as `{ruling}` on pull request {pull_request}, held on it."
 RULING_GIVEN_LOOKUP_FAILED = (
-    "The minutes record the answer to item {number}, but the open pull requests merge-lane-2 holds until that item "
+    "The minutes record the answer to item {number}, but the open pull requests merge-lane holds until that item "
     "is answered could not be looked up, so none of them carries the ruling: `gh pr list` {error}.",
     "Run `{list_command}` once; for each pull request number it prints, run `{comment_command}` with that number in "
-    "place of <number>, because merge-lane-2 releases or answers a hold only when it reads that comment.",
-    "If that fails too, tell the user: \"merge-lane-2 was not told that item {number} of {walk} is {word}, so the "
+    "place of <number>, because merge-lane releases or answers a hold only when it reads that comment.",
+    "If that fails too, tell the user: \"merge-lane was not told that item {number} of {walk} is {word}, so the "
     "pull requests held until that ruling stay held; gh failed.\" A subagent passes this to the agent that "
     "dispatched it.",
 )
 RULING_GIVEN_POST_FAILED = (
-    "The minutes record the answer to item {number}, but pull request {pull_request}, which merge-lane-2 holds until "
+    "The minutes record the answer to item {number}, but pull request {pull_request}, which merge-lane holds until "
     "that item is answered, did not get the ruling's comment: `gh pr comment` {error}.",
-    "Run `{comment_command}` once, because merge-lane-2 releases or answers the hold only when it reads that comment.",
-    "If that fails too, tell the user: \"merge-lane-2 was not told that item {number} of {walk} is {word}, so pull "
+    "Run `{comment_command}` once, because merge-lane releases or answers the hold only when it reads that comment.",
+    "If that fails too, tell the user: \"merge-lane was not told that item {number} of {walk} is {word}, so pull "
     "request {pull_request} stays held; gh failed.\" A subagent passes this to the agent that dispatched it.",
 )
 

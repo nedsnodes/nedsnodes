@@ -122,7 +122,7 @@ STEP_5_START = ("5. Fill in the answers file {path}, which this program wrote wi
                 "above: after each number, on the same line, open with what you did and go on with the detail: "
                 "\"Fixed:\" and what you fixed, \"Does not hold:\" and why, \"Moved to pull request \" and the new pull "
                 "request, for a change moved as step 3 says, or, for a fix-later finding only, \"Left for the "
-                "follow-up:\" and why, which keeps it in merge-lane-2's follow-up after the merge; further lines of an "
+                "follow-up:\" and why, which keeps it in merge-lane's follow-up after the merge; further lines of an "
                 "entry may follow. Never commit it: ")
 
 FAKE_GH = r'''#!/usr/bin/env python3
@@ -570,7 +570,7 @@ def brief_cases(root, repository, base, frozen_head):
           "7. When it passes with a commit not yet pushed" in out and "8. If anything fails after the push" in out
           and "9. " not in out and "step 7" not in out
           and "If the push itself fails, do not retry it by force or rewrite the branch: tell "
-          "merge-lane-2 with SendMessage what git printed." in out, out)
+          "merge-lane with SendMessage what git printed." in out, out)
 
     check("brief: tells the author to do what a final report holding new shared names asks, before what the cleanup paragraph calls for",
           f"as it does when it lists new shared names under the heading `{HEADING}`: do what that line says "
@@ -619,14 +619,14 @@ def brief_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, routes_for(
         frozen_head, [review(commit_id=frozen_head),
                       review(state="COMMENTED", login="someone-else", review_id=12)]))
-    check("brief: a later review by another account does not hide merge-lane-2's", code == 0, err)
+    check("brief: a later review by another account does not hide merge-lane's", code == 0, err)
 
     code, out, err = run(root, repository, routes_for(
         frozen_head, [review(commit_id=frozen_head), review(state="PENDING", review_id=12)]))
-    check("brief: an unsubmitted pending review by merge-lane-2's account is passed over", code == 0, err)
+    check("brief: an unsubmitted pending review by merge-lane's account is passed over", code == 0, err)
 
     code, out, err = run(root, repository, routes_for(frozen_head, [review(login="someone-else")]))
-    check("brief: no review by merge-lane-2 refuses with exit 1",
+    check("brief: no review by merge-lane refuses with exit 1",
           code == 1 and "no review by ned-review-merge" in err, err)
 
     code, out, err = run(root, repository, routes_for(
@@ -634,7 +634,7 @@ def brief_cases(root, repository, base, frozen_head):
                       review(state="APPROVED", commit_id=frozen_head, review_id=12)]))
     check("brief: a later approval means no fix-round, exit 1",
           code == 1 and "is APPROVED, not CHANGES_REQUESTED" in err
-          and "tell merge-lane-2 why not, with SendMessage" in err, err)
+          and "tell merge-lane why not, with SendMessage" in err, err)
 
     reposted = dict(routes_for(frozen_head, [review(commit_id=frozen_head, body="Two blockers."),
                                              review(state="COMMENTED", commit_id=frozen_head, review_id=12,
@@ -760,7 +760,7 @@ def brief_cases(root, repository, base, frozen_head):
     merge_account_author = {"login": "ned-review-merge"}
     code, out, err = run(root, repository, routes_for(
         frozen_head, [review(state="COMMENTED", commit_id=frozen_head)], author=merge_account_author))
-    check("brief: merge-lane-2's COMMENT review opening with REQUEST_CHANGES, on a pull request ned-review-merge "
+    check("brief: merge-lane's COMMENT review opening with REQUEST_CHANGES, on a pull request ned-review-merge "
           "opened, briefs a fix-round from its blocking findings",
           code == 0 and "hook.py swallows the error" in out and "no case for the timeout" in out, err + out)
 
@@ -768,7 +768,7 @@ def brief_cases(root, repository, base, frozen_head):
                           (None, "whose author GitHub does not name, as for a deleted account")):
         code, out, err = run(root, repository, routes_for(
             frozen_head, [review(state="COMMENTED", commit_id=frozen_head)], author=author))
-        check(f"brief: merge-lane-2's only review, a COMMENT review opening with REQUEST_CHANGES, on a pull request "
+        check(f"brief: merge-lane's only review, a COMMENT review opening with REQUEST_CHANGES, on a pull request "
               f"{whose}, is no round, exit 1",
               code == 1 and "is COMMENTED on commit" in err and "not CHANGES_REQUESTED" in err, err + out)
 
@@ -789,7 +789,7 @@ def brief_cases(root, repository, base, frozen_head):
     without_state = review(commit_id=frozen_head, review_id=12)
     del without_state["state"]
     code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head), without_state]))
-    check("brief: a merge-lane-2 review without a state, whose verdict cannot be read, fails with exit 2 and "
+    check("brief: a merge-lane review without a state, whose verdict cannot be read, fails with exit 2 and "
           "briefs no round",
           code == 2 and out == "" and err.startswith("FAILED: GitHub returned a review by ned-review-merge without a "
                                                      "state, so its verdict cannot be read: "), err + out)
@@ -1040,16 +1040,16 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
     answers.rmdir()
     write_answers(GOOD_ANSWERS, 60)
     code, out, err = run(root, repository, write_routes)
-    sent = ("already pushed.\nIf the fix-round subagent sent merge-lane-2 the message --check prints, wait for "
-            "merge-lane-2's review of the new head, and run this again if it requests changes.\n"
-            "Otherwise run this command and send merge-lane-2 what it prints, with SendMessage:\n"
+    sent = ("already pushed.\nIf the fix-round subagent sent merge-lane the message --check prints, wait for "
+            "merge-lane's review of the new head, and run this again if it requests changes.\n"
+            "Otherwise run this command and send merge-lane what it prints, with SendMessage:\n"
             f"{check_line}\n")
     check("stopped round: a pushed fix-round commit the topic-worktree is at refuses the brief, exit 1, naming "
-          "the --check command that prints merge-lane-2's message",
+          "the --check command that prints merge-lane's message",
           code == 1 and "already pushed" in err and sent in err, err + out)
     code, check_out, check_err, line = run_printed_command(root, write_routes, err, f"cd {made} && ") or (1, "", "", "")
     check("stopped round: that --check command, run as printed where its cd goes, prints the message for merge-lane-2",
-          line == check_line and code == 0 and "Send merge-lane-2 this message with SendMessage" in check_out
+          line == check_line and code == 0 and "Send merge-lane this message with SendMessage" in check_out
           and f"New head {fix}" in check_out, check_out + check_err)
 
     git(made, "reset", "-q", "--hard", frozen_head)
@@ -1078,7 +1078,7 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
     code, check_out, check_err, line = run_printed_command(root, dated_routes, refusal, check_line) or (1, "", "", "")
     check("stopped round: with no fix-round commit, the --check command that refusal names, run as printed, prints "
           "the message for merge-lane-2",
-          code == 0 and "Send merge-lane-2 this message with SendMessage" in check_out, check_out + check_err)
+          code == 0 and "Send merge-lane this message with SendMessage" in check_out, check_out + check_err)
     move_codes = printed_commands_exit_codes([line for line in refusal.splitlines() if line.startswith("mkdir -p ")],
                                              made, made)
     code, out, err, line = run_printed_command(
@@ -1123,7 +1123,7 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
     copies_of_round = sorted(kept_directory.iterdir())
     write_answers(partial, 60)
     code, out, err = run(root, repository, second_part_routes)
-    check("answers kept: a rerun after merge-lane-2 posts a second changes-requested review on the same frozen-head "
+    check("answers kept: a rerun after merge-lane posts a second changes-requested review on the same frozen-head "
           "keeps the round's copies directory and names every copy made before it",
           code == 0 and len(list(kept_directory.iterdir())) == len(copies_of_round) + 1
           and all(f"kept unchanged at {path}" in out for path in copies_of_round), err + out)
@@ -1219,7 +1219,7 @@ def stopped_round_cases(root, repository, made, frozen_head, dated_routes, submi
 
 
 def other_reviewer_cases(root, repository, made, frozen_head):
-    """A run given --reviewer-login for a reviewer other than merge-lane-2's prints commands that read that
+    """A run given --reviewer-login for a reviewer other than merge-lane's prints commands that read that
     reviewer's round again."""
     other = "another-reviewer"
     routes = routes_for(frozen_head, [dict(review(commit_id=frozen_head, login=other),
@@ -1401,7 +1401,7 @@ def topic_worktree_cases(root, repository, base, frozen_head):
     os.utime(made / ANSWERS_NAME, (submitted_seconds - 60, submitted_seconds - 60))
     code, out, err = run(root, made, dated_routes, "--check")
     check("topic-worktree: --check refuses, exit 1, an answers file written before the round's review was submitted",
-          code == 1 and "was last written before merge-lane-2 submitted the review" in err
+          code == 1 and "was last written before merge-lane submitted the review" in err
           and f"{URL}#pullrequestreview-11" in err, err + out)
     os.utime(made / ANSWERS_NAME, (submitted_seconds + 60, submitted_seconds + 60))
     code, out, err = run(root, made, dated_routes, "--check")
@@ -1439,12 +1439,12 @@ def check_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, routes_for(frozen_head, reviews),
                          "--check", "--answers", answers)
     check("check: one commit not yet pushed passes and says to push", code == 0
-          and "Not pushed yet" in out and "Send merge-lane-2" not in out
+          and "Not pushed yet" in out and "Send merge-lane " not in out
           and f"Push once, with git push origin {fix}:{BRANCH}, then run this same command again" in out, out + err)
     check("check: a file the findings name is not listed", "  hook.py" not in out, out)
 
     code, out, err = run(root, repository, routes_for(fix, reviews), "--check", "--answers", answers)
-    check("check: one pushed commit prints the message for merge-lane-2, counting the round's one commit",
+    check("check: one pushed commit prints the message for merge-lane, counting the round's one commit",
           code == 0 and f"New head {fix}, the round's 1 commit on top of the frozen-head {frozen_head}." in out
           and "2. test.py: Fixed: added the timeout case." in out, out + err)
 
@@ -1748,8 +1748,8 @@ def commissioned_reviewer_cases(root, repository, base, frozen_head):
     """Pull request 2213's reviews, ids, logins, states and order as GitHub returned them, bodies shortened.
 
     Round 0: the commissioned reviewer (mac-claude) posts its review as a COMMENT on the frozen-head,
-    then merge-lane-2 requests changes on the same commit. Round 1: after the fix commit is pushed,
-    the commissioned reviewer posts on it before merge-lane-2's next review. The scratch repository's
+    then merge-lane requests changes on the same commit. Round 1: after the fix commit is pushed,
+    the commissioned reviewer posts on it before merge-lane's next review. The scratch repository's
     commits stand in for the pull request's."""
     bash_guards = ("nn-systems/general-tools/bash-guards-verdict-changes-between-two-git-refs-on-"
                    "transcript-recorded-commands-check.py")
@@ -1759,9 +1759,9 @@ def commissioned_reviewer_cases(root, repository, base, frozen_head):
         "`include_subagents=True` is the only thing that keeps subagent transcripts in step 1.")
     merge_lane_round_0 = pull_request_2213_review(
         5718084175, "ned-review-merge", "CHANGES_REQUESTED", frozen_head,
-        "Changes requested by merge-lane-2.\n\nBlocking, each in its own inline comment:\n"
+        "Changes requested by merge-lane.\n\nBlocking, each in its own inline comment:\n"
         f"1. The reviewer's finding at `{bash_guards}:285`.\n2. Codex: the ripgrep prefilter.\n"
-        "3. Codex: the grep fallback.\n4. merge-lane-2's fast-read hold.")
+        "3. Codex: the grep fallback.\n4. merge-lane's fast-read hold.")
     reviewer_comments = [pull_request_2213_comment(
         4428022230, bash_guards, "**Blocks.** No test covers `include_subagents=True` here.")]
     merge_lane_comments = [
@@ -1771,7 +1771,7 @@ def commissioned_reviewer_cases(root, repository, base, frozen_head):
                                   "scripts/claude_code_session_transcript_lookup_and_text_search__common.py",
                                   "**Blocks.** (Codex [P2]) The grep fallback replaces `\\d` with `[0-9]`."),
         pull_request_2213_comment(4428029732, "scripts/search-user-messages-in-transcripts.py",
-                                  "**Blocks.** (merge-lane-2's fast-read hold) Reword the summary clause."),
+                                  "**Blocks.** (merge-lane's fast-read hold) Reword the summary clause."),
     ]
     round_0 = {PR_VIEW: {"stdout": json.dumps({"url": URL, "headRefOid": frozen_head, "headRefName": BRANCH})},
                REVIEWS: {"stdout": lines([reviewer_round_0, merge_lane_round_0])},
@@ -1779,12 +1779,12 @@ def commissioned_reviewer_cases(root, repository, base, frozen_head):
                **comments_route(5718075290, reviewer_comments),
                **comments_route(5718084175, merge_lane_comments)}
     code, out, err = run(root, repository, round_0)
-    check("2213: the brief reads the commissioned reviewer's **Blocks.** comment as well as merge-lane-2's",
+    check("2213: the brief reads the commissioned reviewer's **Blocks.** comment as well as merge-lane's",
           code == 0 and "Blocking findings (4)" in out and "include_subagents=True" in out
           and all(text in out for text in ["selected transcripts", "grep fallback", "summary clause"]), err + out)
-    check("2213: the round is set by merge-lane-2's changes-requested review, not the earlier comment",
+    check("2213: the round is set by merge-lane's changes-requested review, not the earlier comment",
           f"Frozen-head: {frozen_head}" in out, out)
-    check("2213: the brief names merge-lane-2's review, then the commissioned reviewer's, each once",
+    check("2213: the brief names merge-lane's review, then the commissioned reviewer's, each once",
           f"The round's reviews: {URL}#pullrequestreview-5718084175 and {URL}#pullrequestreview-5718075290\n"
           in out, out)
 
@@ -1826,19 +1826,19 @@ def commissioned_reviewer_cases(root, repository, base, frozen_head):
 def split_review_cases(root, repository, base, frozen_head):
     """Pull request 2131's reviews, ids, logins, states and order as GitHub returned them, bodies shortened.
 
-    merge-lane-2 requested changes on an earlier head, then on the frozen-head it posted its review
+    merge-lane requested changes on an earlier head, then on the frozen-head it posted its review
     in two changes-requested parts, 14 s apart, after the commissioned reviewer's comment-only
     review; each part holds one **Blocks.** comment. base stands in for the earlier head."""
     grid = "nn-systems/cold-read/cold-read-grid.py"
     reviews = [
-        review(review_id=5721655691, commit_id=base, body="merge-lane-2: the head test run failed again."),
+        review(review_id=5721655691, commit_id=base, body="merge-lane: the head test run failed again."),
         review(state="COMMENTED", review_id=5722014373, commit_id=frozen_head, login="mac-claude",
                body="REQUEST_CHANGES\n\nOne blocking finding: a docstring in another program is false."),
         review(review_id=5722016079, commit_id=frozen_head,
-               body="merge-lane-2's graded review of head 68002364d.\n\n**Blocking (2, each a comment of "
+               body="merge-lane's graded review of head 68002364d.\n\n**Blocking (2, each a comment of "
                     "this review, because the reviewer's own comment sits outside the diff):**"),
         review(review_id=5722016646, commit_id=frozen_head,
-               body="merge-lane-2's second part of its graded review of 68002364d: blocking finding 2."),
+               body="merge-lane's second part of its graded review of 68002364d: blocking finding 2."),
     ]
     routes = {**routes_for(frozen_head, reviews, comments=[], review_id=5722014373),
               **comments_route(5722016079, [comment(grid, "**Blocks.** At :841-843, a cell that hangs past "
@@ -1846,7 +1846,7 @@ def split_review_cases(root, repository, base, frozen_head):
               **comments_route(5722016646, [comment(grid, "**Blocks.** In `scripts/sanity-check-adversarial-"
                                                           "prompts.py`, the docstring.", line=1, comment_id=2)])}
     code, out, err = run(root, repository, routes)
-    check("2131: the brief reads the Blocks of both changes-requested parts of merge-lane-2's review of one head",
+    check("2131: the brief reads the Blocks of both changes-requested parts of merge-lane's review of one head",
           code == 0 and "Blocking findings (2)" in out and "hangs past the time limit" in out
           and "sanity-check-adversarial-prompts.py" in out, err + out)
     check("2131: the brief names every review of the frozen-head, the latest changes-requested part first",
@@ -1871,13 +1871,13 @@ def split_review_cases(root, repository, base, frozen_head):
 def rounds_on_one_head_cases(root, repository, base, frozen_head):
     """Two rounds on one frozen-head, and a review that re-posts an earlier one's Blocks.
 
-    The re-post shape is pull request 2236's: merge-lane-2's graded review with no marked comment,
+    The re-post shape is pull request 2236's: merge-lane's graded review with no marked comment,
     then a second changes-requested review of the same head that re-posts its Block inline; ids,
     order and logins as GitHub returned them, the stated count written as this program reads it."""
     graded = review(review_id=5721453347, commit_id=frozen_head,
                     body="REQUEST_CHANGES\n\n**Blocking: 2**\n\nmerge-lane-2's graded review; the reviewer's inline Blocks.")
     reposted = review(review_id=5721459882, commit_id=frozen_head,
-                      body="merge-lane-2 reposts the 2 blocking finding(s) of its review 5721453347 as "
+                      body="merge-lane reposts the 2 blocking finding(s) of its review 5721453347 as "
                            "comments of this review.")
     routes = {**routes_for(frozen_head, [graded, reposted], comments=[BLOCKING_COMMENTS[1]],
                            review_id=5721453347),
@@ -1893,7 +1893,7 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     graded = {**routes_for(frozen_head, [commissioned, grading], comments=[BLOCKING_COMMENTS[0]],
                            review_id=20), **comments_route(21, [])}
     code, out, err = run(root, repository, graded)
-    check("a stated count in merge-lane-2's review with no marked comment of its own is checked against "
+    check("a stated count in merge-lane's review with no marked comment of its own is checked against "
           "the Blocks of the commissioned reviewer's review posted before it",
           code == 0 and "Blocking findings (1)" in out and "hook.py swallows the error" in out, err + out)
     overstated = dict(graded, **{REVIEWS: {"stdout": lines([commissioned, dict(
@@ -1935,7 +1935,7 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, one_round, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     posts = [call for call in gh_calls(root) if "-f" in call]
     check("check: a round with no commit records on the pull request which reviews it answered",
-          code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
+          code == 0 and "Send merge-lane this message" in out and len(posts) == 1
           and posts[0][:3] == ["api", f"repos/{{owner}}/{{repo}}/issues/{NUMBER}/comments", "-f"]
           and posts[0][3].startswith(f"body=Fix-round answered every finding: frozen-head {frozen_head}, "
                                      "reviews 20 21. Settled findings' comment ids: 1 3.\n")
@@ -1946,13 +1946,13 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     del recorded[ROUND_RECORD_POST + "*"]
     code, out, err = run(root, repository, recorded, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: run again after the record is posted, it prints the message and posts no second record",
-          code == 0 and "Send merge-lane-2 this message" in out, err + out)
+          code == 0 and "Send merge-lane this message" in out, err + out)
     stale = dict(one_round, **{ISSUE_COMMENTS: {"stdout": lines([round_record(frozen_head, [20, 21],
                                                                               settled_comment_ids=[1])])}})
     code, out, err = run(root, repository, stale, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     posts = [call for call in gh_calls(root) if "-f" in call]
     check("check: run again after an answer changed, it posts a corrected record naming the findings now settled",
-          code == 0 and "Send merge-lane-2 this message" in out and len(posts) == 1
+          code == 0 and "Send merge-lane this message" in out and len(posts) == 1
           and "reviews 20 21. Settled findings' comment ids: 1 3.\n" in posts[0][3], err + out + json.dumps(posts))
     in_force = round_record(frozen_head, [20, 21], settled_comment_ids=[1, 3])
     overlapping = dict(one_round, **{ISSUE_COMMENTS: [
@@ -1975,7 +1975,7 @@ def rounds_on_one_head_cases(root, repository, base, frozen_head):
     failing = dict(one_round, **{ROUND_RECORD_POST + "*": {"exit": 1, "stderr": "HTTP 403"}})
     code, out, err = run(root, repository, failing, "--check", "--answers", answers_file(root, GOOD_ANSWERS))
     check("check: when the record cannot be posted, it fails with exit 2 and prints no message for merge-lane-2",
-          code == 2 and "HTTP 403" in err and "Send merge-lane-2" not in out, err + out)
+          code == 2 and "HTTP 403" in err and "Send merge-lane " not in out, err + out)
     fix = commit_file(repository, "hook.py", "fixed\n", "fix")
     code, out, err = run(root, repository, routes_for(fix, [reviewer, first], review_id=21) | comments_route(20, []),
                          "--check", "--answers", answers_file(root, GOOD_ANSWERS))
@@ -2020,7 +2020,7 @@ PULL_REQUEST_2620_MAC_CLAUDE_REVIEW = {
             '\n'
             '**Callers and readers** (each `git grep`ped at head):\n'
             "- `with_blocking_marks`: no callers remain. Its only caller, the posting program's main :408, now calls `with_finding_category_marks`.\n"
-            "- Readers of merge-lane-2's inline comment bodies:\n"
+            "- Readers of merge-lane's inline comment bodies:\n"
             "  - The fix-round program's `blocking_findings` (:339-355) still works, by reading and by the round-trip test cases that call it.\n"
             '  - `scripts/merge-gate.sh:278` reads inline comments for timestamps and activity, not body marks. Still works, by reading.\n'
             '  - `scripts/pull-request-review-plan.py:835` counts inline comments per review. Still works, by reading.\n'
@@ -2041,8 +2041,8 @@ PULL_REQUEST_2620_MAC_CLAUDE_REVIEW = {
             '- M3, posting :218, `if marked:` set to `if False:`: killed by the hand-written-category-mark refusal case.\n'
             '- M4, posting :267, continuation branch disabled: **SURVIVED** in both files. It is not equivalent; see finding 1.\n'
             "- M5, follow-up :965, dedupe removed: killed by the posting test's round trip (restated finding).\n"
-            '- M6, follow-up :943, approving-review refusal disabled: killed by the "refuses when merge-lane-2 has no approving review" case.\n'
-            '- M7, follow-up :932, replies kept: killed by the "reads only merge-lane-2\'s reviews, leaves out replies" case.\n'
+            '- M6, follow-up :943, approving-review refusal disabled: killed by the "refuses when merge-lane has no approving review" case.\n'
+            '- M7, follow-up :932, replies kept: killed by the "reads only merge-lane\'s reviews, leaves out replies" case.\n'
             '- M8, follow-up :952, `continue` instead of the refusal: killed by both unmarked-comment refusal cases.\n'
             '- M9, follow-up :929, account filter set to `True`: killed by 3 cases.\n'
             '- M10, follow-up :977, read-back check disabled: killed by both read-back cases.\n'
@@ -2051,13 +2051,13 @@ PULL_REQUEST_2620_MAC_CLAUDE_REVIEW = {
             '\n'
             '**Questions (not findings):**\n'
             '- The dedupe key leaves out the line, so two different findings with identical text on one file collapse into one.\n'
-            '- Non-blocking findings from earlier changes-requested reviews are printed even if a fix-round already settled them. The docstring says this, so it is a design choice for merge-lane-2.\n'
+            '- Non-blocking findings from earlier changes-requested reviews are printed even if a fix-round already settled them. The docstring says this, so it is a design choice for merge-lane.\n'
             '\n'
             '**Not checked:**\n'
             '- Live gh against GitHub. Every run used a fake gh, so the real field shapes of `pulls/N/comments` (`pull_request_review_id`, `in_reply_to_id`, `line`/`original_line`) come from the API contract, not from observed data. A dry run of the subcommand on an already-merged PR would make this checkable.\n'
             '- Multi-page pagination is not exercised by any test, only read.\n'
             '- Hook timing was not measured; I checked the load order by reading.\n'
-            '- The full test run was not run; merge-lane-2 runs it.')}
+            '- The full test run was not run; merge-lane runs it.')}
 PULL_REQUEST_2620_MAC_CLAUDE_COMMENTS = [
     {"id": 4475925026, "path": 'scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py', "line": None, "original_line": None,
      "html_url": 'https://github.com/nedsnodes/nedsnodes/pull/2620#discussion_r4475925026',
@@ -2086,8 +2086,8 @@ PULL_REQUEST_2620_MAC_CLAUDE_COMMENTS = [
               '- `z.py:3`, with no mark\n'
               '\n'
               '**Effect on the subcommand:**\n'
-              '- Usually it refuses, naming a comment on `y.py:12` that merge-lane-2 never wrote. stdout stays empty, so no bad block is saved.\n'
-              '- If such a continuation line itself starts with a category mark after the `: `, the subcommand prints an extra finding that merge-lane-2 never made.\n'
+              '- Usually it refuses, naming a comment on `y.py:12` that merge-lane never wrote. stdout stays empty, so no bad block is saved.\n'
+              '- If such a continuation line itself starts with a category mark after the `: `, the subcommand prints an extra finding that merge-lane never made.\n'
               '\n'
               "The moved-comment line format needs a delimiter that a comment's own text cannot reproduce, on the write side (`OUTSIDE_THE_DIFF_LINE_FORMAT`, :111) or the read side.")}]
 PULL_REQUEST_2620_MERGE_LANE_2_REVIEW = {
@@ -2098,14 +2098,14 @@ PULL_REQUEST_2620_MERGE_LANE_2_REVIEW = {
             '\n'
             '**Blocking: 1**\n'
             '\n'
-            'merge-lane-2 review of head dc0950712c83b79f47fecd3a2d7cf750dcb99b79 (round 1), full tier. An independent fresh Claude reviewer (mac-claude, review above) and the Codex review cell (gpt-6.1-sol, built-in review from merge base e7ab8b28) both reviewed it; merge-lane-2 graded their findings and added none of its own.\n'
+            'merge-lane review of head dc0950712c83b79f47fecd3a2d7cf750dcb99b79 (round 1), full tier. An independent fresh Claude reviewer (mac-claude, review above) and the Codex review cell (gpt-6.1-sol, built-in review from merge base e7ab8b28) both reviewed it; merge-lane graded their findings and added none of its own.\n'
             '\n'
             '**Checked**\n'
             '- Head test run on the merged tree 2ce6ced682f8: 59 passed, 0 failed.\n'
             '- mac-claude verified, against the repository, that blocking counting is unchanged (no category mark matches BLOCKING_MARKER_PATTERN; without_reposts and marked still applied), that the hook does not load the posting program, and that refusals go to stderr only; it ran 12 mutants, 11 killed.\n'
             '- Fast reads of the 7 changed messages (records under nedlern@ned-box:/home/nedlern/nedsnodes-logs/cold-read-records/, the 2026-11-04 and 2026-11-04-2 records of the ids in the review plan): no misreading, so no hold. Set aside as coming from reading a message apart from its output: every struggle with an unexpanded {placeholder}, and the whole read of the block-printing line (it is the block itself).\n'
             '\n'
-            "**Blocking (1)**, inline at posting :263, raised by both Codex (P2) and mac-claude, reproduced by mac-claude at head: a comment moved into the review body whose text has a continuation line of the form `- `<path>:<line>`: ...` is read back as several comments. When those lines carry a category mark, the subcommand prints a block with a truncated finding and a finding merge-lane-2 never made, and reports success. Graded must-fix-now under question 2 of merge-lane-2's grading (a result someone relies on can be wrong while the code reports success; a constructed case is enough).\n"
+            "**Blocking (1)**, inline at posting :263, raised by both Codex (P2) and mac-claude, reproduced by mac-claude at head: a comment moved into the review body whose text has a continuation line of the form `- `<path>:<line>`: ...` is read back as several comments. When those lines carry a category mark, the subcommand prints a block with a truncated finding and a finding merge-lane never made, and reports success. Graded must-fix-now under question 2 of merge-lane's grading (a result someone relies on can be wrong while the code reports success; a constructed case is enough).\n"
             '\n'
             '**Non-blocking, sent as follow-ups after the merge**\n'
             "1. fix-next, posting :267: the continuation-join line's mutant survives (inline).\n"
@@ -2115,19 +2115,19 @@ PULL_REQUEST_2620_MERGE_LANE_2_REVIEW = {
             '- The dedupe key leaves out the line, so two different findings with identical text on one file collapse into one. Intended?\n'
             '- Non-blocking findings of an earlier changes-requested review are printed even when a fix-round settled them (the docstring says so).\n'
             '\n'
-            "For each finding you fix, say in the fix commit's message whether the finding is one case of a wider pattern; if it is, name the pattern. Fix the other cases in this pull request when they run the same test suites or a reviewer would check them the same way; list in the commit message any you leave for a follow-up pull request. After the merge, merge-lane-2 sends you that list, as it does non-blocking findings, and you open a follow-up pull request for them or tell merge-lane-2 why not.")}
+            "For each finding you fix, say in the fix commit's message whether the finding is one case of a wider pattern; if it is, name the pattern. Fix the other cases in this pull request when they run the same test suites or a reviewer would check them the same way; list in the commit message any you leave for a follow-up pull request. After the merge, merge-lane sends you that list, as it does non-blocking findings, and you open a follow-up pull request for them or tell merge-lane why not.")}
 PULL_REQUEST_2620_MERGE_LANE_2_COMMENTS = [
     {"id": 4475930572, "path": 'scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py', "line": None, "original_line": None,
      "html_url": 'https://github.com/nedsnodes/nedsnodes/pull/2620#discussion_r4475930572',
-     "body": ('**Blocks** A comment moved into the review body is read back as several comments when a continuation line of its text has the moved-comment form `- `<path>:<line>`: ...` (reproduced by mac-claude at head, also Codex P2). When such a line carries a category mark after the `: `, `print-follow-up-request-block-from-merge-lane-2-reviews` prints a truncated finding plus one merge-lane-2 never made, and exits 0. Fix: make the read-back detect this, for example by having the posting program check that the moved comments read back exactly as posted and refuse otherwise, or by a line format the text cannot reproduce; add a round-trip case with such a continuation line.')},
+     "body": ('**Blocks** A comment moved into the review body is read back as several comments when a continuation line of its text has the moved-comment form `- `<path>:<line>`: ...` (reproduced by mac-claude at head, also Codex P2). When such a line carries a category mark after the `: `, `print-follow-up-request-block-from-merge-lane-2-reviews` prints a truncated finding plus one merge-lane never made, and exits 0. Fix: make the read-back detect this, for example by having the posting program check that the moved comments read back exactly as posted and refuse otherwise, or by a line format the text cannot reproduce; add a round-trip case with such a continuation line.')},
     {"id": 4475930574, "path": 'scripts/merge-lane-pull-request-reviewer-review-post-and-read-back.py', "line": None, "original_line": None,
      "html_url": 'https://github.com/nedsnodes/nedsnodes/pull/2620#discussion_r4475930574',
      "body": ('The continuation-join line `elif comments: comments[-1]["body"] += "\\n" + line` has no test: replacing it with `elif False: pass` leaves both test files passing (mac-claude, mutant M4). A round-trip case with a multi-line comment on a line outside the diff would kill it.')}]
 
 
 def moved_into_body_cases(root, repository, base, frozen_head):
-    """merge-lane-2's review whose only Block the review poster moved into the body, being outside the diff,
-    beside the commissioned reviewer's inline Block, which merge-lane-2 graded fix-later."""
+    """merge-lane's review whose only Block the review poster moved into the body, being outside the diff,
+    beside the commissioned reviewer's inline Block, which merge-lane graded fix-later."""
     reviewer = review(state="COMMENTED", review_id=20, commit_id=frozen_head, login="mac-claude", body="REQUEST_CHANGES")
     grading_body = ("REQUEST_CHANGES\n\n**Blocking: 1**\n\nmerge-lane-2's graded review.\n\n"
                     "Comments on lines outside this pull request's diff:\n"
@@ -2141,7 +2141,7 @@ def moved_into_body_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, routes)
     grading_url = grading["html_url"]
     blocking_section = out.split("Blocking findings (1)")[1].split("Fix-later findings")[0]
-    check("a Block merge-lane-2's review moved into its body is briefed with its whole text and the review's "
+    check("a Block merge-lane's review moved into its body is briefed with its whole text and the review's "
           "link, and the reviewer's Block it graded fix-later is briefed as a fix-later finding, beside the "
           "fix-later finding moved into the body",
           code == 0 and "Blocking findings (1)" in out
@@ -2159,7 +2159,7 @@ def moved_into_body_cases(root, repository, base, frozen_head):
           code == 0 and "Blocking findings (1)" in out, err + out)
 
     # An ungraded round briefs every review's inline Blocks, so only the login check keeps another
-    # account's moved-comment section out; logins on both sides of merge-lane-2's catch an ordering comparison.
+    # account's moved-comment section out; logins on both sides of merge-lane's catch an ordering comparison.
     lane_ungraded = review(commit_id=frozen_head, body="REQUEST_CHANGES")
     for login in ("mac-claude", "zz-reviewer"):
         other = review(state="COMMENTED", review_id=20, commit_id=frozen_head, login=login,
@@ -2190,7 +2190,7 @@ def stated_count_position_cases(root, repository, base, frozen_head):
     """Pull request 2620's round 1, its reviews and their comments as GitHub returned them, in order.
 
     mac-claude's COMMENTED review quotes "**Blocking: 2**" in a code span on its body's eleventh line;
-    merge-lane-2's review, posted by merge-lane-pull-request-reviewer-review-post-and-read-back.py,
+    merge-lane's review, posted by merge-lane-pull-request-reviewer-review-post-and-read-back.py,
     states **Blocking: 1** on its third line and marks 1 inline comment. The scratch repository's
     frozen-head stands in for the pull request's commit."""
     reviewer = dict(PULL_REQUEST_2620_MAC_CLAUDE_REVIEW, commit_id=frozen_head)
@@ -2202,13 +2202,13 @@ def stated_count_position_cases(root, repository, base, frozen_head):
               **comments_route(grading["id"], PULL_REQUEST_2620_MERGE_LANE_2_COMMENTS)}
     code, out, err = run(root, repository, routes)
     check("2620: a Blocking count a reviewer quotes in a code span of its review's prose is not read, so "
-          "merge-lane-2's stated count, which matches its own Blocks, briefs the round",
+          "merge-lane's stated count, which matches its own Blocks, briefs the round",
           code == 0 and "Blocking findings (1)" in out
           and "is read back as several comments when a continuation" in out
           and "Surviving mutant" not in out, err + out)
 
-    reviewer_blocks = [comment("hook.py", "**Blocks** A finding merge-lane-2 graded fix-later.", comment_id=41)]
-    # A login sorting after merge-lane-2's tells an ordering comparison of logins from an equality one.
+    reviewer_blocks = [comment("hook.py", "**Blocks** A finding merge-lane graded fix-later.", comment_id=41)]
+    # A login sorting after merge-lane's tells an ordering comparison of logins from an equality one.
     for login in ("mac-claude", "zz-reviewer"):
         counted_reviewer = dict(reviewer, body="REQUEST_CHANGES\n\n**Blocking: 3**\n\nThree blockers.",
                                 user={"login": login})
@@ -2216,7 +2216,7 @@ def stated_count_position_cases(root, repository, base, frozen_head):
                                     **comments_route(reviewer["id"], reviewer_blocks)})
         code, out, err = run(root, repository, lane_only)
         check(f"a count where the review poster writes it, in {login}'s commissioned review, is not checked, "
-              "and its Blocks do not block, since only merge-lane-2's review grades the round",
+              "and its Blocks do not block, since only merge-lane's review grades the round",
               code == 0 and "Blocking findings (1)" in out and "graded fix-later" not in out, err + out)
 
     for body in ["REQUEST_CHANGES\n\nThe reviewer's test posts `**Blocking: 2**`; one finding blocks.",
@@ -3016,7 +3016,7 @@ def suite_cases(root, repository, base, _frozen_head):
     code, out, err = check_with_head(frozen_head)
     check("suites: a suite failing at the frozen-head too passes the check, which names it before the push",
           code == 0 and "Not pushed yet" in out and "at the frozen-head too, so not because of this round; the "
-          "message for merge-lane-2 will name them: a-test.py" in out and len(runner_calls(root)) == 2, out + err)
+          "message for merge-lane will name them: a-test.py" in out and len(runner_calls(root)) == 2, out + err)
 
     lock_file = root / "machine-test-lock"
     contended = root / "machine-test-lock-contended"
@@ -3056,7 +3056,7 @@ def suite_cases(root, repository, base, _frozen_head):
           and "Not pushed yet" not in out, out + err)
     check("suites: the refusal for a run stopped before its end names both openers a stopped runner prints",
           "'scripts/run-all-test-suites.py: not run to the end' or 'run-all-test-suites: not run to the end', "
-          "tell merge-lane-2" in err, err)
+          "tell merge-lane" in err, err)
     runner_calls(root)
     code, out, err = check_with_head(frozen_head, {"FAKE_RUNNER_STOPPED": "1",
                                                    "FAKE_RUNNER_OPENER": "run-all-test-suites"})
@@ -3067,7 +3067,7 @@ def suite_cases(root, repository, base, _frozen_head):
     runner_calls(root)
     code, out, err = run(root, repository, routes_for(fixed, reviews), "--check", "--answers", answers,
                          environment_extra=environment)
-    check("suites: after the push the message for merge-lane-2 names that suite, and no suite runs, and the "
+    check("suites: after the push the message for merge-lane names that suite, and no suite runs, and the "
           "new shared names are not listed again",
           code == 0 and "nn-test-suites that fail at the frozen-head too, so not because of this round: "
           "a-test.py." in out and runner_calls(root) == [], out + err)
@@ -3172,7 +3172,7 @@ def architecture_overview_cases(root, repository, _base, _frozen_head):
     check("overview: the fix commit and one overview-only commit naming it, with a clean claim-check report, pass "
           "and run the suites", code == 0 and "Not pushed yet" in out and len(runner_calls(root)) == 1, out + err)
     code, out, err = check_round_at(overview_commit)
-    check("overview: after the push, the message for merge-lane-2 counts the round's two commits",
+    check("overview: after the push, the message for merge-lane counts the round's two commits",
           code == 0 and f"New head {overview_commit}, the round's 2 commits on top of the frozen-head {frozen_head}."
           in out, out + err)
 
@@ -3204,7 +3204,7 @@ def architecture_overview_cases(root, repository, _base, _frozen_head):
     check("overview: a merge of origin/main, a fix commit and one overview-only commit naming it pass",
           code == 0 and "Not pushed yet" in out, out + err)
     code, out, err = check_round_at(merge_overview)
-    check("overview: after the push, the message for merge-lane-2 names the merge, the fix commit and the overview commit",
+    check("overview: after the push, the message for merge-lane names the merge, the fix commit and the overview commit",
           code == 0 and f"a merge {merge} of origin/main's {main_tip} that git makes without a conflict, as --check "
           f"confirmed, then one fix commit and one nn-architecture-overview commit, ending in {merge_overview}." in out,
           out + err)
@@ -3338,7 +3338,7 @@ def pushed_head_read_from_origin_cases(root, repository, _base, frozen_head):
 
     code, out, err = check_with_origin(f"{fix}\trefs/heads/{BRANCH}\n")
     check("pushed head: origin's branch at the round's commit while GitHub's head is still the frozen-head is "
-          "pushed: the message for merge-lane-2, and no suite run",
+          "pushed: the message for merge-lane, and no suite run",
           code == 0 and f"New head {fix}" in out and "Not pushed yet" not in out and runner_calls(root) == []
           and (root / "ls-remote-calls.txt").read_text() == f"-C . ls-remote origin refs/heads/{BRANCH}\n",
           out + err)
@@ -3357,7 +3357,7 @@ def pushed_head_read_from_origin_cases(root, repository, _base, frozen_head):
 
 
 def fix_later_cases(root, repository, base, frozen_head):
-    """merge-lane-2's fix-later findings, nits included, posted beside its blocking findings, ride in the fix-round;
+    """merge-lane's fix-later findings, nits included, posted beside its blocking findings, ride in the fix-round;
     its dropped findings do not."""
     nit = comment("nit.txt", " **fix-later, nit** nit.txt misspells the name.", line=20, comment_id=6)
     later = comment("later.txt", "**fix-later** later.txt reads the file twice.", line=5, comment_id=9)
@@ -3373,10 +3373,10 @@ def fix_later_cases(root, repository, base, frozen_head):
     reviews = [review(commit_id=frozen_head, body=moved_body),
                review(state="COMMENTED", commit_id=frozen_head, login="mac-claude", review_id=12, body="COMMENT")]
     routes = dict(routes_for(frozen_head, reviews, comments=lane_comments),
-                  **comments_route(12, [comment("other.txt", "**fix-later, nit** Not merge-lane-2's.",
+                  **comments_route(12, [comment("other.txt", "**fix-later, nit** Not merge-lane's.",
                                                 comment_id=8)]))
     code, out, err = run(root, repository, routes)
-    check("fix-later: the brief lists merge-lane-2's fix-later findings once each, the nit, a retired grade name's "
+    check("fix-later: the brief lists merge-lane's fix-later findings once each, the nit, a retired grade name's "
           "mark and one moved into the review body included, numbered on from the blocking findings, and the stated "
           "count of 2 still passes beside them",
           code == 0 and "Blocking findings (2)" in out
@@ -3387,17 +3387,17 @@ def fix_later_cases(root, repository, base, frozen_head):
           and f"6. moved.txt:3 ({URL}#pullrequestreview-11)\n**fix-later** moved.txt is outside the diff." in out
           and out.count("misspells the name") == 1
           and out.index("2. test.py (") < out.index("Fix-later findings to answer"), err + out)
-    check("fix-later: the brief leaves out merge-lane-2's dropped findings, the retired grade name's dropped mark "
+    check("fix-later: the brief leaves out merge-lane's dropped findings, the retired grade name's dropped mark "
           "included", "dropped.txt" not in out, out)
     check("fix-later: the brief leaves out a fix-later comment of another account's review",
-          "Not merge-lane-2's" not in out, out)
+          "Not merge-lane's" not in out, out)
     login_after = dict(routes, **{REVIEWS: {"stdout": lines([reviews[0], dict(reviews[1], user={"login": "zz-reviewer"})])}})
     code, after_out, err = run(root, repository, login_after)
-    check("fix-later: the brief leaves out a fix-later comment of an account whose login sorts after merge-lane-2's",
+    check("fix-later: the brief leaves out a fix-later comment of an account whose login sorts after merge-lane's",
           code == 0 and "Fix-later findings to answer in this round too (4)" in after_out
-          and "Not merge-lane-2's" not in after_out, err + after_out)
+          and "Not merge-lane's" not in after_out, err + after_out)
     check("fix-later: step 3 leaves only other reviews' findings and dropped ones out of the round",
-          "Findings of other reviews, and dropped findings, are not part of this round: merge-lane-2 sends the "
+          "Findings of other reviews, and dropped findings, are not part of this round: merge-lane sends the "
           "fix-later ones after the merge." in out, out)
     check("fix-later: step 2 says a nit needs no test",
           "with a test that fails without the fix; a nit needs no test." in out, out)
@@ -3440,7 +3440,7 @@ def fix_later_cases(root, repository, base, frozen_head):
         root, GOOD_ANSWERS + "3. Left for the follow-up: the name is spelt the same in another file.\n"))
     posts = [call for call in gh_calls(root) if "-f" in call]
     check("fix-later: a fix-later finding left for the follow-up passes and is not named as settled, so it stays in "
-          "merge-lane-2's follow-up after the merge",
+          "merge-lane's follow-up after the merge",
           code == 0 and "3 findings answered" in out and len(posts) == 1
           and "Settled findings' comment ids: 1 3.\n" in posts[0][3], err + out + json.dumps(posts))
     code, out, err = run(root, repository, pushed, "--check", "--answers", answers_file(
@@ -3532,7 +3532,7 @@ def replaces_cases(root, repository, base, frozen_head):
     code, out, err = run(root, repository, replaced_routes(
         frozen_head, REPLACED_SECOND_HEAD, comment_rounds, REPLACED_COMMENTS,
         replaced_author={"login": "ned-review-merge"}))
-    check("replaces: a replaced pull request merge-lane-2 opened, whose two rounds are COMMENT reviews that open "
+    check("replaces: a replaced pull request merge-lane opened, whose two rounds are COMMENT reviews that open "
           "with REQUEST_CHANGES, makes this first round the third, which asks for the advisor",
           code == 0 and out.count(ADVISOR_FIX_ROUND_INSTRUCTION) == 1, err + out)
     code, out, err = run(root, repository, replaced_routes(
@@ -3595,7 +3595,7 @@ def replaces_cases(root, repository, base, frozen_head):
           and "carried over" not in out, err + out)
 
     code, out, err = run(root, repository, replaced_routes(frozen_head, REPLACED_SECOND_HEAD, []))
-    check("replaces: a replaced pull request merge-lane-2 never reviewed adds no round and no finding",
+    check("replaces: a replaced pull request merge-lane never reviewed adds no round and no finding",
           code == 0 and ADVISOR_FIX_ROUND_INSTRUCTION not in out and "Blocking findings (2)" in out, err + out)
 
     routes = replaced_routes(frozen_head, REPLACED_SECOND_HEAD, [],
@@ -3643,7 +3643,7 @@ def replaces_cases(root, repository, base, frozen_head):
           "never covered it", code == 0 and "Blocking findings (4)" in out and "mid.py:8" in out
           and "old.py:30" in out, err + out)
     code, out, err = chain(middle_head, [])
-    check("replaces: A's open round is carried into C when merge-lane-2 never reviewed B",
+    check("replaces: A's open round is carried into C when merge-lane never reviewed B",
           code == 0 and "Blocking findings (3)" in out and "3. old.py:30" in out, err + out)
 
     def as_pull_request(number, routes, body):
@@ -3667,7 +3667,7 @@ def replaces_cases(root, repository, base, frozen_head):
                                                 REPLACED_COMMENTS), "Old.")
     code, out, err = run(root, repository, {**routes, **never_reviewed, **oldest})
     check("replaces: when D replaces C, C replaces B and B replaces A, A's open round is not carried into D "
-          "once C's first round was answered, though merge-lane-2 never reviewed B",
+          "once C's first round was answered, though merge-lane never reviewed B",
           code == 0 and "Blocking findings (2)" in out and "old.py" not in out, err + out)
 
     code, out, err = run(root, repository, replaced_routes(
@@ -3694,7 +3694,7 @@ def conflict_check_cases(root, repository, _base, frozen_head):
           code == 0 and "ANSWER: replace -- the fake's answer." in out
           and "Cut a new nn-topic-branch from current origin/main." in out
           and f"No fix-round runs: pull request {NUMBER} conflicts with main" in out
-          and "tell merge-lane-2 with SendMessage that this round stopped on a conflict with main" in out
+          and "tell merge-lane with SendMessage that this round stopped on a conflict with main" in out
           and f"Frozen-head: {frozen_head}" in out, err + out)
     check("conflict check: a replace answer prints none of the round's rules, dispatch or check command",
           "For the subagent" not in out and "For the author" not in out and "0. Make a local branch" not in out
@@ -3743,33 +3743,33 @@ def conflict_check_cases(root, repository, _base, frozen_head):
 
 def merge_lane_name_line_cases(root, repository, _base, frozen_head):
     """The brief and --check send the author's messages to the merge-lane the round's changes-requested review
-    names on the line the posting program writes after the count, and to merge-lane-2 when it names none."""
+    names on the line the posting program writes after the count, and to merge-lane when it names none."""
     lane_1_review = review(commit_id=frozen_head, body=(
-        "REQUEST_CHANGES\n\n**Blocking: 2**\n\n**Merge-lane: merge-lane-1**\n\nRound 1; merge-lane-2 merges."))
+        "REQUEST_CHANGES\n\n**Blocking: 2**\n\n**Merge-lane: merge-lane-1**\n\nRound 1; merge-lane merges."))
     routes = routes_for(frozen_head, [lane_1_review])
     code, out, err = run(root, repository, routes)
-    check("merge-lane name line: a merge-lane-1 review's brief sends every message to merge-lane-1",
-          code == 0 and "tell merge-lane-1 with SendMessage what failed" in out
-          and "send that message to merge-lane-1 with SendMessage" in out
-          and "tell merge-lane-1 with SendMessage what git printed" in out
-          and "merge-lane-2 with SendMessage" not in out and "to merge-lane-2" not in out, err + out)
-    check("merge-lane name line: the brief still says merge-lane-2 sends the fix-later findings after the merge",
-          "merge-lane-2 sends the fix-later ones after the merge" in out, out)
+    check("merge-lane name line: a reviewer-1 review's brief sends every message to reviewer-1",
+          code == 0 and "tell reviewer-1 with SendMessage what failed" in out
+          and "send that message to reviewer-1 with SendMessage" in out
+          and "tell reviewer-1 with SendMessage what git printed" in out
+          and "merge-lane with SendMessage" not in out and "to merge-lane with" not in out and "merge-lane-1" not in out, err + out)
+    check("merge-lane name line: the brief still says merge-lane sends the fix-later findings after the merge",
+          "merge-lane sends the fix-later ones after the merge" in out, out)
 
     answers = answers_file(root, GOOD_ANSWERS)
     code, out, err = run(root, repository, routes, "--check", "--answers", answers)
-    check("merge-lane name line: --check on a merge-lane-1 round prints the message for merge-lane-1",
-          code == 0 and "Send merge-lane-1 this message with SendMessage:" in out
-          and "merge-lane-2" not in out, err + out)
+    check("merge-lane name line: --check on a reviewer-1 round prints the message for reviewer-1",
+          code == 0 and "Send reviewer-1 this message with SendMessage:" in out
+          and "Send merge-lane " not in out and "merge-lane-1" not in out, err + out)
 
     for body in ["REQUEST_CHANGES\n\n**Blocking: 2**\n\nmerge-lane-1's review of round 1.",
                  "REQUEST_CHANGES\n\n**Blocking: 2**\n\nQuoted: **Merge-lane: merge-lane-1**",
                  "REQUEST_CHANGES\n\n**Blocking: 2**\n\n**Merge-lane: merge-lane-1** wrote this."]:
         code, out, err = run(root, repository, routes_for(frozen_head, [review(commit_id=frozen_head, body=body)]))
         check(f"merge-lane name line: a review with no name line where the posting program writes it is briefed, "
-              f"its messages sent to merge-lane-2: {body[34:70]!r}",
-              code == 0 and "send that message to merge-lane-2 with SendMessage" in out
-              and "merge-lane-1 with SendMessage" not in out, err + out)
+              f"its messages sent to merge-lane: {body[34:70]!r}",
+              code == 0 and "send that message to merge-lane with SendMessage" in out
+              and "reviewer-1 with SendMessage" not in out, err + out)
 
     program = load_program()
     lane_3_unmarked = review(commit_id=frozen_head, body=(
@@ -3782,7 +3782,7 @@ def merge_lane_name_line_cases(root, repository, _base, frozen_head):
         refusal = str(refused)
     check("merge-lane name line: a refusal about a review's findings, such as a replaced pull request's carried "
           "review, tells the author to ask the merge-lane that review names",
-          "Ask merge-lane-3 with SendMessage which findings block" in refusal
+          "Ask reviewer-2 with SendMessage which findings block" in refusal
           and "merge-lane-2" not in refusal, refusal)
 
 

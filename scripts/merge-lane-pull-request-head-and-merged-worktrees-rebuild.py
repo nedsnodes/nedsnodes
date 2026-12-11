@@ -151,7 +151,7 @@ def main(argv=None):
     except HeadConflictsWithMain as conflict:
         print(f"PR {number}: worktrees not rebuilt: head {arguments.head_commit[:8]} conflicts "
               f"with main {arguments.main_commit[:8]} in: {conflict}\n"
-              f"The pull request's author clears a conflict with main, not merge-lane-2 and "
+              f"The pull request's author clears a conflict with main, not merge-lane and "
               f"not the user.\n"
               f"Confirm it from {checkout}, which holds the nn-head-commit:\n"
               f"cd {checkout} && python3 scripts/branch-conflict-check.py --head {head_full} "

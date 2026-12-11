@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Save the follow-up request block of a merge-lane-2 message, and hand the agent the follow-up brief.
+"""Save the follow-up request block of a merge-lane message, and hand the agent the follow-up brief.
 
 A UserPromptSubmit hook. It acts only on a prompt holding a cross-session message whose tag names
-from-name="merge-lane-2" and whose body holds the line "#follow_up_request pull request <number>"
+from-name="merge-lane" or from-name="merge-lane-2" and whose body holds the line "#follow_up_request pull request <number>"
 followed by numbered findings, one to a line. For each such block it saves the block word for word
 with save_follow_up_request_and_clear_answers_when_its_findings_changed() of the program at FOLLOW_UP_PROGRAM_PATH, which owns the file's
 place in the git common directory, and hands the agent, as additionalContext, the brief
-build_follow_up_request_forked_subagent_brief() of that program writes. A merge-lane-2 message with a line
+build_follow_up_request_forked_subagent_brief() of that program writes. A merge-lane message with a line
 that starts with "#follow_up_request" but is not that line gets the unreadable-block text below. Any other
-prompt, including that line outside a merge-lane-2 message, gets no output and exit 0.
+prompt, including that line outside a merge-lane message, gets no output and exit 0.
 
-The hook never blocks the prompt, so merge-lane-2's message always reaches the agent. When a block
+The hook never blocks the prompt, so merge-lane's message always reaches the agent. When a block
 cannot be read or saved, the additionalContext says so instead, and says what to do; the hook still
 exits 0, because only additionalContext reaches the agent. A fault before a message is read, such
 as a payload that is not JSON, goes to stderr with exit 1, which Claude Code shows the user.
@@ -26,27 +26,28 @@ HOOK = Path(__file__).stem
 REQUEST_LINE_START = "#follow_up_request"
 MERGE_LANE_2_MESSAGE_PATTERN = re.compile(
     r"<cross-session-message\b(?P<attributes>[^>]*)>(?P<body>.*?)</cross-session-message>", re.DOTALL)
-# A claude.ai rename of merge-lane-2 changes the from-name its messages carry, and this hook then saves
-# nothing; it cannot read the stored name instead, because it also runs on the Mac and the name is stored on ned-box.
-MERGE_LANE_2_SENDER_PATTERN = re.compile(r"\bfrom-name=\"merge-lane-2\"")
+# Its messages carry its claude.ai name, merge-lane, or the agent-seat's name, merge-lane-2, when a session
+# carries no claude.ai name of its own. This hook cannot read the stored name instead, because it also runs on
+# the Mac and the name is stored on ned-box.
+MERGE_LANE_2_SENDER_PATTERN = re.compile(r"\bfrom-name=\"merge-lane(?:-2)?\"")
 FOLLOW_UP_PROGRAM_PATH = (Path(__file__).resolve().parents[2] / "scripts"
                          / "pull-request-follow-up-request-after-merge-finding-answers-and-next-step.py")
 # Each text this hook hands an agent follows
 # docs/nedsnodes-wiki/nedsnodes-how-to-write-a-tool-message-to-agent-such-as-a-hook-refusal-or-script-error.md.
 FOLLOW_UP_BRIEF_OPENING_LINE = "[rule pull-request-follow-up-request-brief-handed-to-author] "
 UNREADABLE_BLOCK_LINES = (
-    FOLLOW_UP_BRIEF_OPENING_LINE + HOOK + ": merge-lane-2's message above holds a #follow_up_request block that the hook could not "
+    FOLLOW_UP_BRIEF_OPENING_LINE + HOOK + ": merge-lane's message above holds a #follow_up_request block that the hook could not "
     "read, so nothing was saved, and no follow-up brief is given.\n"
-    "Tell merge-lane-2 with SendMessage that its #follow_up_request block could not be read because "
+    "Tell merge-lane with SendMessage that its #follow_up_request block could not be read because "
     "{problem}, and ask it to send the block again.")
 NOT_SAVED_LINES = (
-    HOOK + ": merge-lane-2's message above holds a #follow_up_request block, but the hook could not "
+    HOOK + ": merge-lane's message above holds a #follow_up_request block, but the hook could not "
     "save the block, so the follow-up program cannot track the "
     "findings: {error}\n"
-    "Follow up the findings in merge-lane-2's message yourself now, as CLAUDE.md says: open a pull "
-    "request for each you take on, and tell merge-lane-2 with SendMessage the reason for each you "
+    "Follow up the findings in merge-lane's message yourself now, as CLAUDE.md says: open a pull "
+    "request for each you take on, and tell merge-lane with SendMessage the reason for each you "
     "leave out.\n"
-    "Tell the user, in one sentence: the follow-up request hook could not save merge-lane-2's "
+    "Tell the user, in one sentence: the follow-up request hook could not save merge-lane's "
     "findings, because of the error above, so you are following them up without the brief.\n"
     "If you are a subagent, pass that sentence to the agent that dispatched you instead.")
 

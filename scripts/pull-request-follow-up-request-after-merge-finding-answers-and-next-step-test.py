@@ -292,7 +292,7 @@ def test_help():
 
 
 def test_block_parsing():
-    message = ("PR 1964 merged.\n" + BLOCK + "— merge-lane-2 on ned-box\n")
+    message = ("PR 1964 merged.\n" + BLOCK + "— merge-lane on ned-box\n")
     [request] = program.parse_follow_up_request_blocks_from_message_text(message)
     check("a block ends at the first line that is not a numbered finding",
           request.number == NUMBER and request.text == BLOCK and request.finding_count == 2, request.text)
@@ -320,8 +320,8 @@ def test_block_parsing():
         check("a block numbered 1) is refused, showing the 1. form", "numbered `1.`, `2.`, `3.`" in str(error), str(error))
     else:
         check("a block numbered 1) is refused, showing the 1. form", False)
-    variant = "#follow_up_request PR 2369: open a pull request that fixes these, or tell merge-lane-2 why not."
-    for label, text in (("written as merge-lane-2 wrote it for pull request 2369", "1. a\n2. b\n" + variant + "\n"),
+    variant = "#follow_up_request PR 2369: open a pull request that fixes these, or tell merge-lane why not."
+    for label, text in (("written as merge-lane wrote it for pull request 2369", "1. a\n2. b\n" + variant + "\n"),
                         ("with a trailing colon", f"#follow_up_request pull request {NUMBER}:\n1. a\n")):
         try:
             program.parse_follow_up_request_blocks_from_message_text(text)
@@ -372,10 +372,10 @@ def test_no_saved_block():
             code, out, err = case.run(case.repository, *arguments)
             check(f"{arguments[0]} with no saved block refuses with exit 1, handing the agent the sentence for the user",
                   code == 1 and out == "" and err.startswith(
-                      f"REFUSED: No follow-up request from merge-lane-2 is saved for pull request {NUMBER}")
+                      f"REFUSED: No follow-up request from merge-lane is saved for pull request {NUMBER}")
                   and err.endswith("\nIf the message has that line, the hook did not save the block: follow up the "
                                    "message's findings by hand, as CLAUDE.md says, and pass this sentence to the user "
-                                   "word for word: \"The follow-up request hook did not save merge-lane-2's findings "
+                                   "word for word: \"The follow-up request hook did not save merge-lane's findings "
                                    f"for {FOLLOWED_UP}." + SUBAGENT_END), err)
         check("start with no saved block records nothing", case.topic_branches() is None)
         code, out, err = case.run(case.repository, "remove-topic-branches-and-worktrees")
@@ -508,7 +508,7 @@ def test_open_refusals():
         check("open refuses finding 0", code == 1 and "so there is no finding 0, and" in err, err)
         code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "1,3")
         check("open refuses a finding that does not exist",
-              code == 1 and "merge-lane-2 sent 2 findings for pull request 1964, numbered 1 to 2, so there "
+              code == 1 and "merge-lane sent 2 findings for pull request 1964, numbered 1 to 2, so there "
                             "is no finding 3, and open-pull-request pushed nothing." in err, err)
         code, out, err = case.run(worktree, "open-pull-request", "--handled-finding-numbers", "1")
         check("open refuses when the title and description file is missing",
@@ -656,7 +656,7 @@ def test_build_pull_request_description_ending_with_follow_up_request_line():
     closed = "Answers it.\n\n#follow_up_request# pull request 1964\n#no_defect_fixed#\n"
     check("a description already holding the follow-up request line with the hashtag's closing # is kept as written",
           program.build_pull_request_description_ending_with_follow_up_request_line(closed, 1964) == closed)
-    naming_inline = "From merge-lane-2's `#follow_up_request pull request 1964`.\n\n#no_defect_fixed"
+    naming_inline = "From merge-lane's `#follow_up_request pull request 1964`.\n\n#no_defect_fixed"
     check("a description naming the request only inside a sentence gets the line at its end",
           program.build_pull_request_description_ending_with_follow_up_request_line(naming_inline, 1964)
           == naming_inline + "\n\n#follow_up_request pull request 1964\n")
@@ -1515,7 +1515,7 @@ def test_open_names_the_link_when_the_records_cannot_be_read_again_or_written():
             ("the saved request emptied", program.SAVED_FINDINGS_FILE_NAME_FORMAT, ": > {}",
              "the saved follow-up request {}"),
             ("the saved request removed", program.SAVED_FINDINGS_FILE_NAME_FORMAT, "rm {}",
-             "No follow-up request from merge-lane-2 is saved for pull request 1964: {} does not exist."),
+             "No follow-up request from merge-lane is saved for pull request 1964: {} does not exist."),
             ("the answers file emptied", program.FINDING_ANSWERS_FILE_NAME_FORMAT, ": > {}", "could not read {}"),
             ("the answers file made read-only", program.FINDING_ANSWERS_FILE_NAME_FORMAT, "chmod 400 {}",
              "could not write {}")):
@@ -1638,8 +1638,8 @@ def test_leave_out_and_finish():
         code, out, err = case.run(worktree, "finish-and-print-merge-lane-2-message")
         check("finish passes and prints the message for merge-lane-2",
               code == 0 and out == "Every finding of pull request 1964's follow-up request has an answer.\n"
-                                   "Send merge-lane-2 this message with SendMessage:\n\n"
-                                   "Follow-ups on pull request 1964, answering merge-lane-2's #follow_up_request "
+                                   "Send merge-lane this message with SendMessage:\n\n"
+                                   "Follow-ups on pull request 1964, answering merge-lane's #follow_up_request "
                                    "pull request 1964:\n"
                                    "1. Left out: already fixed on main\n"
                                    "2. Left out: a guard nothing calls for\n", out + err)
@@ -2052,7 +2052,7 @@ def test_next_step():
         check("next-step with every finding answered prints the finish step",
               code == 0 and out == "Next: every finding has an answer.\n"
                                    f"Run: python3 {program.PROGRAM} {NUMBER} finish-and-print-merge-lane-2-message\n"
-                                   "Send the message it prints to merge-lane-2 with SendMessage.\n", out + err)
+                                   "Send the message it prints to merge-lane with SendMessage.\n", out + err)
         code, out, err = case.run(worktree, "finish-and-print-merge-lane-2-message")
         check("finish records the follow-up finished", code == 0 and case.answers().get("finished") is True,
               str(case.answers()))
@@ -2159,7 +2159,7 @@ def test_waiting_for_user_ruling():
         check("next-step with a waiting finding and every other answered prints the finish step",
               code == 0 and out.startswith("Next: every finding has an answer.\n"), out + err)
         code, out, err = case.run(worktree, "finish-and-print-merge-lane-2-message")
-        check("finish accepts a waiting finding and lists it as still open, saying merge-lane-2 will hear again",
+        check("finish accepts a waiting finding and lists it as still open, saying merge-lane will hear again",
               code == 0 and out.endswith("pull request 1964:\n1. Left out: fixed\n2. Still open, waiting for the "
                                          "user's decision: it would change the hard-wrap rule\n"
                                          "You will get a new message on each still-open finding once the user has "
@@ -2362,7 +2362,7 @@ def test_print_block():
          merge_lane_comment(11, 1, "Thanks, fixed.", in_reply_to_id=10),
          merge_lane_comment(12, 2, "An unmarked remark of another account's review."),
          merge_lane_comment(13, 1, "**fix-later** File it.", line=None, original_line=9)])
-    check(f"{PRINT_BLOCK} reads only merge-lane-2's reviews, leaves out replies, and gives an outdated "
+    check(f"{PRINT_BLOCK} reads only merge-lane's reviews, leaves out replies, and gives an outdated "
           "comment its original line",
           code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
                                                "1. fix-later: `scripts/thing.py:3`: Rename it.\n"
@@ -2372,10 +2372,10 @@ def test_print_block():
           code == 0 and out == "" and err == "", out + err)
     code, out, err = print_block([merge_lane_review(1, state="CHANGES_REQUESTED"), merge_lane_review(2, login="other")],
                                  [merge_lane_comment(10, 1, "**fix-later** Rename it.")])
-    check(f"{PRINT_BLOCK} refuses when merge-lane-2 has no approving review, saying when to run it again",
+    check(f"{PRINT_BLOCK} refuses when merge-lane has no approving review, saying when to run it again",
           code == 1 and out == "" and err == (
-              f"REFUSED: ned-review-merge, merge-lane-2's GitHub account, has no approving review of pull request "
-              f"{NUMBER}: merge-lane-2's review of pull request {NUMBER} is still running, or merge-lane-2 requested "
+              f"REFUSED: ned-review-merge, merge-lane's GitHub account, has no approving review of pull request "
+              f"{NUMBER}: merge-lane's review of pull request {NUMBER} is still running, or merge-lane requested "
               "changes and has not yet approved the author's fixes. No #follow_up_request block was printed.\n"
               f"After ned-review-merge posts an approving review of pull request {NUMBER}, run: "
               f"python3 {program.PROGRAM} {NUMBER} {PRINT_BLOCK}\n"), err)
@@ -2383,17 +2383,17 @@ def test_print_block():
                        .EVENT_STATES["COMMENT"], "body": "APPROVE\n\nThe review body."}
     code, out, err = print_block([merge_lane_review(1, **posted_approval)],
                                  [merge_lane_comment(10, 1, "**fix-later** Rename it.")], author="ned-review-merge")
-    check(f"{PRINT_BLOCK} reads merge-lane-2's approval posted as a COMMENT review on a pull request it opened",
+    check(f"{PRINT_BLOCK} reads merge-lane's approval posted as a COMMENT review on a pull request it opened",
           code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
                                                "1. fix-later: `scripts/thing.py:3`: Rename it.\n"), out + err)
     code, out, err = print_block([merge_lane_review(1, **posted_approval)],
                                  [merge_lane_comment(10, 1, "**fix-later** Rename it.")])
-    check(f"{PRINT_BLOCK} does not read merge-lane-2's only review, a COMMENT review opening with APPROVE, as an "
+    check(f"{PRINT_BLOCK} does not read merge-lane's only review, a COMMENT review opening with APPROVE, as an "
           "approval on a pull request another account opened",
           code == 1 and out == "" and "has no approving review" in err, out + err)
     code, out, err = print_block([merge_lane_review(1, state="COMMENTED", body="REQUEST_CHANGES\n\n**Blocking: 1**")],
                                  [merge_lane_comment(10, 1, "**fix-later** Rename it.")], author="ned-review-merge")
-    check(f"{PRINT_BLOCK} refuses when merge-lane-2's only COMMENT verdict requests changes",
+    check(f"{PRINT_BLOCK} refuses when merge-lane's only COMMENT verdict requests changes",
           code == 1 and out == "" and "has no approving review" in err, out + err)
     code, out, err = print_block([merge_lane_review(1, state="CHANGES_REQUESTED"),
                                   merge_lane_review(2, state="COMMENTED", body="APPROVE\n\nA comment.")],
@@ -2402,7 +2402,7 @@ def test_print_block():
           "as an approval on a pull request another account opened",
           code == 1 and out == "" and "has no approving review" in err, out + err)
     code, out, err = print_block([merge_lane_review(1)], [merge_lane_comment(10, 1, "Rename it.")])
-    check(f"{PRINT_BLOCK} refuses a merge-lane-2 comment with no mark, naming it, and says how to write the block "
+    check(f"{PRINT_BLOCK} refuses a merge-lane comment with no mark, naming it, and says how to write the block "
           "by hand",
           code == 1 and out == "" and "comment on scripts/thing.py:3 of pull request 1964 does not open with a "
                                       "category mark" in err
@@ -2427,12 +2427,12 @@ def test_print_block():
     del without_state["state"]
     code, out, err = print_block([without_state, merge_lane_review(1)],
                                  [merge_lane_comment(10, 1, "**fix-later** Rename it.")])
-    check(f"{PRINT_BLOCK} prints the block when a merge-lane-2 review has no state but another review approves",
+    check(f"{PRINT_BLOCK} prints the block when a merge-lane review has no state but another review approves",
           code == 0 and err == "" and out == (f"#follow_up_request pull request {NUMBER}\n"
                                                "1. fix-later: `scripts/thing.py:3`: Rename it.\n"), out + err)
     code, out, err = print_block([merge_lane_review(1, state="CHANGES_REQUESTED"), without_state],
                                  [merge_lane_comment(10, 1, "**fix-later** Rename it.")])
-    check(f"{PRINT_BLOCK} prints nothing and fails with exit 2 when a merge-lane-2 review has no state and no "
+    check(f"{PRINT_BLOCK} prints nothing and fails with exit 2 when a merge-lane review has no state and no "
           "readable review approves",
           code == 2 and out == "" and err.startswith("FAILED: GitHub returned a review by ned-review-merge without a "
                                                      "state, so its verdict cannot be read: "), out + err)
@@ -2988,7 +2988,7 @@ MERGED_BOX_LINK = f" (follow-up pull request {FOLLOWED_UP_LINK})"
 
 def tick_and_file(reviews, comments, issues=(), labels=("follow-up", "high-priority"), failing=(), create_output=None,
                   label_list_output=None, view_bodies=None, author="reboot-test"):
-    """Run TICK_AND_FILE in process for pull request NUMBER by reboot-test, gh answering with merge-lane-2's reviews
+    """Run TICK_AND_FILE in process for pull request NUMBER by reboot-test, gh answering with merge-lane's reviews
     and comments, the open fix-later findings issues as (number, title, body), and labels; each gh call whose first
     two words are in failing fails. gh issue view gives an issue's body as the last gh issue edit wrote it, or as listed;
     view_bodies maps an issue number to the bodies its views give first, in turn. Return (exit code, stdout, stderr,
@@ -3066,7 +3066,7 @@ def test_tick_and_file():
           "with the issue's link after it",
           code == 0 and create[:7] == ["issue", "create", "--repo", "nedsnodes/nedsnodes", "--title",
                                        f"Follow-ups of PR {NUMBER}", "--label"] and create[7] == "follow-up"
-          and f"merge-lane-2 merged {FOLLOWED_UP_LINK}, by reboot-test." in body
+          and f"merge-lane merged {FOLLOWED_UP_LINK}, by reboot-test." in body
           and body.endswith("\n\n- [ ] 1. fix-later: `scripts/thing.py:3`: Rename it.\n"
                             "- [ ] 2. fix-later: `scripts/thing.py:4`: Spell it right.\n")
           and "never happens" not in body
@@ -3166,7 +3166,7 @@ def test_tick_and_file():
     body = create[create.index("--body") + 1] if "--body" in create else ""
     check(f"{TICK_AND_FILE} given the author not-named, as a merge-queue line with no author has, leaves the author "
           "clause out of the issue",
-          code == 0 and body.startswith(f"merge-lane-2 merged {FOLLOWED_UP_LINK}. Each box"), body)
+          code == 0 and body.startswith(f"merge-lane merged {FOLLOWED_UP_LINK}. Each box"), body)
 
     code, out, err, calls = tick_and_file([merge_lane_review(1, state="CHANGES_REQUESTED")], findings,
                                           issues=[(71, "Follow-ups of PR 1901", issue_body(*done))])

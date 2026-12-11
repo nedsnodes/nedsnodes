@@ -32,7 +32,7 @@ one JSON object, by finding id: {"answer": "SAME", "record": <the row>,
 "possible_regression": <whether the row is fixed>} or {"answer": "NEW", "record_id":
 <the row already added from it, or null>}.
 
-add, run once merge-lane-2's grades are accepted, adds each finding no row holds as a row
+add, run once merge-lane's grades are accepted, adds each finding no row holds as a row
 in state new holding the finding, its four labelled lines and its grade, a does-not-hold
 reason as its decision; when a row already cites the same path and line text, it appends
 one JSON line to the possible-miss log, by default

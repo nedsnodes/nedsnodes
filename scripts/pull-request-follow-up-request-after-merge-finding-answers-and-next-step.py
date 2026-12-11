@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the mechanical steps of following up the non-blocking findings merge-lane-2 sends after merging a pull request.
+"""Do the mechanical steps of following up the non-blocking findings merge-lane sends after merging a pull request.
 
 Usage:
   PROGRAM <number> next-step
@@ -14,7 +14,7 @@ Usage:
   PROGRAM <number> print-follow-up-request-block-from-merge-lane-2-reviews
   PROGRAM <number> tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue --author-agent-seat <agent-seat>
 
-merge-lane-2 ends a merge message that asks for follow-ups with the line
+merge-lane ends a merge message that asks for follow-ups with the line
 "#follow_up_request pull request <number>", then each non-blocking finding on a
 numbered line of its own, "1. ", "2. " and so on, which
 tick-boxes-the-merged-pull-request-follows-up-close-done-issues-and-file-its-fix-later-findings-issue prints for it, with
@@ -38,7 +38,7 @@ and description, and run open-pull-request; the findings with
 no answer, each with the user's decision when reopen-waiting-finding-with-user-ruling recorded one, to judge each against
 origin/main and either run record-finding-leave-out-reason or record-finding-as-waiting-for-user-ruling, or group it
 into a topic and run start-topic-branch; and, every finding answered, finish-and-print-merge-lane-2-message and
-the message to merge-lane-2. Done lists each finding waiting for the user's decision, with the commands the author
+the message to merge-lane. Done lists each finding waiting for the user's decision, with the commands the author
 runs once the user has answered. The judging and the change stay with the subagent.
 
 start-topic-branch, in the subagent's worktree: git fetch origin; refuse a finding that does not exist or already has
@@ -124,7 +124,7 @@ instead.
 
 finish-and-print-merge-lane-2-message: refuse, naming each finding without an answer, until every finding has
 one; then record the follow-up finished, for next-step, and print the message
-for merge-lane-2, which lists each waiting finding as still open, and which the subagent sends with SendMessage,
+for merge-lane, which lists each waiting finding as still open, and which the subagent sends with SendMessage,
 since a program cannot.
 
 remove-topic-branches-and-worktrees, in the author's checkout once the subagent has ended: remove each
@@ -149,7 +149,7 @@ missing it is made with gh label create first. An open issue already titled for 
 failed past the filing, is not filed again; its link is printed.
 
 print-follow-up-request-block-from-merge-lane-2-reviews, which also gives the reviewer brief its block: read every
-review of the pull request that merge-lane-2's GitHub account posted, with its inline comments, replies left out, and
+review of the pull request that merge-lane's GitHub account posted, with its inline comments, replies left out, and
 the comments the posting program, POSTING_PROGRAM_FILE_NAME, moved into its body; read each comment's category by the
 mark that program opened it with, a mark of a retired grade name read as the grade it maps to; then print the
 request line and one numbered line for each fix-later finding, "<n>. fix-later: `<path>:<line>`: <text>", its text
@@ -158,9 +158,9 @@ names as settled, a record matching the fix-round program's ROUND_RECORD_SETTLED
 pull request or one it replaces, among the records that program's round_records_in_force() keeps, is left out once its category mark is read: that program's --check names there
 only the findings a fix-round fixed, moved or showed do not hold. A dropped finding, a comment opening with the posting program's DROPPED_MARK, is asked of no one, so it is not printed. A finding a later review restates, with the same category, path and text, is printed once; the text is compared without its "(Codex finding <id>)" mark, since a Codex finding's id changes when its line range does. Before printing,
 the block is parsed back with parse_follow_up_request_blocks_from_message_text(), as the hook parses it, and must
-read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane-2 has no approving
-review of the pull request, and when one of merge-lane-2's comments opens with no mark, as a review posted before
-the posting program wrote category marks does. The findings of merge-lane-2's reviews of each pull request this one
+read back as the same lines. With no such finding it prints nothing. It refuses when merge-lane has no approving
+review of the pull request, and when one of merge-lane's comments opens with no mark, as a review posted before
+the posting program wrote category marks does. The findings of merge-lane's reviews of each pull request this one
 replaces, by its description's #replaces lines followed as REPLACES_READER_FILE_NAME reads them, come first, oldest
 pull request first, read the same way but with no approving review needed; a #replaces line that reader cannot
 follow is refused.
@@ -169,7 +169,7 @@ A block that differs from the saved one is a new request: saving it removes
 the answers file, with its started findings and its finished mark, but keeps the topic branch records,
 which remove-topic-branches-and-worktrees still needs.
 
-Not handled: whether a pull request handles its findings, which merge-lane-2
+Not handled: whether a pull request handles its findings, which merge-lane
 judges; two subagents following up one pull request at once, or a subcommand run at the same moment as another one, or
 as a new request is saved, whose records can overwrite each other; a finding that spans more than one line, which the
 hook does not save; the branch the agent harness made the worktree on, which
@@ -232,7 +232,7 @@ REPLACES_READER_FILE_NAME = "pull_request_description_replaces_line_replaced_pul
 FOLLOW_UP_REQUEST_LINE_START = "#follow_up_request"
 FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH = ("nn-systems/general-tools/pull-request-follow-up-request-from-merge-lane-2-message-save-and-"
                   "forked-subagent-brief-hand-over-user-prompt-submit-hook.py")
-MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR = "the SendMessage message in which merge-lane-2 tells the pull request's author that the pull request merged"
+MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR = "the SendMessage message in which merge-lane tells the pull request's author that the pull request merged"
 FOLLOW_UP_REQUEST_LINE_PATTERN = re.compile(r"^#follow_up_request#? pull request (\d+)[ \t]*$")
 FINDING_LINE_PATTERN = re.compile(r"^(\d+)\.\s+(\S.*)$")
 ASCII_LINE_END_PATTERN = re.compile(r"\r\n|\r|\n")
@@ -337,7 +337,7 @@ def build_follow_up_request_forked_subagent_brief(request):
     """The brief the hook hands the author for request."""
     number = request.number
     return "\n".join([
-        f"merge-lane-2 merged pull request {number} and sent {request.finding_count} non-blocking "
+        f"merge-lane merged pull request {number} and sent {request.finding_count} non-blocking "
         "findings to follow up now:",
         "",
         *request.lines,
@@ -378,7 +378,7 @@ def parse_follow_up_request_blocks_from_message_text(text):
     A block ends at the first line after its request line that is not a numbered finding. Raises
     ValueError, naming the pull request, for a block whose findings are not numbered 1, 2, 3 and so
     on, or that has none; and, quoting the line, for a line that starts with #follow_up_request but is
-    not the request line, since merge-lane-2 writes the block by hand and a variant would otherwise be
+    not the request line, since merge-lane writes the block by hand and a variant would otherwise be
     skipped without a word."""
     # Not str.splitlines(): a finding may quote U+0085, U+2028 or U+2029, which it would treat as line ends.
     lines = ASCII_LINE_END_PATTERN.split(text)
@@ -525,14 +525,14 @@ def saved_follow_up_request(states, number):
     saved = state_file(states, SAVED_FINDINGS_FILE_NAME_FORMAT, number)
     text = read_text_if_present(saved)
     if text is None:
-        raise Refused(f"No follow-up request from merge-lane-2 is saved for pull request {number}: "
+        raise Refused(f"No follow-up request from merge-lane is saved for pull request {number}: "
                       f"{saved} does not exist.\n"
-                      "If merge-lane-2's message for that pull request has no line "
+                      "If merge-lane's message for that pull request has no line "
                       f"\"#follow_up_request pull request {number}\", this program does not handle it: "
                       "follow up the message's findings by hand, as CLAUDE.md says.\n"
                       "If the message has that line, the hook did not save the block: follow up the "
                       "message's findings by hand, as CLAUDE.md says, and "
-                      + pass_on_to_the_user("The follow-up request hook did not save merge-lane-2's findings for "
+                      + pass_on_to_the_user("The follow-up request hook did not save merge-lane's findings for "
                                             f"{build_followed_up_pull_request_citation_with_title_and_link(number)}.", "pass")
                       + f"\n{SUBAGENT_LINE}")
     try:
@@ -585,7 +585,7 @@ def still_unanswered_text(number, request, answers):
 def refuse_unknown_or_answered(number, request, answers, findings, not_done, answered_instruction):
     unknown = [finding for finding in findings if not 1 <= finding <= request.finding_count]
     if unknown:
-        raise Refused(f"merge-lane-2 sent {request.finding_count} findings for pull request {number}, "
+        raise Refused(f"merge-lane sent {request.finding_count} findings for pull request {number}, "
                       f"numbered 1 to {request.finding_count}, so there "
                       f"{'is no' if len(unknown) == 1 else 'are no'} {findings_text(unknown)}, and {not_done}.\n"
                       f"Run the same command again with finding numbers from 1 to {request.finding_count}.")
@@ -1038,7 +1038,7 @@ def record_finding_declined_but_still_wanted(number, finding, reason):
         raise Refused(f"No open issue is titled \"{FIX_LATER_FINDINGS_ISSUE_TITLE_FORMAT.format(number=number)}\", so the reason "
                       f"has no fix-later findings issue to go on, and nothing was recorded for finding {finding}.\n"
                       f"Run {command(number, LEAVE_OUT_ARGUMENTS.replace('<n>', str(finding)))} with a reason that starts "
-                      "\"Declined in this follow-up but still wanted:\", so that merge-lane-2 reads it in the message "
+                      "\"Declined in this follow-up but still wanted:\", so that merge-lane reads it in the message "
                       "finish-and-print-merge-lane-2-message prints.")
     issue, _body = found
     gh(["issue", "comment", str(issue), "--repo", REPOSITORY, "--body",
@@ -1118,9 +1118,9 @@ def finish_and_print_merge_lane_2_message(number):
     write_json(answers_file, record)
     print("\n".join([
         f"Every finding of pull request {number}'s follow-up request has an answer.",
-        "Send merge-lane-2 this message with SendMessage:",
+        "Send merge-lane this message with SendMessage:",
         "",
-        f"Follow-ups on pull request {number}, answering merge-lane-2's #follow_up_request pull request "
+        f"Follow-ups on pull request {number}, answering merge-lane's #follow_up_request pull request "
         f"{number}:",
         *(f"{index}. {answer_text(answers[str(index)])}" for index in range(1, request.finding_count + 1)),
         *(["You will get a new message on each still-open finding once the user has decided."]
@@ -1196,7 +1196,7 @@ def next_step(number):
         return
     print("Next: every finding has an answer.\n"
           f"Run: {command(number, 'finish-and-print-merge-lane-2-message')}\n"
-          "Send the message it prints to merge-lane-2 with SendMessage.")
+          "Send the message it prints to merge-lane with SendMessage.")
 
 
 def remove_topic_branches_and_worktrees(number):
@@ -1226,7 +1226,7 @@ def remove_topic_branches_and_worktrees(number):
                             "so remove-topic-branches-and-worktrees left it.",
                             "If anyone may still be using the worktree, leave it, and pass") + "\n"
                         f"Otherwise list its changed or untracked files with git -C {path} status "
-                        "--short, read them, copy out any that is work to keep, and tell merge-lane-2 "
+                        "--short, read them, copy out any that is work to keep, and tell merge-lane "
                         "about it with SendMessage.\n"
                         f"Then run: git worktree remove --force --force {path}\n"
                         "If you are a subagent, pass any sentence for the user to the agent that "
@@ -1237,7 +1237,7 @@ def remove_topic_branches_and_worktrees(number):
                 left.append(f"Worktree {path} holds changed or untracked files, so remove-topic-branches-and-worktrees left it and "
                             f"the topic branches recorded with it:\n{changed}\n"
                             "Read them, copy out of the worktree any file that is work to keep, such as a "
-                            "change the subagent did not push, and tell merge-lane-2 about it with "
+                            "change the subagent did not push, and tell merge-lane about it with "
                             "SendMessage.\n"
                             f"Then run: git worktree remove --force {path}")
             else:
@@ -1257,7 +1257,7 @@ def remove_topic_branches_and_worktrees(number):
             left.append(f"Branch {branch} holds commits on no branch of origin, so remove-topic-branches-and-worktrees left it:\n"
                         f"{commits}\n"
                         f"Read them with git log -p {branch} --not --remotes=origin, copy out any that is work to keep, "
-                        "and tell merge-lane-2 about it with SendMessage.\n"
+                        "and tell merge-lane about it with SendMessage.\n"
                         f"Then run: git branch -D {branch}")
             continue
         git(main_worktree, ["branch", "-D", branch])
@@ -1285,7 +1285,7 @@ def gh_api_pages(path):
 
 
 def merge_lane_2_reviews_and_their_comments(number, posting, account):
-    """merge-lane-2's reviews of the pull request, and their comments, each marked with the pull request's number
+    """merge-lane's reviews of the pull request, and their comments, each marked with the pull request's number
     and its review's id."""
     try:
         reviews = sorted((review for review in gh_api_pages(f"pulls/{number}/reviews")
@@ -1334,9 +1334,9 @@ def replaced_pull_request_numbers(number, description):
 
 
 def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
-    """The #follow_up_request block's lines, the request line first, built from merge-lane-2's reviews of the pull
+    """The #follow_up_request block's lines, the request line first, built from merge-lane's reviews of the pull
     request, or an empty list when they hold no fix-later finding."""
-    # Loaded here, not at the top, so the hook, which loads this program for every merge-lane-2 message, does not load it.
+    # Loaded here, not at the top, so the hook, which loads this program for every merge-lane message, does not load it.
     posting = load_script_beside_this_one(POSTING_PROGRAM_FILE_NAME)
     account = posting.MERGE_LANE_ACCOUNT
     reviews, comments = merge_lane_2_reviews_and_their_comments(number, posting, account)
@@ -1354,8 +1354,8 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
     if "APPROVE" not in verdicts and unreadable:
         raise StepFailed(str(unreadable))
     if "APPROVE" not in verdicts:
-        raise Refused(f"{account}, merge-lane-2's GitHub account, has no approving review of pull request {number}: "
-                      f"merge-lane-2's review of pull request {number} is still running, or merge-lane-2 requested "
+        raise Refused(f"{account}, merge-lane's GitHub account, has no approving review of pull request {number}: "
+                      f"merge-lane's review of pull request {number} is still running, or merge-lane requested "
                       f"changes and has not yet approved the author's fixes. No "
                       f"{FOLLOW_UP_REQUEST_LINE_START} block was printed.\n"
                       f"After {account} posts an approving review of pull request {number}, run: "
@@ -1370,12 +1370,12 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
     for pull_request in {number, *(comment["pull_request"] for comment in replaced_comments)}:
         settled |= comment_ids_a_fix_round_settled(pull_request, posting.fix_round)
     write_block_by_hand = (
-        "If merge-lane-2's reviews of the pull request hold a fix-later finding, which a review may name by a retired grade, "
+        "If merge-lane's reviews of the pull request hold a fix-later finding, which a review may name by a retired grade, "
         f"fix-next, fix-in-maintenance or file-for-later, write the block by hand at the end of "
         f"{MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}: the line "
         f"{FOLLOW_UP_REQUEST_LINE_START} pull request {number}, then one line for each such finding, numbered "
         "from 1, such as: 1. fix-later: `<path>:<line>`: <the finding on one line>\n"
-        "If merge-lane-2's reviews hold no such finding, write no block.")
+        "If merge-lane's reviews hold no such finding, write no block.")
     def block_lines(choose):
         """The block's lines under one reading: at each comment that may restate an earlier finding or be a new one,
         choose(count, refusal) picks reading 0, new, or reading n, a restatement of the nth candidate."""
@@ -1537,7 +1537,7 @@ def follow_up_request_block_lines_from_merge_lane_2_reviews(number):
         read_back = str(error)
     if read_back != [lines]:
         raise StepFailed(f"the block built from {account}'s reviews does not read back as itself, so the hook "
-                         f"{FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH}, which saves the block from merge-lane-2's message for the author, would "
+                         f"{FOLLOW_UP_REQUEST_BLOCK_SAVE_HOOK_PATH}, which saves the block from merge-lane's message for the author, would "
                          f"save something else: the block reads back as {read_back!r}.\n"
                          f"The block was not printed; write it by hand at the end of {MERGE_LANE_2_MERGED_MESSAGE_TO_AUTHOR}.")
     return lines
@@ -1721,9 +1721,9 @@ def tick_boxes_the_merged_pull_request_follows_up_close_done_issues_and_file_its
         return
     fix_later_findings_issue_label_create_when_missing()
     body = "\n".join([
-        f"merge-lane-2 merged {merged}"
+        f"merge-lane merged {merged}"
         + ("" if author_agent_seat == MERGE_QUEUE_LINE_AUTHOR_NOT_NAMED else f", by {author_agent_seat}")
-        + ". Each box is a fix-later finding of merge-lane-2's "
+        + ". Each box is a fix-later finding of merge-lane's "
         f"reviews of it, numbered as the {FOLLOW_UP_REQUEST_LINE_START} block of its merge notice numbers it. "
         f"{PROGRAM} ticks a box when the author leaves its finding out, or when the pull request named at the end of "
         "its line merges, and closes this issue once every box is ticked.",
@@ -1757,7 +1757,7 @@ class ArgumentParserThatSaysWhatToDo(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = ArgumentParserThatSaysWhatToDo(
-        description="Do the mechanical steps of following up the non-blocking findings merge-lane-2 "
+        description="Do the mechanical steps of following up the non-blocking findings merge-lane "
                     "sent after merging a pull request.")
     parser.add_argument("number", metavar="<number>", type=int, help="the merged pull request's number")
     # Without prog, argparse builds it by wrapping the usage line, which can break it onto two lines.
@@ -1798,11 +1798,11 @@ def main(argv=None):
     reopen_parser.add_argument("finding", type=int)
     reopen_parser.add_argument("--user-ruling", required=True, help="the user's decision, in his words")
     subcommands.add_parser("finish-and-print-merge-lane-2-message", help="check every finding has an answer and print the message "
-                                          "for merge-lane-2")
+                                          "for merge-lane")
     subcommands.add_parser("remove-topic-branches-and-worktrees", help="in the author's checkout, once the subagent has ended: "
                                             "remove each recorded worktree and topic branch")
     subcommands.add_parser("print-follow-up-request-block-from-merge-lane-2-reviews",
-                           help="print the #follow_up_request block of the fix-later findings in merge-lane-2's "
+                           help="print the #follow_up_request block of the fix-later findings in merge-lane's "
                                 "reviews")
     tick_parser = subcommands.add_parser(
         TICK_BOXES_THE_MERGED_PULL_REQUEST_FOLLOWS_UP_CLOSE_DONE_ISSUES_AND_FILE_ITS_FIX_LATER_FINDINGS_ISSUE_SUBCOMMAND,

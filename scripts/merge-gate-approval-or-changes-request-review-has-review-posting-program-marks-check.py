@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does merge-lane-2's verdict review carry the marks the posting program writes?
+"""Does merge-lane's verdict review carry the marks the posting program writes?
 
 scripts/merge-gate.sh runs this on ned-review-merge's latest review whose state is APPROVED or
 CHANGES_REQUESTED. Standard input is one JSON object: "review", the review as GitHub's reviews

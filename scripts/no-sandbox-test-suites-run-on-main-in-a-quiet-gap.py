@@ -84,7 +84,7 @@ THE RECORD, one file per run whose runner ran in step 6:
 with each failing suite's log beside it as <HHMMSS>Z-<suite, / as __>.log.
 
 --record-follow-up-request-sent writes the time into the last run, once
-merge-lane-2 has sent the follow-up request for a failed or stopped run, and
+merge-lane has sent the follow-up request for a failed or stopped run, and
 writes it again over the old time when run again; it refuses, exit 2, when the
 last run passed or there is none, when the state file cannot be read or the
 lock file cannot be opened, or while a run holds the program's lock, since that run rewrites the

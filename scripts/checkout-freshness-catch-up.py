@@ -558,10 +558,10 @@ MERGES_FROM_MAIN_TEMPLATE = (
     "carries {count} merge commit(s) from main ({commits}). This project brings a branch up to "
     "date by rebasing it onto main, not by merging main into it. If the branch was never pushed, "
     "rebase it onto origin/main. If it was pushed, leave its history and tell the agent-seat "
-    "merge-lane-2, with SendMessage, which merge commits it carries. If a listed merge is a "
+    "merge-lane, with SendMessage, which merge commits it carries. If a listed merge is a "
     "fix-round's merge of origin/main into the frozen-head of the pull request this branch was "
     "cut from, it belongs to that pull request: leave it, rebase nothing, and do not tell "
-    "merge-lane-2 of it."
+    "merge-lane of it."
 )
 FROZEN_HEADS_RECORD_UNREADABLE_TEMPLATE = (
     "checkout-freshness: the fix-round frozen-heads record {record}, the list of frozen-heads a "
