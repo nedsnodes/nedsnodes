@@ -1868,8 +1868,14 @@ with tempfile.TemporaryDirectory() as scratch:
           '":slash_tmp"' not in profile_tables["darwin"]
           and '":tmpdir"' not in profile_tables["darwin"], profile_tables["darwin"])
     scratch_credential_directory_denial = f'"{home}/.config/nedsnodes"="deny"'
+    hidden_folders = codex_module.common.ned_box_hidden_folders_present()
+    check("the Linux profile denies /var/tmp and each other hidden folder that exists, and the macOS profile none",
+          (not Path("/var/tmp").is_dir() or "/var/tmp" in hidden_folders)
+          and all(f'"{folder}"="deny"' in profile_tables["linux"]
+                  and f'"{folder}"="deny"' not in profile_tables["darwin"] for folder in hidden_folders),
+          repr(profile_tables))
     check("the Linux profile denies each listed credential file that exists, by its exact path, and no "
-          "folder, absent listed file, unlisted credential-named file or name pattern",
+          "credential folder, absent listed file, unlisted credential-named file or name pattern",
           all(f'"{path}"="deny"' in profile_tables["linux"] for path in listed_present)
           and not any(denial in profile_tables["linux"] for denial in mac_directory_denials)
           and str(listed_absent) not in profile_tables["linux"]
