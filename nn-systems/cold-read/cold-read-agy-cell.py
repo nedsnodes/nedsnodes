@@ -105,7 +105,9 @@ both machines.
     credential directories and any path whose name matches a credential
     file name.
   - Linux: `bwrap` over the whole filesystem, with /dev/null mounted over
-    each of ned-box's credential files that exists, except agy's own login.
+    each of ned-box's credential files that exists, except agy's own login,
+    and an empty folder over each of FOLDERS_HIDDEN_ON_NED_BOX, such as /mnt,
+    where the backup keeps copies of those files.
 Neither sandbox cuts the network, so agy's own web tool still fetches the
 pages a document links to, which the reviewer reads (user-ruled 2026-09-29,
 items 3 and 5 of the walk what-a-cold-read-reviewer-may-read-2026-09-28;
@@ -302,6 +304,9 @@ def credential_sandbox_prefix(platform: str = sys.platform, *,
     if writable_paths is not None:
         # --ro-bind mounts / nodev, which leaves /dev/null and /dev/urandom unusable.
         prefix += ["--dev", "/dev"]
+    for folder in common.ned_box_hidden_folders_present():
+        prefix += ["--tmpfs", folder]
+    if writable_paths is not None:
         for path, _directory in writable_paths:
             prefix += ["--bind", str(path), str(path)]
     if not network:

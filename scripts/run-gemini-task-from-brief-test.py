@@ -14,6 +14,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -341,16 +342,18 @@ class GeminiTaskTests(unittest.TestCase):
     def test_sandbox_arguments_and_credential_denial_order(self):
         common = runner.agy_cell.common
         with patch.object(common, "ned_box_credential_and_login_files_present",
-                          return_value=["/credentials/key", "/codex/auth.json"]) as listed:
+                          return_value=["/credentials/key", "/codex/auth.json"]) as listed, \
+                patch.object(common, "ned_box_hidden_folders_present", return_value=["/mnt", "/var/tmp"]):
             prefix = runner.agy_cell.credential_sandbox_prefix("linux", writable_paths=[
                 (self.report, False), (self.base, True)], network=False)
-            self.assertEqual(prefix, ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--bind", str(self.report),
+            self.assertEqual(prefix, ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev",
+                                     "--tmpfs", "/mnt", "--tmpfs", "/var/tmp", "--bind", str(self.report),
                                      str(self.report), "--bind", str(self.base), str(self.base),
                                      "--unshare-net", "--ro-bind", "/dev/null", "/credentials/key",
                                      "--ro-bind", "/dev/null", "/codex/auth.json"])
             listed.assert_called_with(except_program="agy")
             legacy = runner.agy_cell.credential_sandbox_prefix("linux")
-            self.assertEqual(legacy[:4], ["bwrap", "--dev-bind", "/", "/"])
+            self.assertEqual(legacy[:8], ["bwrap", "--dev-bind", "/", "/", "--tmpfs", "/mnt", "--tmpfs", "/var/tmp"])
             self.assertNotIn("--unshare-net", legacy)
         prefix = runner.agy_cell.credential_sandbox_prefix("darwin", writable_paths=[
             (Path('/report"file'), False), (Path("/data"), True)], network=False)
@@ -361,6 +364,20 @@ class GeminiTaskTests(unittest.TestCase):
         self.assertIn('(deny file-read* file-write*', prefix[2])
         self.assertEqual(runner.agy_cell.credential_sandbox_prefix("darwin"),
                          ["sandbox-exec", "-p", runner.agy_cell.sandbox_exec_profile()])
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("bwrap"), "needs Linux and bwrap")
+    def test_real_sandbox_hides_a_file_in_var_tmp(self):
+        with tempfile.NamedTemporaryFile("w", dir="/var/tmp", suffix="-sandbox-canary") as canary:
+            canary.write("canary")
+            canary.flush()
+            self.assertEqual(subprocess.run(["cat", canary.name], capture_output=True, text=True).stdout, "canary")
+            for writable_paths in (None, [(self.base, True)]):
+                prefix = runner.agy_cell.credential_sandbox_prefix("linux", writable_paths=writable_paths)
+                inside = subprocess.run([*prefix, "sh", "-c", f"cat {self.brief} && echo started && cat {canary.name}"],
+                                        capture_output=True, text=True)
+                self.assertIn("started", inside.stdout, inside.stderr)
+                self.assertNotIn("canary", inside.stdout)
+                self.assertIn("No such file", inside.stderr)
 
 
 if __name__ == "__main__":

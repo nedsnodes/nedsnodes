@@ -10,7 +10,8 @@ Reads use the cold-read agy sandbox: the filesystem, including log-store
 paths, is readable except for credential paths. No --readable-root is
 needed. As in that sandbox, agy's own login remains readable; Linux masks
 credential files present at launch under home and the launcher's checkout,
-not files created later or found elsewhere.
+not files created later or found elsewhere, and hides /mnt, /media and
+/var/tmp, so a checkout or brief there can't be read.
 
 read-only lets agy write REPORT and nothing else, not even its own state
 under ~/.gemini, so agy logs failed cache writes. workspace-write also lets

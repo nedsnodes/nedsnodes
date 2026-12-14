@@ -82,6 +82,9 @@ CREDENTIAL_FILES_ON_NED_BOX = tuple(pathlib.Path.home() / path for path in (
     "nedsmessenger/secrets/github-ubuntu-codex",
     "nedsmessenger/secrets/mac-claude-token.json",
 ))
+# Hidden whole on ned-box: a mounted disk, such as the backup at /mnt/backup, can hold a copy of every file above at a
+# path that list doesn't name, and /var/tmp holds other programs' temporary files.
+FOLDERS_HIDDEN_ON_NED_BOX = (pathlib.Path("/mnt"), pathlib.Path("/media"), pathlib.Path("/var/tmp"))
 # The Mac denies these folders and name patterns until its own list of credential files replaces them. On ned-box
 # the patterns only find files to ask the user about: nn-systems/cold-read/
 # cold-read-cell-credential-files-outside-denied-directories-daily-check-user-alert-write.py reports each file so
@@ -130,6 +133,11 @@ def ned_box_credential_and_login_files_present(except_program: str = None) -> li
             + reviewer_program_login_files(except_program, only_present=True))
 
 
+def ned_box_hidden_folders_present() -> list:
+    # bwrap would create a missing mount point on the real disk.
+    return [str(folder) for folder in FOLDERS_HIDDEN_ON_NED_BOX if folder.is_dir()]
+
+
 def credential_directories_present() -> list:
     return [str(directory) for directory in CREDENTIAL_DIRECTORIES
             if directory.is_dir()]
@@ -143,7 +151,7 @@ def codex_credential_denying_permission_profile_arguments(
     entries = ({":slash_tmp": "read", ":tmpdir": "read"}
                if platform.startswith("linux") and extends == ":workspace" else {})
     if platform.startswith("linux"):
-        denied = ned_box_credential_and_login_files_present()
+        denied = ned_box_hidden_folders_present() + ned_box_credential_and_login_files_present()
     else:
         denied = credential_directories_present()
         denied += reviewer_program_login_files(only_present=True)
